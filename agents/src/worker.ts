@@ -46,8 +46,11 @@ export interface PurchaseRequest {
 export type PurchaseOutcome =
   /** `body` is what the merchant returned for the payment (the purchased data). */
   | { status: "committed"; spendId: Hex; transactionId: string; price: bigint; merchant: string; body: unknown }
-  /** Nothing was paid: the control plane refused the reservation or the payment. */
-  | { status: "rejected"; stage: "reserve" | "pay"; code: string }
+  /**
+   * Nothing was paid: the control plane refused the reservation or the payment. `spendId` is set once a reservation
+   * exists (the pay stage): it may stay open until it expires, and `release` frees it after that.
+   */
+  | { status: "rejected"; stage: "reserve" | "pay"; code: string; spendId?: Hex }
   /** The merchant was paid (`transactionId`) but the commit failed (`reason`: error code or message); call `buy` again with the same `purchaseId` to retry the commit. */
   | { status: "paid_uncommitted"; spendId: Hex; transactionId: string; reason: string; body: unknown };
 
@@ -121,7 +124,7 @@ export function createWorkerAgent({ client, worker, spendWallet, catalogUrls, fe
       ).catch((error: unknown) => {
         throw new PurchaseError(spendId, error);
       });
-      if (!paid.ok) return { status: "rejected", stage: "pay", code: paid.code };
+      if (!paid.ok) return { status: "rejected", stage: "pay", code: paid.code, spendId };
       const { transactionId, body } = paid.value;
       if (!transactionId) throw new PurchaseError(spendId, new Error("payment settled with no transaction id"));
 
