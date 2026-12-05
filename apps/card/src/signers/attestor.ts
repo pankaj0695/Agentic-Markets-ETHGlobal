@@ -164,7 +164,12 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     path: string,
     name: string,
     schema: z.ZodType<B>,
-    o: { timeField: string; freshFor: number },
+    o: {
+      timeField: string;
+      freshFor: number;
+      /** Whether a stored decision with other terms may give way (a Hold that expired without being attested). */
+      replaceable?: (signed: Record<string, unknown>, ids: { id: Hex }, now: number) => Promise<boolean>;
+    },
     decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<Decided>,
   ) {
     return (app: express.Express) =>
@@ -188,7 +193,16 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
         const terms = termsOf(td, o.timeField, termsExtra);
         const at = unixNow(now);
         const stored = d.decisions.get(key);
-        if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+        if (stored && stored.terms !== terms) {
+          if (!(o.replaceable && (await o.replaceable(stored.response[name] as Record<string, unknown>, ids, at)))) {
+            throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+          }
+          const answer = { [name]: json(td.message), ...(await signCard(d.account, td)) };
+          if (!d.decisions.replace(key, stored.terms, terms, answer, at)) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+          log("attestor decision", { ...logged, code: "REPLACED" });
+          res.json(answer);
+          return;
+        }
         const storedTime = String((stored?.response[name] as Record<string, unknown> | undefined)?.[o.timeField]);
         const otherTime = requestedTime === true && storedTime !== String((td.message as Record<string, unknown>)[o.timeField]);
         if (stored && !otherTime && isFresh(stored.response[name], o, at)) {
@@ -216,7 +230,22 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     }
   }
 
-  const hold = route("hold", "hold", HoldBody, { timeField: "deadline", freshFor: -HOLD_MIN_LEFT_SEC }, async (b, { id, holdHash }) => {
+  /**
+   * A stored Hold binds only once it is attested on chain: while HoldAttestor shows no attestation for the id and the
+   * stored Hold's deadline has passed (so it can never be), a request with other, currently valid terms replaces it.
+   */
+  async function holdGivesWay(signed: Record<string, unknown>, ids: { id: Hex }, nowSec: number): Promise<boolean> {
+    if (!(Number(signed?.deadline) < nowSec)) return false;
+    let onChain;
+    try {
+      onChain = await d.holds.hold(ids.id);
+    } catch {
+      throw new Unavailable("CHAIN_UNAVAILABLE", "the attested hold cannot be read from the chain now");
+    }
+    return /^0x0+$/.test(onChain.holdHash);
+  }
+
+  const hold = route("hold", "hold", HoldBody, { timeField: "deadline", freshFor: -HOLD_MIN_LEFT_SEC, replaceable: holdGivesWay }, async (b, { id, holdHash }) => {
     const nowSec = unixNow(now);
     const issuedAt = issuedAtOf(b.issuedAt, nowSec);
     if (b.amountUsdc === 0n) throw new Refusal("ZERO_AMOUNT", "amountUsdc must be positive");

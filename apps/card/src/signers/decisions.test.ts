@@ -21,6 +21,16 @@ describe("DecisionStore", () => {
     expect(s.get("hold:1")).toEqual({ terms: "t", response: { deadline: 1_200 }, at: 600 });
   });
 
+  it("replaces a decision only while it still has the expected terms, and counts its rows", () => {
+    const s = DecisionStore.open(":memory:");
+    s.putIfAbsent("hold:1", "wrong", { amount: 1 }, 0);
+    expect(s.replace("hold:1", "other", "right", { amount: 2 }, 700)).toBe(false);
+    expect(s.replace("hold:1", "wrong", "right", { amount: 2 }, 700)).toBe(true);
+    expect(s.get("hold:1")).toEqual({ terms: "right", response: { amount: 2 }, at: 700 });
+    s.putIfAbsent("hold:2", "t", {}, 0);
+    expect(s.count()).toBe(2);
+  });
+
   it("is durable: a reopened file has every decision", () => {
     const file = join(mkdtempSync(join(tmpdir(), "signer-")), "nested", "evaluator.db");
     const a = DecisionStore.open(file);

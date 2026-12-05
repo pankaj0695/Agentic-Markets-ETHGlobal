@@ -226,6 +226,25 @@ describe("POST /attest/hold", () => {
     expect(again.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 260 + 600) });
   });
 
+  it("lets a wrong, never-attested Hold give way once its deadline has passed; an attested one binds for good", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const wrong = { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "19000000" };
+    const right = { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" };
+    expect((await h.post("/attest/hold", wrong)).status).toBe(200);
+    h.advance(300);
+    expect((await h.post("/attest/hold", right)).body.error).toBe("ALREADY_DECIDED"); // the wrong one could still be submitted
+    h.advance(301); // its deadline (T0 + 600) has passed and HoldAttestor shows no attestation
+    const replaced = await h.post("/attest/hold", right);
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.hold).toMatchObject({ amount: "20000000", deadline: String(T0 + 601 + 600) });
+    expect((await h.post("/attest/hold", wrong)).body.error).toBe("ALREADY_DECIDED");
+    // once attested on chain, the decision binds even after its deadline
+    h.chain.holds.set(ID.toLowerCase() as Hex, { operator: OPERATOR, cardHash: keccak256(toHex("fp_card_1")), holdHash: HOLD_HASH, amount: 20_000_000n, holdExpiry: BigInt(T0 + 7 * 86_400), open: true, void_: false });
+    h.advance(1_200);
+    expect((await h.post("/attest/hold", wrong)).body.error).toBe("ALREADY_DECIDED");
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
