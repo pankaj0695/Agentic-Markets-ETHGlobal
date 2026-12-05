@@ -155,6 +155,7 @@ function parseAgents(raw: string | undefined, operators: OperatorConfig[], expli
   const parsed = parseArray("CARD_AGENTS", raw, agentSchema);
   const ids = new Set<string>();
   const known = new Set(operators.map((o) => o.id));
+  const workerOwner = new Map<string, string>();
   return parsed.map((a) => {
     if (ids.has(a.id)) fail("CARD_AGENTS", `duplicate agent id "${a.id}"`);
     ids.add(a.id);
@@ -164,10 +165,15 @@ function parseAgents(raw: string | undefined, operators: OperatorConfig[], expli
       fail("CARD_AGENTS", `agent ${a.id} names operator "${operatorId}", which is not ${explicit ? "in CARD_OPERATORS" : "the only operator (default) without CARD_OPERATORS"}`);
     }
     const { operatorId: _o, worker, seller, operatorToken, ...rest } = a;
+    // A worker's spend wallet and purchase lane belong to one operator: an operator never spends from another's worker.
+    const effectiveWorker = worker ?? defaultWorker;
+    const owner = workerOwner.get(effectiveWorker);
+    if (owner !== undefined && owner !== operatorId) fail("CARD_AGENTS", `worker ${effectiveWorker} is named by agents of operators ${owner} and ${operatorId}; each operator needs its own worker`);
+    workerOwner.set(effectiveWorker, operatorId);
     return {
       ...rest,
       operatorId,
-      worker: worker ?? defaultWorker,
+      worker: effectiveWorker,
       ...(seller ? { seller: seller as Address } : {}),
       ...(operatorToken ? { operatorToken } : {}),
     };

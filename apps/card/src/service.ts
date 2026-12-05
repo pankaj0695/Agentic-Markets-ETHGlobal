@@ -252,6 +252,8 @@ export class JobService {
       agentId: agent.id,
       operatorId: agent.operatorId,
       seller,
+      worker: agent.worker,
+      maxDurationSec: agent.maxDurationSec,
       brief,
       criteria: agent.criteria,
       priceCents: agent.priceCents,
@@ -515,7 +517,9 @@ export class JobService {
   checkOperatorToken(jobId: string, token: string): boolean {
     if (typeof token !== "string") return false;
     const job = this.d.store.get(jobId);
-    const legacy = job ? this.d.config.agents.find((a) => a.id === job.agentId)?.operatorToken : undefined;
+    // A legacy agent token only while that agent still belongs to the job's operator (agent ids can move between operators).
+    const agent = job ? this.d.config.agents.find((a) => a.id === job.agentId) : undefined;
+    const legacy = job && agent && agent.operatorId === this.operatorIdOf(job) ? agent.operatorToken : undefined;
     const legacyOk = timingSafeEqual(sha256(token), sha256(legacy ?? ""));
     const byToken = this.d.operators.byToken(token);
     const operatorOk = job !== undefined && byToken !== undefined && byToken.id === this.operatorIdOf(job);
@@ -571,8 +575,11 @@ export class JobService {
     const job = this.d.store.get(jobId);
     if (job?.state === "cancelled" && job.failure === "ABANDONED" && !job.paymentIntentId) return this.cancelLateHold(job, paymentIntentId);
     if (!job || job.state !== "requested") return;
+    // An agent withdrawn from the catalogue takes no more holds; otherwise the job's own record decides its terms
+    // (only a record written before the duration was kept reads the agent's).
     const agent = this.d.config.agents.find((a) => a.id === job.agentId);
     if (!agent) return this.refuse(job, paymentIntentId, ["holdFailed"], "UNKNOWN_AGENT");
+    const maxDurationSec = job.maxDurationSec ?? agent.maxDurationSec;
     const operatorId = this.operatorIdOf(job);
     const operator = operatorId === undefined ? undefined : this.d.operators.get(operatorId);
     // Unchecked is not refused: the webhook fails, Stripe redelivers it, and by then the sweep has read the checks.
@@ -604,7 +611,7 @@ export class JobService {
     });
     if (!limits.ok) return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], limits.code);
     const now = this.d.now();
-    const deadline = now + agent.maxDurationSec;
+    const deadline = now + maxDurationSec;
     const window = checkHoldWindow({ now: BigInt(now), deadline: BigInt(deadline), captureBefore: BigInt(hold.captureBefore) });
     if (!window.ok) return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], window.code);
 

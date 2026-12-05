@@ -2314,11 +2314,30 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
 });
 
 describe("operators", () => {
-  it("a job records its agent's operator and that operator's seller", async () => {
+  it("a job records its agent's operator, that operator's seller, the agent's worker and its duration", async () => {
     const h = setup();
     const { jobId } = await hire(h, { agentId: "big-bot", maxTipCents: 0 });
-    expect(job(h, jobId)).toMatchObject({ operatorId: "big", seller: bigSeller });
+    expect(job(h, jobId)).toMatchObject({ operatorId: "big", seller: bigSeller, worker: "WORKER_RESEARCH", maxDurationSec: 3_600 });
   });
+
+  it("after a configuration change a job keeps its recorded terms: its duration, and an agent token now held by another operator does not deliver it", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    // research-bot moves to big, with a longer duration and a legacy token big holds
+    const moved = { ...agent, operatorId: "big", maxDurationSec: 7_200, operatorToken: "big-held-legacy-token-0123456789" };
+    h.config.agents = [moved, bigAgent];
+    const event = h.stripe.placeHold(created.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    await h.service.onCardEvent(event);
+    await h.service.idle();
+    expect(job(h, created.jobId)).toMatchObject({ state: "financed", deadline: T0 + 3_600, operatorId: "acme" });
+    expect(h.service.checkOperatorToken(created.jobId, moved.operatorToken)).toBe(false);
+    expect(h.service.checkOperatorToken(created.jobId, TOKEN_BIG)).toBe(false);
+    expect(h.service.checkOperatorToken(created.jobId, TOKEN_ACME)).toBe(true);
+    // the same agent back under its original operator: its legacy token delivers again
+    h.config.agents = [{ ...moved, operatorId: "acme" }, bigAgent];
+    expect(h.service.checkOperatorToken(created.jobId, moved.operatorToken)).toBe(true);
+  });
+
 
   it("the catalogue hides the agents of a suspended or unusable operator", () => {
     const h = setup();

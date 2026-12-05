@@ -153,6 +153,11 @@ export async function operatorSellerIdentity(op: OperatorView | undefined, opera
   return identity;
 }
 
+/** The worker that buys for a job: the one recorded at creation; an older record falls back to its agent's, then `CARD_WORKER`. */
+export function workerPrefixOf(job: { agentId: string; worker?: string }, agents: { id: string; worker: string }[], fallback: string): string {
+  return job.worker ?? agents.find((a) => a.id === job.agentId)?.worker ?? fallback;
+}
+
 /** The operator whose seller agent reads receivable statuses (open to every role): any whose seller was recorded. */
 export function readerOperatorId(list: OperatorView[]): string {
   const op = list.find((o) => o.seller !== undefined);
@@ -472,7 +477,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   let service: JobService | undefined;
   const workerPort = researchWorker({
     sellerFor: (job) => sellers.get(operatorOf(job)),
-    workerFor: (job) => workers.get(cfg.agents.find((a) => a.id === job.agentId)?.worker ?? prefixes.worker),
+    workerFor: (job) => workers.get(workerPrefixOf(job, cfg.agents, prefixes.worker)),
     merchants,
     deliver: (jobId, text) => {
       if (!service) throw new Error("card service is not ready");

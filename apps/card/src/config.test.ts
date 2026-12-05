@@ -145,6 +145,16 @@ describe("loadCardConfig", () => {
       expect(loadCardConfig({ ...operators(acme), ...agents(newAgent({ worker: undefined })) }).agents[0]?.worker).toBe("WORKER_RESEARCH");
     });
 
+    it("refuses one worker identity for agents of two operators (an operator never spends from another's worker), allows it within one", () => {
+      expect(() => loadCardConfig({ ...operators(acme, beta), ...agents(newAgent(), newAgent({ id: "beta-bot", operatorId: "beta", worker: "worker_research" })) })).toThrow(
+        /CARD_AGENTS.*worker WORKER_RESEARCH.*operators acme and beta/,
+      );
+      // an agent without a worker takes CARD_WORKER, which counts too
+      expect(() => loadCardConfig({ ...operators(acme, beta), ...agents(newAgent(), newAgent({ id: "beta-bot", operatorId: "beta", worker: undefined })) })).toThrow(/WORKER_RESEARCH/);
+      const ok = loadCardConfig({ ...operators(acme, beta), ...agents(newAgent(), newAgent({ id: "second-bot" }), newAgent({ id: "beta-bot", operatorId: "beta", worker: "WORKER_COMPUTE" })) });
+      expect(ok.agents).toHaveLength(3);
+    });
+
     it("with CARD_OPERATORS every agent names a configured operator", () => {
       expect(() => loadCardConfig({ ...operators(acme), ...agents(newAgent({ operatorId: undefined })) })).toThrow(/CARD_AGENTS.*research-bot.*operatorId/);
       expect(() => loadCardConfig({ ...operators(acme), ...agents(newAgent({ operatorId: "beta" })) })).toThrow(/CARD_AGENTS.*research-bot.*operator "beta"/);

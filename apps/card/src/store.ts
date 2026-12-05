@@ -11,6 +11,10 @@ export type Job = {
   operatorId?: string;
   /** The operator's seller address: the receivable's seller and the stake that covers a loss. */
   seller: Address;
+  /** The worker identity prefix that buys for the job, fixed at creation (absent on records written before it was kept). */
+  worker?: string;
+  /** The agent's duration at creation, in seconds: the job's deadline is set from it when the hold is confirmed. */
+  maxDurationSec?: number;
   brief: string;
   criteria: AgentOffer["criteria"];
   priceCents: number;

@@ -23,6 +23,7 @@ import {
   logLine,
   operatorSellerIdentity,
   readerOperatorId,
+  workerPrefixOf,
   openCardDb,
   payoutAccount,
   reserveFileFor,
@@ -395,5 +396,14 @@ describe("operatorSellerIdentity / readerOperatorId", () => {
   it("reads receivables through any operator whose seller was recorded, usable or not", () => {
     expect(readerOperatorId([view({ id: "a", seller: undefined }), view({ id: "b", usable: false }), view({ id: "c" })])).toBe("b");
     expect(() => readerOperatorId([view({ seller: undefined })])).toThrow(/no operator/);
+  });
+});
+
+describe("workerPrefixOf", () => {
+  it("takes the worker recorded on the job; a record without one falls back to its agent's worker, then CARD_WORKER", () => {
+    const agents = [{ id: "research-bot", worker: "WORKER_COMPUTE" }];
+    expect(workerPrefixOf({ agentId: "research-bot", worker: "WORKER_RESEARCH" }, agents, "WORKER_X")).toBe("WORKER_RESEARCH");
+    expect(workerPrefixOf({ agentId: "research-bot" }, agents, "WORKER_X")).toBe("WORKER_COMPUTE");
+    expect(workerPrefixOf({ agentId: "gone-bot" }, agents, "WORKER_X")).toBe("WORKER_X");
   });
 });
