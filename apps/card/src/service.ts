@@ -291,9 +291,13 @@ export class JobService {
         detailsCommitment: jobCommitment(job),
       });
     } catch (err) {
-      const failure = err instanceof CreditDeclined ? "CREDIT_DECLINED" : "FINANCE_ERROR";
-      this.d.log?.("card job financing failed", { jobId: job.id, failure, error: errorMessage(err) });
-      await this.fail(job, "financingFailed", failure, errorMessage(err));
+      if (!(err instanceof CreditDeclined)) {
+        // The receivable may have been funded with only the response lost: stay held, sweep replays the same finance.
+        this.recordError(job, "finance", err);
+        return undefined;
+      }
+      this.d.log?.("card job financing declined", { jobId: job.id, error: errorMessage(err) });
+      await this.fail(job, "financingFailed", "CREDIT_DECLINED", errorMessage(err));
       return undefined;
     }
     this.advance(job, "financed", { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
@@ -427,7 +431,11 @@ export class JobService {
     if (!job) return undefined;
     switch (job.state) {
       case "held":
-        return this.finance(job);
+        if (this.d.now() <= job.deadline!) return this.finance(job);
+        // Still unconfirmed at the deadline: give up and leave a trail for reconciling the receivable on chain.
+        this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+        await this.fail(job, "financingFailed", "FINANCE_UNCONFIRMED");
+        return undefined;
       case "financed":
         if (this.d.now() > job.deadline!) await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
         return undefined;

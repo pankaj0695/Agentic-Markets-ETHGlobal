@@ -91,6 +91,10 @@ export class FakeCredit implements CreditPort {
   readonly guarantor: Address = "0x00000000000000000000000000000000000000c0";
   /** When set, `finance` declines with these reasons. */
   decline: string[] | undefined;
+  /** The next this many `finance` calls throw a generic error (an outage or a lost response). */
+  financeErrors = 0;
+  /** With `financeErrors`: the failing call funds the receivable first, then throws, like a response lost in transit. */
+  financeErrorAfterFunding = false;
   advanceBps = 4000;
   feeUsdc = 0n;
   readonly receivables = new Map<Hex, FakeReceivable>();
@@ -101,9 +105,21 @@ export class FakeCredit implements CreditPort {
   async finance(i: FinanceInput) {
     this.calls.push({ method: "finance", args: [i] });
     if (this.decline) throw new CreditDeclined(this.decline);
+    const failing = this.financeErrors > 0;
+    if (failing) this.financeErrors--;
+    if (failing && !this.financeErrorAfterFunding) throw new Error("finance: upstream unavailable");
+    const out = this.fund(i);
+    if (failing) throw new Error("finance: response lost");
+    return out;
+  }
+
+  /** Idempotent per job: the same job (and so the same hold and buyerRef) replays its first result, like the tools. */
+  private fund(i: FinanceInput) {
+    const existing = [...this.receivables.values()].find((r) => r.jobId === i.jobId);
+    if (existing) return { receivableId: existing.receivableId, fundedUsdc: existing.fundedUsdc, txHash: existing.txHash };
     const receivableId = computeReceivableId(this.guarantor, i.buyerRef);
-    const existing = this.receivables.get(receivableId); // the same hold again replays, like the idempotent tools
-    if (existing) return { receivableId, fundedUsdc: existing.fundedUsdc, txHash: existing.txHash };
+    const replay = this.receivables.get(receivableId);
+    if (replay) return { receivableId, fundedUsdc: replay.fundedUsdc, txHash: replay.txHash };
     const fundedUsdc = (i.amountUsdc * BigInt(this.advanceBps)) / 10_000n;
     if (fundedUsdc === 0n) throw new CreditDeclined(["NO_LENDER_FUNDS"]);
     const txHash = this.tx();
