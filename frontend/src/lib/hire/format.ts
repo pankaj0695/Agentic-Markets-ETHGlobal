@@ -70,9 +70,12 @@ export function timeLeft(until: number, now: number): string | null {
   return `${s} s`;
 }
 
-/** Tip choices: none, then 10%, 20% and 30% of the price, in whole cents. */
-export function tipOptions(priceCents: number): number[] {
-  return [0, 10, 20, 30].map((pct) => Math.floor((priceCents * pct) / 100));
+/**
+ * Tip choices: none, then 10%, 20% and 30% of the price, in whole cents, leaving out any above the agent's
+ * `maxTipCentsLimit` (the service refuses those with TIP_TOO_HIGH). The choices rise, so only the top ones drop.
+ */
+export function tipOptions(priceCents: number, maxTipCents = Infinity): number[] {
+  return [0, 10, 20, 30].map((pct) => Math.floor((priceCents * pct) / 100)).filter((c, i) => i === 0 || c <= maxTipCents);
 }
 
 /**

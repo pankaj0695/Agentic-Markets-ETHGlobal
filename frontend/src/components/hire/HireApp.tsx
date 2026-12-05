@@ -106,7 +106,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
   }, [deps]);
 
   const agent = agents?.find((a) => a.id === agentId);
-  const tips = agent ? tipOptions(agent.priceCents) : [0];
+  const tips = agent ? tipOptions(agent.priceCents, agent.maxTipCentsLimit) : [0];
   // The same trimmed text is validated and submitted.
   const trimmedBrief = brief.trim();
   const trimmed = trimmedBrief.length;

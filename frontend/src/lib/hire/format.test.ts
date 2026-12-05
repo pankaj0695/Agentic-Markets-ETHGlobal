@@ -42,6 +42,10 @@ describe("tipOptions", () => {
   it("rounds down to whole cents", () => {
     expect(tipOptions(999)).toEqual([0, 99, 199, 299]);
   });
+  it("leaves out choices above the agent's tip limit", () => {
+    expect(tipOptions(1000, 250)).toEqual([0, 100, 200]);
+    expect(tipOptions(1000, 0)).toEqual([0]);
+  });
 });
 
 describe("chargeFor", () => {
