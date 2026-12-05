@@ -381,6 +381,40 @@ describe("POST /attest/chargeback", () => {
     expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice).toMatchObject({ status: 3, issuedAt: String(T0 + 3_600) });
   });
 
+  it("makes the final decision on a dispute once: won stays won, a later refund cannot turn it into lost (ALREADY_DECIDED)", async () => {
+    const h = setup();
+    const charge = (over: Partial<PaymentIntentFacts>) => held({ status: "succeeded", amountReceivedCents: 2_300, dispute: { id: "dp_1", status: "prevented", amountCents: 2_300 }, ...over });
+    h.stripe.intents.set(PI, charge({}));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice.status).toBe(2);
+    h.advance(60);
+    h.stripe.intents.set(PI, charge({ amountRefundedCents: 2_300, chargeRefunded: true }));
+    const flipped = await h.post("/attest/chargeback", { paymentIntentId: PI });
+    expect(flipped.status).toBe(422);
+    expect(flipped.body.error).toBe("ALREADY_DECIDED");
+    // the same final answer is still served
+    h.stripe.intents.set(PI, charge({}));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice.status).toBe(2);
+    expect(h.logs.at(-1)?.fields).toMatchObject({ disputeId: "dp_1" });
+  });
+
+  it("keys a chargeback by its Stripe dispute id: a new dispute is decided on its own", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_600, dispute: { id: "dp_1", status: "needs_response", amountCents: 2_600 } }));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice).toMatchObject({ status: 1, amount: "26000000" });
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_600, dispute: { id: "dp_2", status: "needs_response", amountCents: 1_000 } }));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice).toMatchObject({ status: 1, amount: "10000000" });
+  });
+
+  it("refuses an inquiry, which withdraws no money and must not use up the receivable's one chargeback (NOT_A_CHARGEBACK)", async () => {
+    const h = setup();
+    for (const status of ["warning_needs_response", "warning_under_review", "warning_closed"]) {
+      h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_600, dispute: { id: "dp_1", status, amountCents: 2_600 } }));
+      const res = await h.post("/attest/chargeback", { paymentIntentId: PI });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toBe("NOT_A_CHARGEBACK");
+    }
+  });
+
   it("maps Stripe's dispute status: won 2, lost 3, anything open 1; prevented and warning_closed 2 unless the charge shows any refund, then 3", () => {
     const clean = { amountRefundedCents: 0, chargeRefunded: false };
     expect(chargebackStatus("won", clean)).toBe(2);

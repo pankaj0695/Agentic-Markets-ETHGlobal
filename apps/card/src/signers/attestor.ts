@@ -94,10 +94,13 @@ const NOTICE_FRESH_SEC = 23 * 3_600;
 const CAPTURE_FRESH_SEC = 5 * 3_600;
 
 /** What a decision says, without its timestamp: the same terms may be signed again later, other terms never. */
-function termsOf(td: CardTypedData, timeField: string): string {
+function termsOf(td: CardTypedData, timeField: string, extra?: Record<string, unknown>): string {
   const { [timeField]: _time, ...rest } = td.message as Record<string, unknown>;
-  return JSON.stringify({ primaryType: td.primaryType, domain: td.domain, message: json(rest) });
+  return JSON.stringify({ primaryType: td.primaryType, domain: td.domain, message: json(rest), ...(extra ? { extra } : {}) });
 }
+
+/** What a route decided: the struct to sign, and how its decision is keyed, recorded and logged beyond `route:id`. */
+type Decided = { td: CardTypedData; keyPart?: string; termsExtra?: Record<string, unknown>; logFields?: Record<string, unknown> };
 
 /** A struct as JSON: bigints as decimal strings. */
 const json = (message: object): Record<string, unknown> => Object.fromEntries(Object.entries(message).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
@@ -138,7 +141,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     name: string,
     schema: z.ZodType<B>,
     o: { timeField: string; freshSec: number },
-    decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<CardTypedData>,
+    decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<Decided>,
   ) {
     return (app: express.Express) =>
       app.post(
@@ -153,16 +156,17 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       );
 
     async function handle(body: B, ids: { id: Hex; holdHash: Hex }, res: express.Response): Promise<void> {
+      let logged: Record<string, unknown> = { route: path, ...ids };
       try {
-        const td = await decide(body, ids);
-        const message = td.message as Record<string, unknown>;
-        const key = path === "chargeback" ? `${path}:${ids.id}:${String(message.status)}` : `${path}:${ids.id}`;
-        const terms = termsOf(td, o.timeField);
+        const { td, keyPart, termsExtra, logFields } = await decide(body, ids);
+        logged = { ...logged, ...logFields };
+        const key = `${path}:${ids.id}${keyPart ? `:${keyPart}` : ""}`;
+        const terms = termsOf(td, o.timeField, termsExtra);
         const at = unixNow(now);
         const stored = d.decisions.get(key);
         if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
         if (stored && at < stored.at + o.freshSec) {
-          log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+          log("attestor decision", { ...logged, code: "REPEATED" });
           res.json(stored.response);
           return;
         }
@@ -172,15 +176,15 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
           const kept = d.decisions.putIfAbsent(key, terms, answer, at);
           if (kept.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
           if (kept.at !== at || JSON.stringify(kept.response) !== JSON.stringify(answer)) {
-            log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+            log("attestor decision", { ...logged, code: "REPEATED" });
             res.json(kept.response);
             return;
           }
         }
-        log("attestor decision", { route: path, ...ids, code: "SIGNED" });
+        log("attestor decision", { ...logged, code: "SIGNED" });
         res.json(answer);
       } catch (err) {
-        log("attestor decision", { route: path, ...ids, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
+        log("attestor decision", { ...logged, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
         throw err;
       }
     }
@@ -206,7 +210,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       if (existing.seller.toLowerCase() !== b.operator.toLowerCase()) throw new Refusal("OPERATOR_MISMATCH", "the receivable's seller is not the operator");
       if (existing.amount !== b.amountUsdc) throw new Refusal("AMOUNT_MISMATCH", "the receivable's amount is not amountUsdc");
     }
-    return cardTypedData("Hold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), {
+    return { td: cardTypedData("Hold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), {
       id,
       holdHash,
       cardHash: keccak256(toHex(pi.cardFingerprint)),
@@ -214,7 +218,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       amount: b.amountUsdc,
       holdExpiry: BigInt(pi.captureBefore),
       deadline: BigInt(issuedAt + HOLD_DEADLINE_SEC),
-    });
+    }) };
   });
 
   const voidHold = route("void", "voidHold", IntentBody, { timeField: "issuedAt", freshSec: NOTICE_FRESH_SEC }, async (b, { id, holdHash }) => {
@@ -222,7 +226,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "canceled") throw new Refusal("NOT_CANCELED", `the payment intent is ${pi.status}, not canceled`);
     if (pi.amountReceivedCents !== 0) throw new Refusal("AMOUNT_RECEIVED", "the payment intent received money");
-    return cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) });
+    return { td: cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) }) };
   });
 
   const capture = route("capture", "capture", CaptureBody, { timeField: "capturedAt", freshSec: CAPTURE_FRESH_SEC }, async (b, { id, holdHash }) => {
@@ -250,27 +254,37 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     if (h.holdHash.toLowerCase() !== holdHash.toLowerCase()) throw new Refusal("HOLD_MISMATCH", "the attested hold is for another payment intent");
     const received = BigInt(pi.amountReceivedCents) * CENT_USDC;
     if (received < r.amount) throw new Refusal("CAPTURE_TOO_LOW", "the amount received does not cover the receivable's amount");
-    return cardTypedData("Capture", settlementDomain(d.stack.settlementVault, d.stack.chainId), {
+    return { td: cardTypedData("Capture", settlementDomain(d.stack.settlementVault, d.stack.chainId), {
       id,
       chargeHash: holdHash,
       priceUsdc: r.amount,
       tipUsdc: received - r.amount,
       capturedAt: BigInt(capturedAt),
       vault: d.stack.settlementVault,
-    });
+    }) };
   });
 
   const chargeback = route("chargeback", "notice", IntentBody, { timeField: "issuedAt", freshSec: NOTICE_FRESH_SEC }, async (b, { id }) => {
     const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
     const pi = await intent(b.paymentIntentId);
-    if (!pi.dispute) throw new Refusal("NO_DISPUTE", "the charge has no dispute", 409);
-    return cardTypedData("ChargebackNotice", stakeVaultDomain(d.stack.stakeVaultV2, d.stack.chainId), {
-      id,
-      status: chargebackStatus(pi.dispute.status, pi),
-      amount: BigInt(pi.dispute.amountCents) * CENT_USDC,
-      issuedAt: BigInt(issuedAt),
-      vault: d.stack.stakeVaultV2,
-    });
+    const dispute = pi.dispute;
+    if (!dispute) throw new Refusal("NO_DISPUTE", "the charge has no dispute", 409);
+    // An inquiry withdraws no money: it must not freeze stake or use up the receivable's one chargeback.
+    if (dispute.status.startsWith("warning_")) throw new Refusal("NOT_A_CHARGEBACK", "the dispute is an inquiry, not a chargeback");
+    const status = chargebackStatus(dispute.status, pi);
+    return {
+      td: cardTypedData("ChargebackNotice", stakeVaultDomain(d.stack.stakeVaultV2, d.stack.chainId), {
+        id,
+        status,
+        amount: BigInt(dispute.amountCents) * CENT_USDC,
+        issuedAt: BigInt(issuedAt),
+        vault: d.stack.stakeVaultV2,
+      }),
+      // The opening and the final notice of one Stripe dispute are separate decisions; the final one is taken once.
+      keyPart: `${dispute.id}:${status === 1 ? "opened" : "final"}`,
+      termsExtra: { disputeId: dispute.id },
+      logFields: { disputeId: dispute.id },
+    };
   });
 
   return createSignerApp({
