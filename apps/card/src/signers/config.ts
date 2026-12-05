@@ -2,7 +2,7 @@
  * Settings of the three signer services, each from its own variables (`ATTESTOR_*`, `EVALUATOR_*`, `ARBITER_*`).
  * Every error names the variable and the rule, never the value: keys and tokens are never echoed.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { ADDRESSES_PATH } from "@casheth/shared";
 import { getAddress, type Address, type Hex } from "viem";
 import { DEFAULT_JUDGE_MODEL } from "../judge.js";
@@ -62,7 +62,10 @@ const KEY_RE = /^(0x)?[0-9a-fA-F]{64}$/;
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
 /** `<P>_KEY` or `<P>_KEY_FILE` (a file holding the key), exactly one of them. */
-function signerKey(env: Source, prefix: string, readFile: (path: string) => string): Hex {
+/** A key file's text and its permission bits. */
+export type KeyFileReader = (path: string) => { text: string; mode: number };
+
+function signerKey(env: Source, prefix: string, readFile: KeyFileReader): Hex {
   const inline = opt(env, `${prefix}_KEY`);
   const file = opt(env, `${prefix}_KEY_FILE`);
   if (inline && file) fail(`${prefix}_KEY`, `set ${prefix}_KEY or ${prefix}_KEY_FILE, not both`);
@@ -70,11 +73,15 @@ function signerKey(env: Source, prefix: string, readFile: (path: string) => stri
   let raw: string;
   if (inline) raw = inline;
   else {
+    let read: { text: string; mode: number };
     try {
-      raw = readFile(file!).trim();
+      read = readFile(file!);
     } catch {
       return fail(`${prefix}_KEY_FILE`, "cannot be read");
     }
+    // A key others on the machine can read is not this signer's alone.
+    if ((read.mode & 0o077) !== 0) fail(`${prefix}_KEY_FILE`, "is readable or writable by its group or others; chmod 600 it");
+    raw = read.text.trim();
   }
   if (!KEY_RE.test(raw)) fail(inline ? `${prefix}_KEY` : `${prefix}_KEY_FILE`, "must hold a 32-byte hex private key");
   return (raw.startsWith("0x") ? raw : `0x${raw}`) as Hex;
@@ -99,12 +106,12 @@ function rpcUrl(env: Source): string {
   return raw;
 }
 
-const readUtf8 = (path: string) => readFileSync(path, "utf8");
+const readKeyFile: KeyFileReader = (path) => ({ mode: statSync(path).mode, text: readFileSync(path, "utf8") });
 
-export function loadSignerConfig(role: "attestor", env: Source, readFile?: (path: string) => string): AttestorConfig;
-export function loadSignerConfig(role: "evaluator" | "arbiter", env: Source, readFile?: (path: string) => string): JudgeSignerConfig;
-export function loadSignerConfig(role: SignerRole, env: Source, readFile?: (path: string) => string): SignerConfig;
-export function loadSignerConfig(role: SignerRole, env: Source, readFile: (path: string) => string = readUtf8): SignerConfig {
+export function loadSignerConfig(role: "attestor", env: Source, readFile?: KeyFileReader): AttestorConfig;
+export function loadSignerConfig(role: "evaluator" | "arbiter", env: Source, readFile?: KeyFileReader): JudgeSignerConfig;
+export function loadSignerConfig(role: SignerRole, env: Source, readFile?: KeyFileReader): SignerConfig;
+export function loadSignerConfig(role: SignerRole, env: Source, readFile: KeyFileReader = readKeyFile): SignerConfig {
   const p = SIGNER_PREFIX[role];
   const authToken = opt(env, `${p}_AUTH_TOKEN`) ?? fail(`${p}_AUTH_TOKEN`, "is required");
   if (authToken.length < MIN_SIGNER_TOKEN_CHARS) fail(`${p}_AUTH_TOKEN`, `must be at least ${MIN_SIGNER_TOKEN_CHARS} characters`);

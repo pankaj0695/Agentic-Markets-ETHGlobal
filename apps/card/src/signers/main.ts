@@ -1,5 +1,4 @@
 /** `pnpm card:attestor` / `card:evaluator` / `card:arbiter`: one signer service (see `live.ts`). */
-import { fileURLToPath } from "node:url";
 import type { SignerRole } from "./config.js";
 import { loadSignerEnv, signerLogLine, startSigner } from "./live.js";
 
@@ -9,7 +8,7 @@ if (role !== "attestor" && role !== "evaluator" && role !== "arbiter") {
   process.exit(2);
 }
 const log = (line: string, fields?: Record<string, unknown>) => console.log(signerLogLine(role, line, fields));
-const env = loadSignerEnv(fileURLToPath(new URL("../../../../.env", import.meta.url)));
+const env = loadSignerEnv();
 const { app, port, host } = await startSigner(role, env, log);
 const server = app.listen(port, host, (error?: Error) => {
   if (error) throw error;

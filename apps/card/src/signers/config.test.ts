@@ -55,9 +55,18 @@ describe("loadSignerConfig", () => {
   it("reads the key from <ROLE>_KEY_FILE, trimmed, and accepts a key without 0x", () => {
     const cfg = loadSignerConfig("evaluator", base("EVALUATOR", { EVALUATOR_KEY: undefined, EVALUATOR_KEY_FILE: "/keys/e1" }), (p) => {
       expect(p).toBe("/keys/e1");
-      return `${"cd".repeat(32)}\n`;
+      return { text: `${"cd".repeat(32)}\n`, mode: 0o100600 };
     });
     expect(cfg.key).toBe(`0x${"cd".repeat(32)}`);
+  });
+
+  it("refuses a key file that its group or others can read or write", () => {
+    for (const mode of [0o100644, 0o100640, 0o100604, 0o100620]) {
+      expect(() => loadSignerConfig("evaluator", base("EVALUATOR", { EVALUATOR_KEY: undefined, EVALUATOR_KEY_FILE: "/keys/e1" }), () => ({ text: KEY, mode }))).toThrow(
+        /EVALUATOR_KEY_FILE.*chmod 600/,
+      );
+    }
+    expect(loadSignerConfig("evaluator", base("EVALUATOR", { EVALUATOR_KEY: undefined, EVALUATOR_KEY_FILE: "/k" }), () => ({ text: KEY, mode: 0o100400 })).key).toBe(KEY);
   });
 
   it("refuses a missing or doubled key, a malformed key, a short token, a bad port and a missing RPC URL, never echoing a secret", () => {
@@ -74,7 +83,7 @@ describe("loadSignerConfig", () => {
     for (const [over, msg] of cases) {
       let err: Error | undefined;
       try {
-        loadSignerConfig("evaluator", base("EVALUATOR", over), () => KEY);
+        loadSignerConfig("evaluator", base("EVALUATOR", over), () => ({ text: KEY, mode: 0o100600 }));
       } catch (e) {
         err = e as Error;
       }

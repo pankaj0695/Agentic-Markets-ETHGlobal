@@ -4,7 +4,7 @@
  * addresses, checks that the RPC is on the record's chain, warns when its address is not in its on-chain signer set,
  * and serves until SIGINT or SIGTERM. It shares code with the card service but no state.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -37,7 +37,8 @@ export function assertChainId(actual: number, expected: number): void {
 /** The start-up warning about the signer's membership in its on-chain set (`true` member, `false` not, an Error unread). */
 export function signerSetWarning(signer: Address, set: Address, member: boolean | Error): string | undefined {
   if (member === true) return undefined;
-  if (member instanceof Error) return `cannot check that ${signer} is in the signer set ${set}: ${member.message}`;
+  // Only the error's short form: a full viem message names the RPC URL, which can carry an API key.
+  if (member instanceof Error) return `cannot check that ${signer} is in the signer set ${set}: ${(member as { shortMessage?: string }).shortMessage ?? member.name}`;
   return `${signer} is not a signer of ${set}: its signatures will not count until the council adds it`;
 }
 
@@ -83,8 +84,20 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
   return { app, port: cfg.port, host };
 }
 
-/** The repo-root `.env`, if any, then the signer. */
-export function loadSignerEnv(envFile: string, env: Source = process.env): Source {
-  if (existsSync(envFile)) mergeEnvFile(env, readFileSync(envFile, "utf8"));
+/**
+ * The signer's environment: the process environment plus, when `SIGNER_ENV_FILE` names one, its own env file (the
+ * environment wins). It never reads the card service's `.env`: the service is what the signers check, so it must not
+ * hold their keys.
+ */
+export function loadSignerEnv(env: Source = process.env): Source {
+  const file = env.SIGNER_ENV_FILE?.trim();
+  if (!file) return env;
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    throw new Error(`SIGNER_ENV_FILE: ${file} cannot be read`);
+  }
+  mergeEnvFile(env, text);
   return env;
 }

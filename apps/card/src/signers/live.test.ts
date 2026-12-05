@@ -1,6 +1,9 @@
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { assertChainId, defaultDataFile, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assertChainId, defaultDataFile, loadSignerEnv, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
 
 describe("signer start-up helpers", () => {
   it("adds the .env file's values without overriding what the environment already holds", () => {
@@ -13,6 +16,14 @@ describe("signer start-up helpers", () => {
     expect(defaultDataFile("evaluator", "0xAbCd000000000000000000000000000000000001")).toMatch(/data\/signers\/evaluator-0xabcd000000000000000000000000000000000001\.db$/);
   });
 
+  it("reads only its own env file (SIGNER_ENV_FILE), never the card service's .env", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "signer-env-")), "evaluator-1.env");
+    writeFileSync(file, "EVALUATOR_PORT=4072\n");
+    expect(loadSignerEnv({ SIGNER_ENV_FILE: file, EVALUATOR_PORT: undefined }).EVALUATOR_PORT).toBe("4072");
+    expect(loadSignerEnv({ EVALUATOR_PORT: "4062" })).toEqual({ EVALUATOR_PORT: "4062" });
+    expect(() => loadSignerEnv({ SIGNER_ENV_FILE: "/nonexistent/signer.env" })).toThrow(/SIGNER_ENV_FILE/);
+  });
+
   it("refuses an RPC on another chain than the card stack record's", () => {
     expect(() => assertChainId(296, 296)).not.toThrow();
     expect(() => assertChainId(1, 296)).toThrow(/chain 1.*card stack.*296/);
@@ -23,7 +34,11 @@ describe("signer start-up helpers", () => {
     const set: Address = "0x2222222222222222222222222222222222222222";
     expect(signerSetWarning(a, set, true)).toBeUndefined();
     expect(signerSetWarning(a, set, false)).toMatch(/0x1111.*not a signer.*0x2222/);
-    expect(signerSetWarning(a, set, new Error("relay 502"))).toMatch(/cannot check.*relay 502/);
+    const err = Object.assign(new Error("HTTP request failed. URL: https://rpc.example/key-abc123"), { name: "HttpRequestError", shortMessage: "HTTP request failed." });
+    const warning = signerSetWarning(a, set, err);
+    expect(warning).toMatch(/cannot check.*HTTP request failed\./);
+    expect(warning).not.toContain("key-abc123"); // an RPC URL can carry an API key
+    expect(signerSetWarning(a, set, Object.assign(new Error("secret url"), { name: "TimeoutError" }))).toMatch(/TimeoutError/);
   });
 
   it("formats log lines with the role and serialises bigints", () => {
