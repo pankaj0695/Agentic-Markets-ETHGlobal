@@ -13,6 +13,7 @@ export {
   ReceivableCreditNoteAbi,
   ReceivableRegistryAbi,
   RepaymentRouterAbi,
+  StakeVaultAbi,
   TestStablecoinAbi,
 } from "./abis/index.js";
 export { ADDRESSES_PATH, AddressesSchema, loadAddresses } from "./addresses.js";
