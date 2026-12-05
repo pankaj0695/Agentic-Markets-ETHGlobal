@@ -1,0 +1,104 @@
+/** Card service settings from the environment. Secrets are passed on, never logged. */
+import type { Address } from "viem";
+import { z } from "zod";
+
+type Source = Record<string, string | undefined>;
+
+export type AgentOffer = {
+  /** Slug, `[a-z0-9-]{1,32}`. */
+  id: string;
+  name: string;
+  description: string;
+  /** The operator's on-chain address. */
+  seller: Address;
+  /** Integer cents, at least 500. */
+  priceCents: number;
+  /** Integer seconds, 60..172800. */
+  maxDurationSec: number;
+  criteria: { minChars: number; minSources: number; mustInclude: string[] };
+  /** Bearer token for `POST /jobs/:id/deliver`, at least 24 chars. */
+  operatorToken: string;
+  /** Decimal base units; seeds the operator's stake. */
+  stakeUsdc: string;
+};
+
+export type CardConfig = {
+  port: number;
+  dataFile: string;
+  /** Frontend origin, for checkout return URLs. */
+  publicUrl: string;
+  corsOrigins: string[];
+  stripeSecretKey?: string;
+  stripeWebhookSecret?: string;
+  reserveUsdc: string;
+  agents: AgentOffer[];
+};
+
+const opt = (env: Source, k: string) => {
+  const v = env[k]?.trim();
+  return v ? v : undefined;
+};
+
+const baseUnits = z.string().regex(/^\d+$/, "must be a non-negative integer in base units");
+
+const agentSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,32}$/),
+  name: z.string().min(1),
+  description: z.string(),
+  seller: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  priceCents: z.number().int().min(500),
+  maxDurationSec: z.number().int().min(60).max(172_800),
+  criteria: z.object({
+    minChars: z.number().int().min(0),
+    minSources: z.number().int().min(0),
+    mustInclude: z.array(z.string()),
+  }),
+  operatorToken: z.string().min(24),
+  stakeUsdc: baseUnits,
+});
+
+const fail = (name: string, detail: string): never => {
+  throw new Error(`${name}: ${detail}`);
+};
+
+function parseAgents(raw: string | undefined): AgentOffer[] {
+  if (!raw) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return fail("CARD_AGENTS", "not valid JSON");
+  }
+  const parsed = z.array(agentSchema).safeParse(json);
+  if (!parsed.success) {
+    return fail("CARD_AGENTS", parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"} ${i.message}`).join("; "));
+  }
+  const ids = new Set<string>();
+  for (const a of parsed.data) {
+    if (ids.has(a.id)) fail("CARD_AGENTS", `duplicate agent id "${a.id}"`);
+    ids.add(a.id);
+  }
+  return parsed.data as AgentOffer[];
+}
+
+export function loadCardConfig(env: Source): CardConfig {
+  const port = Number(opt(env, "CARD_PORT") ?? 4050);
+  if (!Number.isInteger(port) || port <= 0 || port > 65_535) fail("CARD_PORT", "must be a port number");
+  const reserve = baseUnits.safeParse(opt(env, "CARD_RESERVE_USDC") ?? "0");
+  if (!reserve.success) fail("CARD_RESERVE_USDC", "must be a non-negative integer in base units");
+  const stripeSecretKey = opt(env, "STRIPE_SECRET_KEY");
+  if (stripeSecretKey?.startsWith("sk_live_") && opt(env, "CARD_ALLOW_LIVE") !== "true") {
+    fail("STRIPE_SECRET_KEY", "is a live key; set CARD_ALLOW_LIVE=true to use it");
+  }
+  const stripeWebhookSecret = opt(env, "STRIPE_WEBHOOK_SECRET");
+  return {
+    port,
+    dataFile: opt(env, "CARD_DATA_FILE") ?? "data/card.json",
+    publicUrl: opt(env, "CARD_PUBLIC_URL") ?? "http://localhost:3000",
+    corsOrigins: (opt(env, "CARD_CORS_ORIGINS") ?? "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean),
+    ...(stripeSecretKey ? { stripeSecretKey } : {}),
+    ...(stripeWebhookSecret ? { stripeWebhookSecret } : {}),
+    reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",
+    agents: parseAgents(opt(env, "CARD_AGENTS")),
+  };
+}

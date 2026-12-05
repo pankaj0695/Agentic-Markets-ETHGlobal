@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { loadCardConfig } from "./config.js";
+
+const seller = "0x1111111111111111111111111111111111111111";
+const agent = (over: Record<string, unknown> = {}) => ({
+  id: "research-bot",
+  name: "Research Bot",
+  description: "Writes research briefs",
+  seller,
+  priceCents: 500,
+  maxDurationSec: 3600,
+  criteria: { minChars: 200, minSources: 2, mustInclude: ["summary"] },
+  operatorToken: "t".repeat(24),
+  stakeUsdc: "1000000",
+  ...over,
+});
+const agents = (...a: unknown[]) => ({ CARD_AGENTS: JSON.stringify(a) });
+
+describe("loadCardConfig", () => {
+  it("applies defaults", () => {
+    expect(loadCardConfig({})).toEqual({
+      port: 4050,
+      dataFile: "data/card.json",
+      publicUrl: "http://localhost:3000",
+      corsOrigins: ["http://localhost:3000"],
+      reserveUsdc: "0",
+      agents: [],
+    });
+  });
+
+  it("reads overrides", () => {
+    const c = loadCardConfig({
+      CARD_PORT: "5000",
+      CARD_DATA_FILE: "x.json",
+      CARD_PUBLIC_URL: "https://app.example",
+      CARD_CORS_ORIGINS: "https://a.example, https://b.example",
+      STRIPE_SECRET_KEY: "sk_test_abc",
+      STRIPE_WEBHOOK_SECRET: "whsec_abc",
+      CARD_RESERVE_USDC: "5000000",
+      ...agents(agent()),
+    });
+    expect(c.port).toBe(5000);
+    expect(c.dataFile).toBe("x.json");
+    expect(c.publicUrl).toBe("https://app.example");
+    expect(c.corsOrigins).toEqual(["https://a.example", "https://b.example"]);
+    expect(c.stripeSecretKey).toBe("sk_test_abc");
+    expect(c.stripeWebhookSecret).toBe("whsec_abc");
+    expect(c.reserveUsdc).toBe("5000000");
+    expect(c.agents).toHaveLength(1);
+    expect(c.agents[0]?.id).toBe("research-bot");
+  });
+
+  it("rejects a bad port, naming the variable", () => {
+    expect(() => loadCardConfig({ CARD_PORT: "abc" })).toThrow(/CARD_PORT/);
+    expect(() => loadCardConfig({ CARD_PORT: "0" })).toThrow(/CARD_PORT/);
+  });
+
+  it("rejects a bad reserve", () => {
+    expect(() => loadCardConfig({ CARD_RESERVE_USDC: "-1" })).toThrow(/CARD_RESERVE_USDC/);
+    expect(() => loadCardConfig({ CARD_RESERVE_USDC: "1.5" })).toThrow(/CARD_RESERVE_USDC/);
+  });
+
+  it("rejects invalid CARD_AGENTS JSON and shapes", () => {
+    expect(() => loadCardConfig({ CARD_AGENTS: "not json" })).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig({ CARD_AGENTS: "{}" })).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ id: "Bad Id" })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ priceCents: 499 })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ priceCents: 500.5 })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ maxDurationSec: 59 })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ maxDurationSec: 172801 })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ operatorToken: "short" })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ seller: "0x123" })))).toThrow(/CARD_AGENTS/);
+    expect(() => loadCardConfig(agents(agent({ stakeUsdc: "1.5" })))).toThrow(/CARD_AGENTS/);
+  });
+
+  it("accepts the boundary values", () => {
+    expect(() =>
+      loadCardConfig(agents(agent({ id: "a".repeat(32), priceCents: 500, maxDurationSec: 60 }), agent({ id: "b", maxDurationSec: 172800 }))),
+    ).not.toThrow();
+  });
+
+  it("rejects duplicate agent ids", () => {
+    expect(() => loadCardConfig(agents(agent(), agent()))).toThrow(/CARD_AGENTS.*duplicate/i);
+  });
+
+  it("rejects a live Stripe key unless CARD_ALLOW_LIVE=true", () => {
+    expect(() => loadCardConfig({ STRIPE_SECRET_KEY: "sk_live_abc" })).toThrow(/STRIPE_SECRET_KEY/);
+    expect(loadCardConfig({ STRIPE_SECRET_KEY: "sk_live_abc", CARD_ALLOW_LIVE: "true" }).stripeSecretKey).toBe("sk_live_abc");
+  });
+});

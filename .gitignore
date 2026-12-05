@@ -25,3 +25,4 @@ __pycache__/
 .superpowers/
 agents/data/
 apps/bridge/data/
+apps/card/data/
