@@ -13,9 +13,12 @@ import { HederaResponseCodes } from "../hedera/HederaResponseCodes.sol";
 /// @title VerdictRegistry
 /// @notice Evaluator-quorum verdicts on card-backed jobs (Pass / Fail), each open to one bonded dispute within
 ///         `DISPUTE_WINDOW`, decided by an arbiter quorum. Evaluators sign an EIP-712 `Verdict` and arbiters a
-///         `Ruling` (domain `CardVerdicts` / `1`); anyone may submit either. An overturned verdict returns the
-///         bond to the challenger; an upheld one forfeits it to `TREASURY`; a dispute the arbiters leave unruled
-///         for `RULING_TIMEOUT` expires, the verdict stands and the bond goes back to the challenger.
+///         `Ruling` bound to the dispute's `disputedAt` (domain `CardVerdicts` / `1`); anyone may submit either.
+///         Only the receivable's seller or `CUSTOMER_RELAY` (the platform relayer posting a customer's dispute)
+///         may dispute. An overturned verdict returns the bond to the challenger; an upheld one forfeits it to
+///         `TREASURY`. A dispute the arbiters leave unruled for more than `RULING_TIMEOUT` after `disputedAt`
+///         expires by itself (every view treats it as Final with the verdict's outcome, and a ruling is refused);
+///         `expireDispute` then credits the bond back to the challenger.
 /// @dev No owner and no admin: every parameter is immutable. Bonds are pulled, never pushed: a ruling or an expiry
 ///      only credits `claimable` (the challenger, or `TREASURY`), and `claim` pays a recipient its whole credit,
 ///      so a recipient that cannot receive USDC (not associated) can never block a ruling. The contract's USDC
@@ -58,7 +61,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     bytes32 public constant VERDICT_TYPEHASH = keccak256(
         "Verdict(bytes32 id,bytes32 specHash,bytes32 deliverableHash,uint8 outcome,uint8 reason,uint64 issuedAt)"
     );
-    bytes32 public constant RULING_TYPEHASH = keccak256("Ruling(bytes32 id,uint8 outcome)");
+    bytes32 public constant RULING_TYPEHASH = keccak256("Ruling(bytes32 id,uint8 outcome,uint64 disputedAt)");
     /// @notice Oldest verdict (by `issuedAt`) that may still be submitted.
     uint256 public constant MAX_VERDICT_AGE = 1 days;
     uint8 public constant PASS = 1;
@@ -79,8 +82,10 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     uint256 public immutable RULING_TIMEOUT;
     /// @notice USDC a challenger posts to dispute.
     uint256 public immutable DISPUTE_BOND;
-    /// @notice Receives the bonds of upheld verdicts.
+    /// @notice Is credited the bonds of upheld verdicts.
     address public immutable TREASURY;
+    /// @notice The platform relayer that posts a customer's dispute; with the seller, the only allowed challenger.
+    address public immutable CUSTOMER_RELAY;
 
     /// @notice Bonds credited to each recipient by rulings and expiries and not yet claimed.
     mapping(address => uint256) public claimable;
@@ -113,6 +118,8 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     error NO_OPEN_DISPUTE();
     error TOO_EARLY();
     error NOTHING_TO_CLAIM();
+    error NOT_A_PARTY();
+    error RULING_TOO_LATE();
 
     /// @param evaluators_ The evaluator set whose quorum signs verdicts.
     /// @param arbiters_ The arbiter set whose quorum signs rulings.
@@ -122,6 +129,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     /// @param rulingTimeout_ Seconds the arbiters have to rule, 1 hour to 30 days.
     /// @param disputeBond_ USDC base units a challenger posts, non-zero.
     /// @param treasury_ Is credited forfeited bonds, non-zero (it must be associated with USDC to `claim` them).
+    /// @param customerRelay_ The platform relayer allowed to dispute for customers, non-zero.
     constructor(
         SignerSet evaluators_,
         SignerSet arbiters_,
@@ -130,11 +138,12 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         uint256 disputeWindow_,
         uint256 rulingTimeout_,
         uint256 disputeBond_,
-        address treasury_
+        address treasury_,
+        address customerRelay_
     ) EIP712("CardVerdicts", "1") {
         if (
             address(evaluators_) == address(0) || address(arbiters_) == address(0) || address(registry_) == address(0)
-                || address(usdc_) == address(0) || treasury_ == address(0)
+                || address(usdc_) == address(0) || treasury_ == address(0) || customerRelay_ == address(0)
         ) revert ZERO_ADDRESS();
         if (disputeWindow_ < _MIN_WINDOW || disputeWindow_ > _MAX_WINDOW) revert BAD_WINDOW(disputeWindow_);
         if (rulingTimeout_ < _MIN_TIMEOUT || rulingTimeout_ > _MAX_TIMEOUT) revert BAD_TIMEOUT(rulingTimeout_);
@@ -147,6 +156,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         RULING_TIMEOUT = rulingTimeout_;
         DISPUTE_BOND = disputeBond_;
         TREASURY = treasury_;
+        CUSTOMER_RELAY = customerRelay_;
 
         uint256 rc = IHRC719(address(usdc_)).associate();
         // SUCCESS is the positive constant 22, so both casts are lossless (as in StakeVault).
@@ -183,11 +193,13 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         emit VerdictSubmitted(v.id, v.outcome, v.reason, v.specHash, v.deliverableHash);
     }
 
-    /// @notice Disputes the verdict on `id` by posting `DISPUTE_BOND` from the caller: within `DISPUTE_WINDOW` of
-    ///         its submission, once per verdict, and not after the receivable was Repaid.
+    /// @notice Disputes the verdict on `id` by posting `DISPUTE_BOND` from the caller, who must be the
+    ///         receivable's seller or `CUSTOMER_RELAY`: within `DISPUTE_WINDOW` of its submission, once per
+    ///         verdict, and not after the receivable was Repaid.
     function dispute(bytes32 id) external nonReentrant {
         Record storage r = _records[id];
         if (r.submittedAt == 0) revert NO_VERDICT();
+        if (msg.sender != CUSTOMER_RELAY && msg.sender != REGISTRY.get(id).seller) revert NOT_A_PARTY();
         if (r.challenger != address(0)) revert ALREADY_DISPUTED();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > r.submittedAt + DISPUTE_WINDOW) revert WINDOW_CLOSED();
@@ -202,12 +214,14 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
 
     /// @notice Decides the open dispute on `id` with an arbiter quorum's ruling `outcome`. A ruling that differs
     ///         from the verdict overturns it and credits the bond to the challenger; one that agrees credits it to
-    ///         `TREASURY`. Anyone may submit, also after `RULING_TIMEOUT` until the dispute is expired.
+    ///         `TREASURY`. The arbiters sign over the dispute's `disputedAt`. Anyone may submit, up to
+    ///         `disputedAt + RULING_TIMEOUT`.
     function resolve(bytes32 id, uint8 outcome, bytes[] calldata sigs) external nonReentrant {
         Record storage r = _records[id];
         _requireOpenDispute(r);
+        if (_timedOut(r)) revert RULING_TOO_LATE();
         _checkOutcome(outcome);
-        if (!ARBITERS.isQuorum(hashRuling(id, outcome), sigs)) revert QUORUM_NOT_MET();
+        if (!ARBITERS.isQuorum(hashRuling(id, outcome, r.disputedAt), sigs)) revert QUORUM_NOT_MET();
 
         bool overturned = outcome != r.outcome;
         if (overturned) r.outcome = outcome;
@@ -216,14 +230,13 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         _credit(id, overturned ? r.challenger : TREASURY);
     }
 
-    /// @notice Ends a dispute the arbiters left unruled for more than `RULING_TIMEOUT`: the verdict stands and the
-    ///         bond is credited back to the challenger. Anyone may call.
+    /// @notice Closes the books on a dispute the arbiters left unruled for more than `RULING_TIMEOUT` (it already
+    ///         counts as expired in every view, the verdict standing): credits the bond back to the challenger.
+    ///         Anyone may call.
     function expireDispute(bytes32 id) external nonReentrant {
         Record storage r = _records[id];
         _requireOpenDispute(r);
-        // A timeout of at least an hour dwarfs any timestamp drift.
-        // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp <= r.disputedAt + RULING_TIMEOUT) revert TOO_EARLY();
+        if (!_timedOut(r)) revert TOO_EARLY();
 
         r.resolved = true;
         emit DisputeExpired(id);
@@ -252,7 +265,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         Record storage r = _records[id];
         outcome = r.outcome;
         if (r.submittedAt == 0) status = Status.None;
-        else if (r.challenger != address(0)) status = r.resolved ? Status.Final : Status.Disputed;
+        else if (r.challenger != address(0)) status = r.resolved || _timedOut(r) ? Status.Final : Status.Disputed;
         // forge-lint: disable-next-line(block-timestamp)
         else if (block.timestamp > r.submittedAt + DISPUTE_WINDOW) status = Status.Final;
         else status = Status.Pending;
@@ -269,10 +282,10 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         return _records[id].outcome;
     }
 
-    /// @notice Whether a dispute on `id` is open.
+    /// @notice Whether a dispute on `id` is open (raised, not ruled on, and not past its ruling timeout).
     function isDisputed(bytes32 id) external view returns (bool) {
         Record storage r = _records[id];
-        return r.challenger != address(0) && !r.resolved;
+        return r.challenger != address(0) && !r.resolved && !_timedOut(r);
     }
 
     /// @notice The EIP-712 digest evaluators sign for verdict `v`.
@@ -284,9 +297,9 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         );
     }
 
-    /// @notice The EIP-712 digest arbiters sign to rule `outcome` on the dispute of `id`.
-    function hashRuling(bytes32 id, uint8 outcome) public view returns (bytes32) {
-        return _hashTypedDataV4(keccak256(abi.encode(RULING_TYPEHASH, id, outcome)));
+    /// @notice The EIP-712 digest arbiters sign to rule `outcome` on the dispute of `id` raised at `disputedAt`.
+    function hashRuling(bytes32 id, uint8 outcome, uint64 disputedAt) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(RULING_TYPEHASH, id, outcome, disputedAt)));
     }
 
     // ------------------------------------------------------------------ internal
@@ -298,6 +311,13 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     function _credit(bytes32 id, address recipient) private {
         claimable[recipient] += DISPUTE_BOND;
         emit BondCredited(id, recipient, DISPUTE_BOND);
+    }
+
+    /// @dev An unresolved dispute older than `RULING_TIMEOUT`; it counts as expired.
+    function _timedOut(Record storage r) private view returns (bool) {
+        // A timeout of at least an hour dwarfs any timestamp drift.
+        // forge-lint: disable-next-line(block-timestamp)
+        return r.challenger != address(0) && !r.resolved && block.timestamp > r.disputedAt + RULING_TIMEOUT;
     }
 
     function _requireOpenDispute(Record storage r) private view {

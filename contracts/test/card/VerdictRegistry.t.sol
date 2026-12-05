@@ -21,7 +21,9 @@ contract VerdictRegistryTest is CardSigners {
 
     address internal owner = makeAddr("owner");
     address internal treasury = makeAddr("treasury");
+    /// @dev The customer relay: the platform relayer that posts a customer's dispute.
     address internal challenger = makeAddr("challenger");
+    address internal seller = makeAddr("seller");
     address internal stranger = makeAddr("stranger");
 
     Key[] internal evaluatorKeys;
@@ -71,7 +73,8 @@ contract VerdictRegistryTest is CardSigners {
             window,
             timeout,
             bond,
-            treasury
+            treasury,
+            challenger
         );
     }
 
@@ -79,7 +82,7 @@ contract VerdictRegistryTest is CardSigners {
         registry.set(
             rid,
             IReceivableRegistry.Receivable({
-                seller: makeAddr("seller"),
+                seller: seller,
                 buyer: makeAddr("buyer"),
                 currency: address(usdc),
                 amount: 5_000_000,
@@ -130,7 +133,11 @@ contract VerdictRegistryTest is CardSigners {
     }
 
     function _ruling(uint8 outcome) internal view returns (bytes[] memory) {
-        return _sigs(verdicts.hashRuling(id, outcome), _first(_arb(), 2));
+        return _sigs(verdicts.hashRuling(id, outcome, _disputedAt(id)), _first(_arb(), 2));
+    }
+
+    function _disputedAt(bytes32 rid) internal view returns (uint64) {
+        return verdicts.verdictOf(rid).disputedAt;
     }
 
     function _status() internal view returns (VerdictRegistry.Status s, uint8 o) {
@@ -148,6 +155,7 @@ contract VerdictRegistryTest is CardSigners {
         assertEq(verdicts.RULING_TIMEOUT(), TIMEOUT);
         assertEq(verdicts.DISPUTE_BOND(), BOND);
         assertEq(verdicts.TREASURY(), treasury);
+        assertEq(verdicts.CUSTOMER_RELAY(), challenger);
         assertEq(verdicts.MAX_VERDICT_AGE(), 1 days);
         assertTrue(usdc.associated(address(verdicts)));
         assertEq(
@@ -156,22 +164,26 @@ contract VerdictRegistryTest is CardSigners {
                 "Verdict(bytes32 id,bytes32 specHash,bytes32 deliverableHash,uint8 outcome,uint8 reason,uint64 issuedAt)"
             )
         );
-        assertEq(verdicts.RULING_TYPEHASH(), keccak256("Ruling(bytes32 id,uint8 outcome)"));
+        assertEq(verdicts.RULING_TYPEHASH(), keccak256("Ruling(bytes32 id,uint8 outcome,uint64 disputedAt)"));
     }
 
     function test_constructor_revertsOnZeroAddresses() public {
         IReceivableRegistry reg = IReceivableRegistry(address(registry));
         IERC20 u = IERC20(address(usdc));
         vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
-        new VerdictRegistry(SignerSet(address(0)), arbiters, reg, u, WINDOW, TIMEOUT, BOND, treasury);
+        new VerdictRegistry(SignerSet(address(0)), arbiters, reg, u, WINDOW, TIMEOUT, BOND, treasury, challenger);
         vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
-        new VerdictRegistry(evaluators, SignerSet(address(0)), reg, u, WINDOW, TIMEOUT, BOND, treasury);
+        new VerdictRegistry(evaluators, SignerSet(address(0)), reg, u, WINDOW, TIMEOUT, BOND, treasury, challenger);
         vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
-        new VerdictRegistry(evaluators, arbiters, IReceivableRegistry(address(0)), u, WINDOW, TIMEOUT, BOND, treasury);
+        new VerdictRegistry(
+            evaluators, arbiters, IReceivableRegistry(address(0)), u, WINDOW, TIMEOUT, BOND, treasury, challenger
+        );
         vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
-        new VerdictRegistry(evaluators, arbiters, reg, IERC20(address(0)), WINDOW, TIMEOUT, BOND, treasury);
+        new VerdictRegistry(evaluators, arbiters, reg, IERC20(address(0)), WINDOW, TIMEOUT, BOND, treasury, challenger);
         vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
-        new VerdictRegistry(evaluators, arbiters, reg, u, WINDOW, TIMEOUT, BOND, address(0));
+        new VerdictRegistry(evaluators, arbiters, reg, u, WINDOW, TIMEOUT, BOND, address(0), challenger);
+        vm.expectRevert(VerdictRegistry.ZERO_ADDRESS.selector);
+        new VerdictRegistry(evaluators, arbiters, reg, u, WINDOW, TIMEOUT, BOND, treasury, address(0));
     }
 
     function test_constructor_windowBounds() public {
@@ -222,8 +234,8 @@ contract VerdictRegistryTest is CardSigners {
             )
         );
         assertEq(verdicts.hashVerdict(v), keccak256(abi.encodePacked("\x19\x01", domain, vHash)));
-        bytes32 rHash = keccak256(abi.encode(verdicts.RULING_TYPEHASH(), id, PASS));
-        assertEq(verdicts.hashRuling(id, PASS), keccak256(abi.encodePacked("\x19\x01", domain, rHash)));
+        bytes32 rHash = keccak256(abi.encode(verdicts.RULING_TYPEHASH(), id, PASS, uint64(12_345)));
+        assertEq(verdicts.hashRuling(id, PASS, 12_345), keccak256(abi.encodePacked("\x19\x01", domain, rHash)));
     }
 
     // ------------------------------------------------------------------ submit
@@ -496,14 +508,48 @@ contract VerdictRegistryTest is CardSigners {
 
     function test_dispute_revertsWithoutAllowance() public {
         _submit(FAIL);
-        vm.prank(stranger);
+        vm.prank(seller);
         usdc.associate();
-        usdc.mint(stranger, BOND);
+        usdc.mint(seller, BOND);
         vm.expectRevert(
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(verdicts), 0, BOND)
         );
-        vm.prank(stranger);
+        vm.prank(seller);
         verdicts.dispute(id);
+    }
+
+    /// @dev Spec 6.4: only the receivable's seller or the customer relay may dispute.
+    function test_dispute_onlySellerOrCustomerRelay() public {
+        _submit(FAIL);
+        vm.prank(stranger);
+        usdc.associate();
+        usdc.mint(stranger, BOND);
+        vm.prank(stranger);
+        usdc.approve(address(verdicts), BOND);
+        vm.prank(stranger);
+        vm.expectRevert(VerdictRegistry.NOT_A_PARTY.selector);
+        verdicts.dispute(id);
+        // the treasury and the arbiters are not parties either
+        vm.prank(treasury);
+        vm.expectRevert(VerdictRegistry.NOT_A_PARTY.selector);
+        verdicts.dispute(id);
+
+        vm.prank(seller);
+        usdc.associate();
+        usdc.mint(seller, BOND);
+        vm.prank(seller);
+        usdc.approve(address(verdicts), BOND);
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.Disputed(id, seller);
+        vm.prank(seller);
+        verdicts.dispute(id);
+        assertEq(verdicts.verdictOf(id).challenger, seller);
+    }
+
+    function test_dispute_customerRelayMayDispute() public {
+        _submit(PASS);
+        _dispute();
+        assertEq(verdicts.verdictOf(id).challenger, challenger);
     }
 
     // ------------------------------------------------------------------ resolve
@@ -569,6 +615,7 @@ contract VerdictRegistryTest is CardSigners {
         verdicts.resolve(id, PASS, sigs);
 
         _dispute();
+        sigs = _ruling(PASS);
         verdicts.resolve(id, PASS, sigs);
         vm.expectRevert(VerdictRegistry.NO_OPEN_DISPUTE.selector);
         verdicts.resolve(id, PASS, sigs);
@@ -589,7 +636,8 @@ contract VerdictRegistryTest is CardSigners {
         _submit(FAIL);
         _dispute();
         // evaluators are not arbiters
-        bytes[] memory sigs = _sigs(verdicts.hashRuling(id, PASS), _first(_ek(), 2));
+        uint64 at = _disputedAt(id);
+        bytes[] memory sigs = _sigs(verdicts.hashRuling(id, PASS, at), _first(_ek(), 2));
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
         // a ruling for the other outcome
@@ -597,33 +645,112 @@ contract VerdictRegistryTest is CardSigners {
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
         // a ruling for another receivable
-        sigs = _sigs(verdicts.hashRuling(keccak256("other"), PASS), _first(_arb(), 2));
+        sigs = _sigs(verdicts.hashRuling(keccak256("other"), PASS, at), _first(_arb(), 2));
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
         // below threshold, unsorted
-        sigs = _sigs(verdicts.hashRuling(id, PASS), _first(_arb(), 1));
+        sigs = _sigs(verdicts.hashRuling(id, PASS, at), _first(_arb(), 1));
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
-        sigs = _sigsDescending(verdicts.hashRuling(id, PASS), _first(_arb(), 2));
+        sigs = _sigsDescending(verdicts.hashRuling(id, PASS, at), _first(_arb(), 2));
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
         // a ruling under another VerdictRegistry's domain
         VerdictRegistry other = _newVerdicts(WINDOW, TIMEOUT, BOND);
-        sigs = _sigs(other.hashRuling(id, PASS), _first(_arb(), 2));
+        sigs = _sigs(other.hashRuling(id, PASS, at), _first(_arb(), 2));
         vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
         verdicts.resolve(id, PASS, sigs);
         // exactly threshold works
         verdicts.resolve(id, PASS, _ruling(PASS));
     }
 
-    function test_resolve_allowedAfterTimeoutUntilExpired() public {
+    /// @dev Spec 6.4: a ruling is accepted up to `disputedAt + RULING_TIMEOUT` and refused after.
+    function test_resolve_refusedAfterTimeout() public {
         _submit(FAIL);
         _dispute();
-        vm.warp(_now() + TIMEOUT + 1);
-        verdicts.resolve(id, PASS, _ruling(PASS));
+        uint256 disputedAt = _now();
+        bytes[] memory sigs = _ruling(PASS);
+        vm.warp(disputedAt + TIMEOUT + 1);
+        vm.expectRevert(VerdictRegistry.RULING_TOO_LATE.selector);
+        verdicts.resolve(id, PASS, sigs);
+
+        vm.warp(disputedAt + TIMEOUT);
+        verdicts.resolve(id, PASS, sigs);
         assertEq(verdicts.finalOutcome(id), PASS);
         vm.expectRevert(VerdictRegistry.NO_OPEN_DISPUTE.selector);
         verdicts.expireDispute(id);
+    }
+
+    /// @dev Spec 6.4: a ruling is bound to the dispute's `disputedAt`.
+    function test_resolve_rulingBoundToDisputedAt() public {
+        _submit(FAIL);
+        vm.warp(_now() + 1 hours);
+        _dispute();
+        uint64 disputedAt = _disputedAt(id);
+        bytes[] memory sigs = _sigs(verdicts.hashRuling(id, PASS, disputedAt - 1), _first(_arb(), 2));
+        vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
+        verdicts.resolve(id, PASS, sigs);
+        sigs = _sigs(verdicts.hashRuling(id, PASS, 0), _first(_arb(), 2));
+        vm.expectRevert(VerdictRegistry.QUORUM_NOT_MET.selector);
+        verdicts.resolve(id, PASS, sigs);
+        verdicts.resolve(id, PASS, _sigs(verdicts.hashRuling(id, PASS, disputedAt), _first(_arb(), 2)));
+        assertEq(verdicts.outcomeOf(id), PASS);
+    }
+
+    /// @dev Spec 6.4: past `disputedAt + RULING_TIMEOUT` an unruled dispute is expired in every view, before
+    ///      anyone calls `expireDispute`.
+    function test_timedOutDispute_expiresByItselfInViews() public {
+        _submit(FAIL);
+        _dispute();
+        uint256 disputedAt = _now();
+        vm.warp(disputedAt + TIMEOUT);
+        assertTrue(verdicts.isDisputed(id));
+        (VerdictRegistry.Status s,) = _status();
+        assertEq(uint8(s), uint8(VerdictRegistry.Status.Disputed));
+        assertEq(verdicts.finalOutcome(id), 0);
+
+        vm.warp(disputedAt + TIMEOUT + 1);
+        assertFalse(verdicts.isDisputed(id));
+        uint8 o;
+        (s, o) = _status();
+        assertEq(uint8(s), uint8(VerdictRegistry.Status.Final));
+        assertEq(o, FAIL);
+        assertEq(verdicts.finalOutcome(id), FAIL, "the verdict stands");
+        assertEq(verdicts.claimable(challenger), 0, "the bond is credited only by expireDispute");
+
+        verdicts.expireDispute(id);
+        assertEq(verdicts.claimable(challenger), BOND);
+        assertEq(verdicts.finalOutcome(id), FAIL);
+    }
+
+    /// @dev Spec 6.4: the ruling timeout runs from `disputedAt`, not from the verdict's submission.
+    function test_rulingTimeout_runsFromDisputedAt() public {
+        uint64 t = _submit(PASS);
+        // Disputed at the very end of the window, a day after the verdict.
+        vm.warp(t + WINDOW);
+        _dispute();
+        uint256 disputedAt = _now();
+        assertEq(disputedAt, t + WINDOW);
+
+        // A timeout counted from the verdict would already be over here.
+        vm.warp(t + TIMEOUT + 1);
+        assertTrue(verdicts.isDisputed(id), "still disputed: the clock started at disputedAt");
+        vm.expectRevert(VerdictRegistry.TOO_EARLY.selector);
+        verdicts.expireDispute(id);
+        verdicts.resolve(id, FAIL, _ruling(FAIL));
+        assertEq(verdicts.finalOutcome(id), FAIL);
+    }
+
+    function test_rulingTimeout_expiryFromDisputedAt() public {
+        uint64 t = _submit(PASS);
+        vm.warp(t + WINDOW);
+        _dispute();
+        vm.warp(t + WINDOW + TIMEOUT);
+        vm.expectRevert(VerdictRegistry.TOO_EARLY.selector);
+        verdicts.expireDispute(id);
+        vm.warp(t + WINDOW + TIMEOUT + 1);
+        verdicts.expireDispute(id);
+        assertEq(verdicts.finalOutcome(id), PASS);
     }
 
     // ------------------------------------------------------------------ expireDispute
@@ -740,7 +867,7 @@ contract VerdictRegistryTest is CardSigners {
         verdicts.dispute(id2);
 
         verdicts.resolve(id, PASS, _ruling(PASS));
-        verdicts.resolve(id2, PASS, _sigs(verdicts.hashRuling(id2, PASS), _first(_arb(), 2)));
+        verdicts.resolve(id2, PASS, _sigs(verdicts.hashRuling(id2, PASS, _disputedAt(id2)), _first(_arb(), 2)));
         assertEq(verdicts.claimable(treasury), 2 * BOND);
 
         vm.expectEmit(address(verdicts));
@@ -762,7 +889,8 @@ contract VerdictRegistryTest is CardSigners {
             WINDOW,
             TIMEOUT,
             BOND,
-            coldTreasury
+            coldTreasury,
+            challenger
         );
         vm.prank(challenger);
         usdc.approve(address(verdicts), 10 * BOND);
@@ -783,7 +911,8 @@ contract VerdictRegistryTest is CardSigners {
     }
 
     function test_dissociatedChallenger_neverBlocksOverturnOrExpiry() public {
-        address cold = makeAddr("coldChallenger");
+        // The seller disputes, then dissociates.
+        address cold = seller;
         vm.prank(cold);
         usdc.associate();
         usdc.mint(cold, 2 * BOND);

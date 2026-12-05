@@ -40,6 +40,7 @@ abstract contract SettlementVaultBase is CreditFacilityBase, CardSigners {
     address internal guardian = makeAddr("guardian");
     address internal funder = makeAddr("funder");
     address internal treasury = makeAddr("treasury");
+    address internal customerRelay = makeAddr("customerRelay");
 
     RepaymentRouter internal router;
     Key[] internal attestorKeys;
@@ -80,7 +81,8 @@ abstract contract SettlementVaultBase is CreditFacilityBase, CardSigners {
             1 days,
             7 days,
             1_000_000,
-            treasury
+            treasury,
+            customerRelay
         );
         stake = new StakeVault(router, 7 days, 100_000, 5_000_000, 10_000_000, 100_000_000, platform);
         vault = _newVault(router, FEE_LIMIT, RESERVE_SHARE);
@@ -161,6 +163,19 @@ abstract contract SettlementVaultBase is CreditFacilityBase, CardSigners {
 
     function _attestorSigs(SettlementVault.Capture memory c) internal view returns (bytes[] memory) {
         return _sigs(vault.hashCapture(c), _first(attestorKeys, 2));
+    }
+
+    function _sellerDisputes(bytes32 rid) internal {
+        usdc.mint(seller, 1_000_000);
+        vm.startPrank(seller);
+        usdc.approve(address(verdicts), 1_000_000);
+        verdicts.dispute(rid);
+        vm.stopPrank();
+    }
+
+    function _ruling(bytes32 rid, uint8 outcome) internal view returns (bytes[] memory) {
+        uint64 at = verdicts.verdictOf(rid).disputedAt;
+        return _sigs(verdicts.hashRuling(rid, outcome, at), _first(arbiterKeys, 2));
     }
 
     function _settle(SettlementVault.Capture memory c) internal {
@@ -580,30 +595,22 @@ contract SettlementVaultTest is SettlementVaultBase {
 
     function test_settle_revertsWhileDisputed_thenAfterRuling() public {
         _ready(20_000_000);
-        usdc.mint(stranger, 1_000_000);
-        vm.startPrank(stranger);
-        usdc.approve(address(verdicts), 1_000_000);
-        verdicts.dispute(id);
-        vm.stopPrank();
+        _sellerDisputes(id);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
         bytes[] memory sigs = _attestorSigs(c);
         vm.expectRevert(SettlementVault.NOT_PASSED.selector);
         vault.settle(c, sigs);
 
         // Overturned to Fail: still refused.
-        verdicts.resolve(id, FAIL, _sigs(verdicts.hashRuling(id, FAIL), _first(arbiterKeys, 2)));
+        verdicts.resolve(id, FAIL, _ruling(id, FAIL));
         vm.expectRevert(SettlementVault.NOT_PASSED.selector);
         vault.settle(c, sigs);
     }
 
     function test_settle_passUpheldAfterDispute_settles() public {
         _ready(20_000_000);
-        usdc.mint(stranger, 1_000_000);
-        vm.startPrank(stranger);
-        usdc.approve(address(verdicts), 1_000_000);
-        verdicts.dispute(id);
-        vm.stopPrank();
-        verdicts.resolve(id, PASS, _sigs(verdicts.hashRuling(id, PASS), _first(arbiterKeys, 2)));
+        _sellerDisputes(id);
+        verdicts.resolve(id, PASS, _ruling(id, PASS));
         _settle(_capture(id, AMOUNT, 0));
         assertTrue(vault.settled(id));
     }
