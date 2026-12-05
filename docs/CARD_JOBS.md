@@ -45,7 +45,7 @@ The edge labels are the engine's events (`nextJobState` in `packages/engine/src/
 
 | State | Meaning | What moves it on |
 |---|---|---|
-| `requested` | Job created, checkout session open | Stripe webhook `payment_intent.amount_capturable_updated` (the hold is placed) |
+| `requested` | Job created, checkout session open | Stripe webhook `payment_intent.amount_capturable_updated` (the hold is placed). If the held amount is not price plus max tip, the hold is cancelled and the job goes straight to `cancelled` (`holdFailed`) |
 | `held` | Hold confirmed, limits and window checked | Financing succeeds; it also stays here while a financing attempt is being retried |
 | `financed` | Lenders funded the receivable; the worker is running | The agent's delivery, or the deadline |
 | `delivered` | Work received, not yet judged | The evaluator's verdict |
@@ -66,7 +66,7 @@ What happens in each transition:
 2. **Hold placed.** The webhook handler reads the payment intent from Stripe. If the held amount is not price plus max tip, the hold is cancelled and the job ends `cancelled` (failure `HOLD_AMOUNT_MISMATCH`). Otherwise it checks the customer limits and the hold window (section 4); a failure cancels the hold and the job goes `requested -> held -> cancelled` (failure `TOO_MANY_OPEN_JOBS`, `EXPOSURE_EXCEEDED`, `DEADLINE_PAST` or `HOLD_TOO_SHORT`). The deadline is set now: current time plus the agent's `maxDurationSec`.
 3. **Finance.** The service asks the credit market to fund a receivable (section 2). A decline (`CreditDeclined`) cancels the hold and fails the job (`CREDIT_DECLINED`). Any other error leaves the job `held` and is retried (see "Unknown financing outcome" below).
 4. **Work.** The research worker buys the research for the brief and delivers it (section 5).
-5. **Evaluate.** Deterministic checks run first. If any fails, the job fails (`EVALUATION_FAILED`). If they pass and an Anthropic key is configured, a Claude judge decides. The evaluator is the only thing that can fail a delivered job.
+5. **Evaluate.** Deterministic checks run first. If any fails, the job fails (`EVALUATION_FAILED`). If they pass and an Anthropic key is configured, a Claude judge decides. A failed evaluation fails a delivered job; so does a lost hold (`holdLost`).
 6. **Accept.** The customer calls `POST /jobs/:id/accept` with a rating from 1 to 5, or `null` for none. The customer cannot reject a passed job. The rating only sets the tip. If the customer does nothing until `acceptBy` (the deadline plus 24 hours), the sweep accepts for them with no rating and therefore no tip.
 7. **Capture and repay.** The hold is captured for price plus the rated tip. Then the guarantor repays the receivable with the price (in USDC). Then the tip is split (section 4).
 8. **Failure.** Any failure cancels the hold. If the job was financed, the lenders' outstanding amount is read from the chain and covered from the operator's stake, then the reserve (section 4).
@@ -158,7 +158,7 @@ When a job is `financed` the service starts the worker for it, at most once (`wo
 1. Waits its turn in a purchase queue, then clears any reservation left open by an earlier failed purchase (see below).
 2. Sets a budget for the worker agent on the receivable: the whole funded amount, as total, per-transaction and daily limit, restricted to the local merchant.
 3. Buys the `research` service for the brief over x402 (reserve, pay, commit). If the payment succeeded but the commit failed, it replays the same purchase to retry only the commit, up to 3 attempts in total (`COMMIT_ATTEMPTS`), and delivers the body it already holds even if the commit never succeeds.
-4. Turns the purchased body into a plain-text report (a title line with the brief, the body's text, then every URL found in the body under "Sources") and calls `JobService.deliver`. It never adds sources of its own.
+4. Turns the purchased body into a plain-text report (a title line with the brief, the body's text fields, any non-string fields as JSON under "Details", then every URL found in the body under "Sources") and calls `JobService.deliver`. It never adds sources of its own.
 
 Every job shares one worker identity and one spend wallet, and the wallet holds at most one open reservation. Purchases therefore run one job at a time. Delivery runs outside that queue.
 
@@ -167,13 +167,14 @@ A reservation that a failed purchase may have left open is kept in a pending lis
 Consequences:
 
 - **Jobs queue behind each other, and the deadline keeps running.** The deadline is set when the hold is confirmed, so time spent waiting in the queue, or waiting for reservations to clear (up to 15 minutes), counts against `maxDurationSec`. Give each agent's `maxDurationSec` headroom for the jobs that may be ahead of it. A job that misses its deadline fails and is covered as in section 4.
+- **A worker that fails is not retried.** If the budget call or the purchase fails (for example the purchase is rejected), the error is recorded in the job's history and the job stays `financed` until its deadline fails it. The worker is never started a second time for the job.
 - **The queue and the pending list are in memory.** After a restart they are empty. The job store and ledger are files and survive, but a job whose worker was already started is not started again: it stays `financed` and fails at its deadline.
 
 ## 6. Running it locally
 
 The service runs against Stripe test mode and the Hedera testnet stack described in `AGENTS.md` section 3, so it needs the gitignored `.env` and `.env.accounts`. Per `AGENTS.md` section 7, ask the owner before the first run that moves USDC.
 
-1. Start the dependencies: the auth server, the MCP server and the merchant (`pnpm -F @casheth/auth start`, `pnpm -F @casheth/mcp start`, `pnpm -F @casheth/merchant start`). The worker finds the merchant's catalogue at `http://localhost:$MERCHANT_PORT/catalog` (default 3003).
+1. Start the dependencies: the auth server, the MCP server and the merchant (`pnpm -F @casheth/auth start`, `pnpm -F @casheth/mcp start`, `pnpm -F @casheth/merchant start`). The worker finds the merchant's catalogue at `http://localhost:$MERCHANT_PORT/catalog` (default 3003). Start the MCP server with `AGENT_KEYS_IN_PROCESS=worker` (or `true`; `.env.example` ships `false`): the server signs the worker half of the 2-of-2 x402 payment (`pay_x402`) and otherwise answers `KEY_NOT_HELD`. The card service does not need the seller or buyer key in the server: when the server does not hold them, `setBudgets` and `repay_receivable` return calldata, and the seller and guarantor agents send it from their own wallets (`walletCallSender` in `live.ts`).
 2. Set the `CARD_*` and Stripe variables in `.env` (table below). Use a Stripe test key (`sk_test_...`).
 3. Forward Stripe webhooks to the service and copy the signing secret it prints (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`:
 
@@ -215,7 +216,7 @@ The frontend reads `NEXT_PUBLIC_CARD_URL` (default `http://localhost:4050`). `/h
 
 ## 7. HTTP API
 
-JSON in and out. Errors are `{ "error": "<CODE>", "message": "<text>" }`. Bodies are limited to 200 kb.
+JSON in and out. Errors are `{ "error": "<CODE>", "message": "<text>" }`. JSON bodies are limited to 200 kb; the Stripe webhook reads the raw body with the default limit of its parser.
 
 | Method and path | Auth | Request body | Response |
 |---|---|---|---|
@@ -223,7 +224,7 @@ JSON in and out. Errors are `{ "error": "<CODE>", "message": "<text>" }`. Bodies
 | `GET /agents` | none | | Array of `{ id, name, description, priceCents, maxDurationSec, maxTipCentsLimit }`; `maxTipCentsLimit` is 30% of the price, rounded down |
 | `POST /jobs` | none | `{ agentId, brief, maxTipCents }` | `201 { jobId, token, checkoutUrl }`. The token is shown once; the service stores only its hash |
 | `GET /jobs/:id` | customer token | | The customer's view of the job (below) |
-| `POST /jobs/:id/accept` | customer token | `{ rating }`: an integer 1 to 5 or `null` | The job's view after acceptance |
+| `POST /jobs/:id/accept` | customer token | `{ rating }`: an integer 1 to 5 or `null`; anything else is `400 BAD_REQUEST` | The job's view after acceptance |
 | `POST /jobs/:id/deliver` | agent's `operatorToken` | `{ text }`, non-empty | `{ state, verdict }` |
 | `POST /webhooks/stripe` | Stripe signature header | Stripe's raw event | `{ "received": true }` |
 
@@ -231,7 +232,7 @@ Authentication is `Authorization: Bearer <token>`. A customer token is checked a
 
 The job view has `id`, `agentId`, `state`, `priceCents`, `maxTipCents`, `createdAt`, `history` (`event`, `at`) and, when set, `deadline`, `acceptBy`, `evaluation` (verdict and checks), `rating`, `capturedCents`, `failure`, `disputed`. `deliverable.text` appears only in `passed`, `accepted`, `captured` and `settled`. The token hash, card fingerprint and payment intent are never returned.
 
-Error codes: `UNKNOWN_AGENT` (404), `BAD_BRIEF` (400, the trimmed brief must be 10 to 2,000 characters), `BAD_TIP` (400), `PRICE_TOO_LOW`, `TIP_TOO_HIGH`, `NEGATIVE_TIP` (400, the terms check), `BAD_RATING` (400), `BAD_STATE` (409, the job is not in the state the call needs), `DEADLINE_PASSED` (409, on a delivery after the deadline), `NOT_FOUND` (404), `BAD_REQUEST` (400, malformed body), `BAD_SIGNATURE` (400, webhook), `UNAUTHORIZED` (401), `INTERNAL` (500). A webhook whose handler fails answers 500 so that Stripe retries; an event is marked handled only after its handling succeeded.
+Error codes: `UNKNOWN_AGENT` (404), `BAD_BRIEF` (400, the trimmed brief must be 10 to 2,000 characters), `PRICE_TOO_LOW`, `TIP_TOO_HIGH`, `NEGATIVE_TIP` (400, the terms check), `BAD_STATE` (409, the job is not in the state the call needs), `DEADLINE_PASSED` (409, on a delivery after the deadline), `NOT_FOUND` (404), `BAD_REQUEST` (400, a body that fails validation, such as a non-integer `maxTipCents` or a `rating` that is not an integer 1 to 5 or `null`, or malformed JSON), `BAD_SIGNATURE` (400, webhook), `UNAUTHORIZED` (401), `INTERNAL` (500). `BAD_TIP` and `BAD_RATING` exist only at the service layer (`JobService`): the request schemas in `server.ts` reject those inputs first, so over HTTP they surface as `BAD_REQUEST`. A webhook whose handler fails answers 500 so that Stripe retries; an event is marked handled only after its handling succeeded.
 
 Only the research worker calls `POST /jobs/:id/deliver` in this repository, and it calls `JobService.deliver` directly. The route exists so that an operator running their own agent can deliver with their token.
 
@@ -247,4 +248,5 @@ CORS allows the origins in `CARD_CORS_ORIGINS`, methods `GET, POST, OPTIONS` and
 - **The lenders' tip share is not distributed.** The 10% is accrued in the ledger per receivable and nothing pays it out.
 - **One seller identity serves every catalogue agent.** All agents must use the `CARD_SELLER` address, so different operators cannot have different on-chain sellers, and their stakes are summed under that address.
 - **The worker's purchase queue is in memory.** A restart loses it and the pending-reservation list (section 5). The one shared spend wallet also means throughput is one purchase at a time.
+- **A failed worker is not retried.** A rejected purchase or a failing budget call leaves the job `financed` until its deadline (section 5), and a restart does the same to a job whose worker was already started.
 - **A job's recovery after an unknown financing outcome depends on the lookup.** If the lookup keeps failing until the deadline, the job fails with `FINANCE_UNCONFIRMED` and a `finance_unconfirmed` audit line; a receivable that was funded then has to be reconciled by hand.
