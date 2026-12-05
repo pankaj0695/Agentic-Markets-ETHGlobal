@@ -93,6 +93,11 @@ export class FakeStripe implements StripePort {
     this.cancels.add(idempotencyKey);
   }
 
+  async dispute(paymentIntentId: string) {
+    const d = this.holds.get(paymentIntentId)?.dispute;
+    return d && { ...d, amountRefundedCents: 0, chargeRefunded: false };
+  }
+
   async received(paymentIntentId: string): Promise<{ status: string; amountReceivedCents: number }> {
     const h = this.holds.get(paymentIntentId);
     if (!h) throw new Error(`no such payment intent ${paymentIntentId}`);
@@ -266,11 +271,22 @@ export class FakeStake implements StakePort {
     const k = c.operator.toLowerCase();
     c.open = false;
     this.frozen.set(k, (this.frozen.get(k) ?? 0n) - c.frozen);
-    if (n.status === 3) {
+    const lost = n.status === 3;
+    if (lost) {
       this.stakes.set(k, this.stakeOf(c.operator) - c.frozen);
       this.debts.set(k, this.debtOf(c.operator) + c.claimed - c.frozen);
     }
-    return { txHash: this.tx() };
+    const txHash = this.tx();
+    this.resolutions.set(n.id.toLowerCase(), { lost, slashed: lost ? c.frozen : 0n, shortfall: lost ? c.claimed - c.frozen : 0n, txHash });
+    return { txHash };
+  }
+
+  /** V2: each `ChargebackResolved` event, by receivable. */
+  readonly resolutions = new Map<string, { lost: boolean; slashed: bigint; shortfall: bigint; txHash: Hex }>();
+
+  async chargebackResolved(receivableId: Hex) {
+    const r = this.resolutions.get(receivableId.toLowerCase());
+    return r && { ...r };
   }
 
   /** V2 `jobOperator`: the operator each id was ever locked for (kept after release). */

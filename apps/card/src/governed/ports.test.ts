@@ -4,7 +4,7 @@
  * call is encoded and decoded as on Hedera, and every write is signed locally by the relayer's key.
  */
 import { HoldAttestorAbi, SettlementVaultAbi, StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi, type Capture, type Hold, type Verdict } from "@casheth/shared";
-import { createPublicClient, createWalletClient, erc20Abi, getAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from "viem";
+import { createPublicClient, createWalletClient, encodeAbiParameters, encodeEventTopics, erc20Abi, getAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { CoverNotYet, VaultRefused, vaultStake } from "../stake.js";
@@ -34,6 +34,7 @@ function setup() {
   let now = T0;
   const { node, transport } = rpcNode({ now: () => now });
   const mirrorReverts = new Map<string, string>();
+  const mirrorLogs: Record<string, unknown>[] = [];
   const mirror = async <T,>(path: string): Promise<T> => {
     const m = /^\/contracts\/results\/(0x[0-9a-f]{64})$/.exec(path);
     if (m) {
@@ -41,7 +42,7 @@ function setup() {
       if (r?.revert) return { error_message: r.revert } as T;
     }
     if (mirrorReverts.has(path)) return { error_message: mirrorReverts.get(path) } as T;
-    if (path.includes("/results/logs")) return { logs: [], links: { next: null } } as T;
+    if (path.includes("/results/logs")) return { logs: mirrorLogs, links: { next: null } } as T;
     throw new Error(`mirror 404 for ${path}`);
   };
   const clients = {
@@ -268,6 +269,7 @@ function setup() {
     float,
     v2,
     mirrorReverts,
+    mirrorLogs,
     tick: (s: number) => {
       now += s;
     },
@@ -461,6 +463,15 @@ describe("SettlementPort", () => {
 
 describe("StakePort on StakeVaultV2", () => {
   const v2Port = (h: ReturnType<typeof setup>) => vaultStake({ address: VAULT, public: h.clients.public, wallet: h.clients.wallet, minLock: 1_000_000n, mirror: h.clients.mirror, v2: { usdc: USDC, verdicts: VERDICTS } });
+
+  it("chargebackResolved reads the receivable's ChargebackResolved event from the vault's mirror logs", async () => {
+    const h = setup();
+    expect(await v2Port(h).chargebackResolved!(ID)).toBeUndefined();
+    const topics = encodeEventTopics({ abi: StakeVaultV2Abi, eventName: "ChargebackResolved", args: { id: ID, operator: OPERATOR } });
+    const data = encodeAbiParameters([{ type: "bool" }, { type: "uint256" }, { type: "uint256" }], [true, 10_000_000n, 16_000_000n]);
+    h.mirrorLogs.push({ address: VAULT.toLowerCase(), data, topics, block_number: 7, block_hash: `0x${"cd".repeat(48)}`, timestamp: "1800000000.000000001", transaction_hash: `0x${"ef".repeat(32)}`, transaction_index: 0, index: 0 });
+    expect(await v2Port(h).chargebackResolved!(ID)).toEqual({ lost: true, slashed: 10_000_000n, shortfall: 16_000_000n, txHash: `0x${"ef".repeat(32)}` });
+  });
 
   it("the position adds frozen stake and the operator's recapture allowance", async () => {
     const h = setup();

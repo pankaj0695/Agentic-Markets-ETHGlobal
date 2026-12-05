@@ -44,6 +44,11 @@ export interface StripePort {
    */
   capture(paymentIntentId: string, amountCents: number, idempotencyKey: string): Promise<{ capturedCents: number }>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
+  /**
+   * Governed chargebacks: the charge's newest dispute as this service reads it (its own check of the attestors'
+   * notice), with the charge's refund facts; undefined when the charge has none.
+   */
+  dispute(paymentIntentId: string): Promise<{ id: string; status: string; amountCents: number; amountRefundedCents?: number; chargeRefunded?: boolean } | undefined>;
   /** Reconciliation: the payment intent's status and `amount_received` (cents). */
   received(paymentIntentId: string): Promise<{ status: string; amountReceivedCents: number }>;
   /** Throws on a bad signature. */
@@ -136,6 +141,16 @@ export function liveStripe(o: { secretKey: string; webhookSecret: string; client
         if (pi?.status === "canceled") return;
         throw err;
       }
+    },
+
+    async dispute(paymentIntentId) {
+      const pi = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
+      const charge = typeof pi.latest_charge === "object" && pi.latest_charge !== null ? pi.latest_charge : undefined;
+      if (!charge?.disputed) return undefined;
+      const list = await stripe.disputes.list({ payment_intent: pi.id, limit: 10 });
+      const newest = [...list.data].sort((a, b) => b.created - a.created)[0];
+      if (!newest) return undefined;
+      return { id: newest.id, status: newest.status, amountCents: newest.amount, amountRefundedCents: charge.amount_refunded, chargeRefunded: charge.refunded };
     },
 
     async received(paymentIntentId) {

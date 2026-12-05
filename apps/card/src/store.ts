@@ -109,6 +109,13 @@ export type Job = {
   };
   /** Governed mode: a dispute event arrived whose notice is not yet on StakeVaultV2; the sweep retries. */
   chargebackDue?: boolean;
+  /**
+   * Governed mode: when the dispute is looked at again without a Stripe event: an open chargeback whose close may have
+   * been missed, or an inquiry that may escalate.
+   */
+  chargebackCheckAt?: number;
+  /** Governed mode: the one `chargeback_inquiry` audit line was written. */
+  chargebackInquiryAudited?: boolean;
   // --- governed mode (CARD_STACK_FILE) ---
   /** The hold attestors' quorum attestation on HoldAttestor (`tx` absent when it was found on chain). */
   attestation?: { tx?: Hex; signers: Address[] };

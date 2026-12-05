@@ -118,3 +118,64 @@ describe("governed chargebacks", () => {
     expect(audited(k, "dispute_closed")).toHaveLength(1);
   });
 });
+
+describe("the chargeback notice is checked against the service's own read of Stripe (S3 review M-6, M-4, M-5)", () => {
+  it("refuses a notice whose amount or status differs from the dispute the service reads, and sends nothing", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    h.stripe.holds.get(pi)!.dispute = { id: "dp_1", status: "needs_response", amountCents: 2_600 };
+    h.gov.tamper = (path, s) => (path === "/attest/chargeback" ? { ...s, amount: 99_000_000n } : s);
+    await h.service.onCardEvent(opened(pi));
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/^chargeback: the ChargebackNotice the signers returned names amount 99000000, not 26000000/);
+    h.gov.tamper = (path, s) => (path === "/attest/chargeback" ? { ...s, status: 3 } : s);
+    await h.service.sweep();
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/names status 3, not 1/);
+    expect(h.stake.chargebackWrites).toEqual([]);
+    expect(job(h, jobId).chargebackDue).toBe(true);
+  });
+
+  it("an inquiry is not a chargeback: no attestor is asked, the flag is dropped and the dispute is looked at again later", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    const hold = h.stripe.holds.get(pi)!;
+    hold.dispute = { id: "dp_1", status: "warning_needs_response", amountCents: 2_600 };
+    await h.service.onCardEvent(opened(pi));
+    expect(job(h, jobId).chargebackDue).toBeUndefined();
+    expect(job(h, jobId).chargebackCheckAt).toBeGreaterThan(h.clock.now());
+    expect(h.gov.asked.some((a) => a.path === "/attest/chargeback")).toBe(false);
+    hold.dispute.status = "needs_response"; // it escalated
+    await h.service.sweep();
+    expect(job(h, jobId).chargeback).toBeUndefined();
+    h.clock.advance(13 * 3_600);
+    await h.service.sweep();
+    expect(job(h, jobId).chargeback?.status).toBe("open");
+  });
+
+  it("an open chargeback whose close was never announced is asked again later and resolved", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    const hold = h.stripe.holds.get(pi)!;
+    hold.dispute = { id: "dp_1", status: "needs_response", amountCents: 2_600 };
+    await h.service.onCardEvent(opened(pi));
+    hold.dispute.status = "won"; // charge.dispute.closed missed
+    await h.service.sweep();
+    expect(job(h, jobId).chargeback?.status).toBe("open");
+    h.clock.advance(13 * 3_600);
+    await h.service.sweep();
+    expect(job(h, jobId).chargeback?.status).toBe("won");
+    expect(job(h, jobId).chargebackCheckAt).toBeUndefined();
+  });
+
+  it("a chargeback someone else resolved takes won or lost from the vault's event, not from today's notice", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    const hold = h.stripe.holds.get(pi)!;
+    hold.dispute = { id: "dp_1", status: "needs_response", amountCents: 2_600 };
+    await h.service.onCardEvent(opened(pi));
+    await h.stake.resolveChargeback({ id: rid(h, pi), status: 2, amount: 26_000_000n, issuedAt: 0n, vault: "0x0000000000000000000000000000000000000000" });
+    hold.dispute.status = "lost"; // a later refund now makes the attestors read it as lost
+    await h.service.onCardEvent(closed(pi));
+    expect(job(h, jobId).chargeback).toMatchObject({ status: "won", resolveTx: expect.stringMatching(/^0x/) });
+    expect(job(h, jobId).chargeback?.slashedUsdc).toBeUndefined();
+  });
+});

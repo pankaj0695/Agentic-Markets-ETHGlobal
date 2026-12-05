@@ -314,6 +314,7 @@ export class JobService {
         fail: (job, event, failure, detail) => this.fail(job, event, failure, detail),
         stake: d.stake,
         promised: (job) => this.promised(job),
+        dispute: (pi) => d.stripe.dispute(pi),
       });
     }
   }
@@ -474,7 +475,7 @@ export class JobService {
       // A job being worked on by another path (a webhook, a request), or whose step needs a seller turn held elsewhere,
       // is left to that path and the next sweep: the sweep never waits on it.
       if (this.queues.has(listed.id)) continue;
-      if (this.gov && this.sellerTurn.busy(listed.seller) && (SELLER_TURN_STATES.has(listed.state) || listed.chargebackDue)) continue;
+      if (this.gov && this.sellerTurn.busy(listed.seller) && (SELLER_TURN_STATES.has(listed.state) || this.gov.chargebackWanted(listed))) continue;
       try {
         await this.serial(listed.id, () => this.resume(listed.id));
         await this.startWorker(listed.id);
@@ -1711,7 +1712,7 @@ export class JobService {
   private async resume(jobId: string): Promise<void> {
     const job = this.d.store.get(jobId);
     if (!job) return;
-    if (this.gov && job.chargebackDue) await this.governedChargeback(job);
+    if (this.gov?.chargebackWanted(job)) await this.governedChargeback(job);
     switch (job.state) {
       case "requested":
         // Nobody paid within a day: the checkout is closed as abandoned (no hold exists, so nothing is cancelled).

@@ -117,6 +117,8 @@ export interface StakePort {
   openChargeback?(notice: ChargebackNotice, sigs: readonly Hex[]): Promise<{ txHash?: Hex }>;
   /** V2: resolves the open chargeback (status 2 won, 3 lost); one already resolved is success. */
   resolveChargeback?(notice: ChargebackNotice, sigs: readonly Hex[]): Promise<{ txHash?: Hex }>;
+  /** V2: the receivable's `ChargebackResolved` event (mirror logs), if visible: won or lost, the slash and the shortfall. Reads only. */
+  chargebackResolved?(receivableId: Hex): Promise<{ lost: boolean; slashed: bigint; shortfall: bigint; txHash: Hex } | undefined>;
 }
 
 export type CoverOptions = {
@@ -252,6 +254,7 @@ export class CoverEventMissing extends Error {
 
 const COVERED_TOPIC = encodeEventTopics({ abi: StakeVaultAbi, eventName: "Covered" })[0]!.toLowerCase();
 const LOCKED_TOPIC = encodeEventTopics({ abi: StakeVaultV2Abi, eventName: "Locked" })[0]!.toLowerCase();
+const RESOLVED_TOPIC = encodeEventTopics({ abi: StakeVaultV2Abi, eventName: "ChargebackResolved" })[0]!.toLowerCase();
 
 /** V2: the amount the vault locked for `id`, from its `Locked` event among the lock transaction's logs. */
 function lockedAmount(logs: Log[], id: Hex): bigint | undefined {
@@ -543,6 +546,13 @@ export function vaultStake(o: {
       if (done(await port.chargebackOf!(notice.id).catch(() => undefined))) return {};
       throw err;
     }
+  };
+  port.chargebackResolved = async (receivableId) => {
+    const { logs } = await mirrorContractLogs(o.mirror, address, { keep: (l) => l.topics[0]?.toLowerCase() === RESOLVED_TOPIC && l.topics[1]?.toLowerCase() === receivableId.toLowerCase() });
+    const log = logs.at(-1);
+    if (!log?.transactionHash) return undefined;
+    const { args } = decodeEventLog({ abi: StakeVaultV2Abi, eventName: "ChargebackResolved", data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+    return { lost: args.lost, slashed: args.slashed, shortfall: args.shortfall, txHash: log.transactionHash };
   };
   port.openChargeback = (notice, sigs) => chargeback("openChargeback", notice, sigs, (c) => c !== undefined);
   port.resolveChargeback = (notice, sigs) => chargeback("resolveChargeback", notice, sigs, (c) => c !== undefined && !c.open);
