@@ -304,7 +304,12 @@ At creation, a refusal is a `409` with that code and no job is stored; a positio
 - **Mined and reverted:** the hash is cleared, the revert is counted, and the next sweep sends a new cover.
 - **No receipt:** the service waits. It sends a new cover only once the old one can no longer be mined. That is 300 s after the broadcast call ended (`COVER_TX_EXPIRY_SEC`): each submission reaches Hedera at once, and Hedera refuses a transaction more than its valid duration (at most 180 s) after its valid start; the extra 120 s cover clock skew and receipt lag. A cover whose broadcast end was never recorded (the process stopped mid-send) waits from signing for the transport's whole retry window (`RELAY_REQUEST_MAX_MS` in `packages/hedera/src/client.ts`: six attempts of up to 60 s plus 31 s of back-off) plus those 300 s (`COVER_TX_EXPIRY_NO_BROADCAST_END_SEC`, 691 s).
 - **Rejected by the relay** (a JSON-RPC error from its precheck, such as an empty controller balance or a wrong nonce): the job waits until the cover expires, as above, because an earlier resubmission of the same bytes may have landed. Its receipt, if it shows, is used. At expiry the rejection counts like a revert.
-- **An expired or rejected cover is kept** (`coverEarlier`). If a later cover fails, the earlier ones' receipts are read first. One that landed resolves the job with its split, and the later failure is not counted.
+- **An expired or rejected cover is kept** (`coverEarlier`), because it may have landed unseen. While the job has one, nothing new is sent and nothing is concluded from a preview (no `NothingToPay`, no new cover) until each is resolved:
+  - its receipt or the vault's mirror logs show a cover for the receivable, and the job is covered with that split;
+  - its receipt shows a revert;
+  - it is ruled out, either because the job's lock still holds stake (a cover always empties it) or because an hour (`EARLIER_COVER_GRACE_SEC`) passed since it expired with no trace.
+
+  Until then each sweep records the wait and tries again. If a later cover fails, the earlier ones' receipts are read first: one that landed resolves the job, and the later failure is not counted.
 
 A split is never taken from `previewCover`. Only a job with no hash on record (a record from before this rule) falls back to the vault's mirror-node logs. That fallback runs when nothing is owed or its lock was emptied, and returns the receivable's last `Covered` event after the job's creation. If nothing is owed and no event is found, the split cannot be known: the error is recorded, one `cover_unconfirmed` audit line is written per job, and the sweep tries again.
 

@@ -114,6 +114,12 @@ export const COVER_TX_EXPIRY_SEC = HEDERA_MAX_VALID_DURATION_SEC + COVER_EXPIRY_
  * kept resubmitting for the relay transport's whole retry window (`RELAY_REQUEST_MAX_MS`) after signing.
  */
 export const COVER_TX_EXPIRY_NO_BROADCAST_END_SEC = Math.ceil(RELAY_REQUEST_MAX_MS / 1000) + COVER_TX_EXPIRY_SEC;
+/**
+ * An earlier (expired or rejected) cover with no receipt, no `Covered` log and a lock that a cover would have emptied
+ * but something else did is ruled out this long after it expired: a mined transaction shows in the relay and the mirror
+ * within minutes, so an hour of neither means it was never mined.
+ */
+export const EARLIER_COVER_GRACE_SEC = 3_600;
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -778,13 +784,21 @@ export class JobService {
       if (this.d.now() < coverExpiresAt(pending)) {
         throw new Error(`cover transaction ${pending.txHash} has no receipt yet; waiting before sending another`);
       }
-      // Expired: it can no longer be mined. Kept as an earlier cover, in case a revert later shows it landed.
+      // Expired: it can no longer be mined, but it may have landed unseen. Kept as an earlier cover (see below).
       delete job.coverPending;
-      job.coverEarlier = [...(job.coverEarlier ?? []), pending.txHash];
+      job.coverEarlier = [...(job.coverEarlier ?? []), { txHash: pending.txHash, expiredAt: this.d.now() }];
       this.d.store.put(job);
       if (pending.rejected) {
         const reason = `rejected by the relay: ${pending.rejected}`;
         return this.coverFailed(job, pending.txHash, reason, new Error(`cover transaction ${pending.txHash} was ${reason}`));
+      }
+    }
+    // Neither a new cover nor a preview-based outcome (`NothingToPay`) while an earlier cover may have landed.
+    if (job.coverEarlier?.length) {
+      const earlier = await this.resolveEarlierCovers(job);
+      if (earlier === "landed") return true;
+      if (earlier === "unknown") {
+        throw new Error(`an earlier cover of this job (${job.coverEarlier.map((e) => e.txHash).join(", ")}) may have landed unseen; waiting for its receipt`);
       }
     }
     let split: Awaited<ReturnType<StakePort["cover"]>>;
@@ -817,6 +831,41 @@ export class JobService {
     return this.recordVaultCover(job, split);
   }
 
+  /**
+   * Resolves the job's earlier covers before anything new is sent or concluded from a preview:
+   * - `landed`: a receipt, or the vault's mirror logs, show a cover for this receivable; its split is recorded;
+   * - `ruled_out`: none of them can still have landed. Each is resolved by a reverted receipt, or ruled out by the
+   *   job's lock still holding stake (a cover always empties it) or by `EARLIER_COVER_GRACE_SEC` passing since it
+   *   expired with no trace;
+   * - `unknown`: otherwise. The caller waits for the next sweep.
+   */
+  private async resolveEarlierCovers(job: Job): Promise<"landed" | "ruled_out" | "unknown"> {
+    const stake = this.d.stake!;
+    const receivableId = job.receivableId!;
+    const open: NonNullable<Job["coverEarlier"]> = [];
+    for (const earlier of job.coverEarlier ?? []) {
+      const outcome = await stake.coverOutcome(receivableId, earlier.txHash);
+      if (outcome.status === "success") {
+        this.recordVaultCover(job, outcome.split);
+        return "landed";
+      }
+      if (outcome.status === "pending") open.push(earlier);
+    }
+    if (open.length > 0) {
+      const event = await stake.coverEvent(receivableId, job.createdAt);
+      if (event) {
+        this.recordVaultCover(job, event);
+        return "landed";
+      }
+    }
+    job.coverEarlier = open;
+    this.d.store.put(job);
+    if (open.length === 0) return "ruled_out";
+    const lock = await stake.lockOf(receivableId);
+    if (lock && lock.amount > 0n) return "ruled_out";
+    return open.every((e) => this.d.now() >= e.expiredAt + EARLIER_COVER_GRACE_SEC) ? "ruled_out" : "unknown";
+  }
+
   private recordVaultCover(job: Job, s: Awaited<ReturnType<StakePort["cover"]>>): boolean {
     job.cover = { owedUsdc: s.owed.toString(), fromStake: s.fromStake.toString(), fromReserve: s.fromReserve.toString(), lenderLoss: s.lenderLoss.toString(), repayTx: s.txHash };
     delete job.coverPending;
@@ -835,8 +884,8 @@ export class JobService {
   private async coverFailed(job: Job, txHash: Hex, revertReason: string | undefined, err: Error): Promise<boolean> {
     delete job.coverPending;
     for (const earlier of job.coverEarlier ?? []) {
-      if (earlier === txHash) continue;
-      const outcome = await this.d.stake!.coverOutcome(job.receivableId!, earlier);
+      if (earlier.txHash === txHash) continue;
+      const outcome = await this.d.stake!.coverOutcome(job.receivableId!, earlier.txHash);
       if (outcome.status === "success") return this.recordVaultCover(job, outcome.split);
     }
     const reverts = (job.coverReverts ?? 0) + 1;

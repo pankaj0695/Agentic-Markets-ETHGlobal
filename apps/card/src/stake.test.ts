@@ -472,6 +472,20 @@ describe("vaultStake cover", () => {
   });
 });
 
+describe("vaultStake coverEvent (the mirror's record of a cover)", () => {
+  it("returns this id's last Covered event after `since`, or undefined; it never sends", async () => {
+    const coverTx = keccak256(toHex("landed"));
+    const s = setup([
+      { id: ID, split: [8_000_000n, 3_000_000n, 4_000_000n, 1_000_000n], txHash: coverTx, timestamp: "2.0" },
+      { id: OTHER_ID, split: [1n, 1n, 0n, 0n], txHash: keccak256(toHex("other")), timestamp: "3.0" },
+    ]);
+    expect(await s.port.coverEvent(ID, 1_800_000_000)).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 4_000_000n, lenderLoss: 1_000_000n, txHash: coverTx });
+    expect(s.mirror.requests).toEqual([`${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
+    expect(await setup().port.coverEvent(ID)).toBeUndefined();
+    expect(s.node.sent).toEqual([]);
+  });
+});
+
 describe("vaultStake coverOutcome (a cover sent earlier, by hash)", () => {
   const sentCover = async (s: ReturnType<typeof setup>) => {
     s.node.locks.set(ID, { operator: OPERATOR, amount: 2_000_000n });

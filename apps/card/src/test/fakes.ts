@@ -187,7 +187,7 @@ export class FakeCredit implements CreditPort {
   }
 }
 
-type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "coverOutcome" | "preview";
+type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "coverEvent" | "coverOutcome" | "preview";
 type StakeLock = { operator: Address; amount: bigint };
 
 /**
@@ -376,6 +376,12 @@ export class FakeStake implements StakePort {
     this.covered.set(id, { ...out, visible });
     this.receipts.set(txHash, { status: "success", split: out, visible });
     return out;
+  }
+
+  async coverEvent(receivableId: Hex, _since?: number) {
+    this.enter("coverEvent", [receivableId]);
+    const c = this.covered.get(receivableId.toLowerCase());
+    return c?.visible ? { owed: c.owed, fromStake: c.fromStake, fromReserve: c.fromReserve, lenderLoss: c.lenderLoss, txHash: c.txHash } : undefined;
   }
 
   async coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome> {

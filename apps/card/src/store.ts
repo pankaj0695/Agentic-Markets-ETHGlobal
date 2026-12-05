@@ -60,8 +60,11 @@ export type Job = {
    * set, a retry reads that transaction's receipt instead of covering again.
    */
   coverPending?: { txHash: Hex; signedAt: number; broadcastEndedAt?: number; rejected?: string };
-  /** Vault mode: covers of this job that expired unseen or were rejected by the relay; one may still prove it landed. */
-  coverEarlier?: Hex[];
+  /**
+   * Vault mode: covers of this job that expired unseen or were rejected by the relay (with when they expired); one may
+   * still prove it landed, so no new cover and no preview-based outcome is recorded while one is unresolved.
+   */
+  coverEarlier?: { txHash: Hex; expiredAt: number }[];
   /** Vault mode: cover transactions of this job that were mined reverted, or rejected by the relay and expired. */
   coverReverts?: number;
   /** Vault mode: set after the third cover revert (the last reason): no cover is sent again until an operator clears it. */

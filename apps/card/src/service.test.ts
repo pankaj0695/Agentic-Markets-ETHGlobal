@@ -5,7 +5,7 @@ import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
-import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService } from "./service.js";
+import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, EARLIER_COVER_GRACE_SEC, JobError, JobService } from "./service.js";
 import { JobStore } from "./store.js";
 import { VaultReverted } from "./stake.js";
 import { FakeCredit, FakeJudge, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./test/fakes.js";
@@ -1762,10 +1762,12 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     h.clock.advance(COVER_TX_EXPIRY_SEC);
     h.stake.bond(seller, 1_000_000n); // something to pay, so cover B is sent...
     h.stake.revertCover = 1; // ...and reverts, also unseen at first
+    // A stale view of the lock (still holding stake) rules A out, so B is sent.
+    vi.spyOn(h.stake, "lockOf").mockResolvedValueOnce({ operator: seller, amount: 3_000_000n });
     await h.service.sweep();
     const second = job(h, jobId).coverPending!.txHash;
     expect(second).not.toBe(first);
-    expect(job(h, jobId).coverEarlier).toEqual([first]);
+    expect(job(h, jobId).coverEarlier).toEqual([{ txHash: first, expiredAt: T0 + COVER_TX_EXPIRY_SEC }]);
     h.stake.reveal();
     await h.service.sweep();
     const j = job(h, jobId);
@@ -1774,6 +1776,78 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     expect(j.coverEarlier).toBeUndefined();
     expect(stakeCalls(h, "cover")).toHaveLength(2);
     expect(applied(h)).toBe(1);
+  });
+
+  it("an expired partial cover that landed unseen blocks any preview-based outcome: nothing recorded or sent until its receipt shows", async () => {
+    const h = vault(3_000_000n, 50_000_000n);
+    h.stake.maxReservePerCover = 4_000_000n; // A pays 3 + 4 of 8: afterwards the preview shows nothing to pay
+    h.stake.coverLag = true;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const first = job(h, jobId).coverPending!.txHash;
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    await h.service.sweep();
+    h.clock.advance(30);
+    await h.service.sweep();
+    let j = job(h, jobId);
+    expect(j.state).toBe("released");
+    expect(j.cover).toBeUndefined();
+    expect(j.coverPending).toBeUndefined();
+    expect(j.coverEarlier).toEqual([{ txHash: first, expiredAt: T0 + COVER_TX_EXPIRY_SEC }]);
+    expect(j.history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("earlier cover") });
+    expect(h.audits.filter((a) => a.type === "cover_unfunded")).toEqual([]);
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+
+    h.stake.reveal();
+    await h.service.sweep();
+    j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "4000000", lenderLoss: "1000000", repayTx: first } });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    expect(applied(h)).toBe(1);
+  });
+
+  it("an earlier cover the mirror logs show landed resolves the job, even while its receipt is not found", async () => {
+    const h = vault();
+    h.stake.coverLag = true;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const first = job(h, jobId).coverPending!.txHash;
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    vi.spyOn(h.stake, "coverOutcome").mockResolvedValue({ status: "pending" });
+    h.stake.reveal(); // the event is in the mirror's logs; the relay still has no receipt
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "5000000", repayTx: first } });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+  });
+
+  it("an earlier cover that never landed is ruled out when the job's lock still holds stake: a new cover is sent", async () => {
+    const h = vault();
+    h.stake.coverNeverMined = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000" } });
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+  });
+
+  it("an earlier cover with an emptied lock and no trace is ruled out only an hour after it expired", async () => {
+    const h = vault();
+    h.stake.coverNeverMined = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    h.stake.locks.get(job(h, jobId).receivableId!.toLowerCase())!.amount = 0n; // another job's cover emptied it
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    await h.service.sweep();
+    h.clock.advance(EARLIER_COVER_GRACE_SEC - 1);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "5000000" } });
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+    expect(EARLIER_COVER_GRACE_SEC).toBe(3_600);
   });
 
   it("a broadcast the relay rejects outright counts like a revert once it expired: 3 of them halt the job with cover_failed", async () => {

@@ -61,6 +61,8 @@ export interface StakePort {
    * the transport may resubmit the signed bytes until then. `since` (unix seconds) bounds the mirror-log fallback.
    */
   cover(receivableId: Hex, o?: CoverOptions): Promise<CoverSplit & { txHash: Hex }>;
+  /** The last `Covered` event for `receivableId` in the vault's mirror-node logs after `since` (unix seconds). Reads only. */
+  coverEvent(receivableId: Hex, since?: number): Promise<(CoverSplit & { txHash: Hex }) | undefined>;
   /** The outcome of the cover transaction `txHash` sent earlier for `receivableId`. Reads only. */
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
@@ -266,9 +268,7 @@ export function vaultStake(o: {
       if (!lock) throw new Error(`no stake lock for ${receivableId}: the vault covers only registered jobs`);
       const now = await port.preview(receivableId);
       if (now.owed === 0n || lock.amount === 0n) {
-        const after = opts.since !== undefined ? `${opts.since}.000000000` : undefined;
-        const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
-        const prior = lastCovered(logs, receivableId);
+        const prior = await port.coverEvent(receivableId, opts.since);
         if (prior) return prior;
         if (now.owed === 0n) throw new CoverEventMissing(receivableId);
       }
@@ -278,6 +278,12 @@ export function vaultStake(o: {
       const split = lastCovered(sent.logs, receivableId);
       if (!split) throw new CoverEventMissing(receivableId);
       return { ...split, txHash: sent.hash };
+    },
+
+    async coverEvent(receivableId, since) {
+      const after = since !== undefined ? `${since}.000000000` : undefined;
+      const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
+      return lastCovered(logs, receivableId);
     },
 
     async coverOutcome(receivableId, txHash) {
