@@ -36,8 +36,8 @@ describe("ReserveLedger", () => {
     l.addStake(lower, 500_000n);
     l.creditReserve(200_000n, "tip:job_1");
     l.creditReserve(300_000n, "tip:job_2");
-    l.accrueLenderBonus(receivable, 100_000n);
-    l.accrueLenderBonus(receivable.toLowerCase() as Hex, 50_000n);
+    l.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
+    l.accrueLenderBonus(receivable.toLowerCase() as Hex, 50_000n, "tip:job_2");
     expect(l.stakeOf(seller)).toBe(1_500_000n);
     expect(l.stakeOf(lower)).toBe(1_500_000n);
     expect(l.reserve()).toBe(500_000n);
@@ -47,8 +47,8 @@ describe("ReserveLedger", () => {
       { at: 1_800_000_001, kind: "stake", memo: lower, amounts: { usdc: "500000" } },
       { at: 1_800_000_002, kind: "reserve", memo: "tip:job_1", amounts: { usdc: "200000" } },
       { at: 1_800_000_003, kind: "reserve", memo: "tip:job_2", amounts: { usdc: "300000" } },
-      { at: 1_800_000_004, kind: "lenderBonus", memo: receivable.toLowerCase(), amounts: { usdc: "100000" } },
-      { at: 1_800_000_005, kind: "lenderBonus", memo: receivable.toLowerCase(), amounts: { usdc: "50000" } },
+      { at: 1_800_000_004, kind: "lenderBonus", memo: "tip:job_1", amounts: { receivableId: receivable.toLowerCase(), usdc: "100000" } },
+      { at: 1_800_000_005, kind: "lenderBonus", memo: "tip:job_2", amounts: { receivableId: receivable.toLowerCase(), usdc: "50000" } },
     ]);
   });
 
@@ -86,11 +86,52 @@ describe("ReserveLedger", () => {
     expect(l.entries().filter((e) => e.kind === "cover")).toHaveLength(1);
   });
 
+  it("creditReserve and accrueLenderBonus with the same memo apply once", () => {
+    const l = new ReserveLedger();
+    l.creditReserve(200_000n, "tip:job_1");
+    l.creditReserve(200_000n, "tip:job_1");
+    l.creditReserve(999_000n, "tip:job_1");
+    l.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
+    l.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
+    l.accrueLenderBonus(receivable, 999_000n, "tip:job_1");
+    expect(l.reserve()).toBe(200_000n);
+    expect(l.lenderBonus(receivable)).toBe(100_000n);
+    expect(l.entries().map((e) => e.kind)).toEqual(["reserve", "lenderBonus"]);
+  });
+
+  it("keeps memos of different kinds independent", () => {
+    const l = new ReserveLedger(undefined, { reserveUsdc: 1_000_000n, stakes: { [seller]: 500_000n } });
+    expect(l.cover(seller, 700_000n, "job_1")).toEqual({ fromStake: 500_000n, fromReserve: 200_000n, lenderLoss: 0n });
+    l.creditReserve(300_000n, "job_1");
+    l.accrueLenderBonus(receivable, 40_000n, "job_1");
+    expect(l.reserve()).toBe(1_100_000n);
+    expect(l.lenderBonus(receivable)).toBe(40_000n);
+    expect(l.entries().map((e) => [e.kind, e.memo])).toEqual([
+      ["cover", "job_1"],
+      ["reserve", "job_1"],
+      ["lenderBonus", "job_1"],
+    ]);
+  });
+
+  it("remembers applied reserve credits and lender bonuses across a restart", () => {
+    const file = tempFile();
+    const l = new ReserveLedger(file);
+    l.creditReserve(200_000n, "tip:job_1");
+    l.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
+
+    const reopened = new ReserveLedger(file);
+    reopened.creditReserve(200_000n, "tip:job_1");
+    reopened.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
+    expect(reopened.reserve()).toBe(200_000n);
+    expect(reopened.lenderBonus(receivable)).toBe(100_000n);
+    expect(new ReserveLedger(file).entries()).toHaveLength(2);
+  });
+
   it("refuses negative amounts", () => {
     const l = new ReserveLedger();
     expect(() => l.addStake(seller, -1n)).toThrow(RangeError);
     expect(() => l.creditReserve(-1n, "x")).toThrow(RangeError);
-    expect(() => l.accrueLenderBonus(receivable, -1n)).toThrow(RangeError);
+    expect(() => l.accrueLenderBonus(receivable, -1n, "x")).toThrow(RangeError);
     expect(() => l.cover(seller, -1n, "cover:job_1")).toThrow(RangeError);
     expect(() => new ReserveLedger(undefined, { reserveUsdc: -1n, stakes: {} })).toThrow(RangeError);
     expect(() => new ReserveLedger(undefined, { reserveUsdc: 0n, stakes: { [seller]: -1n } })).toThrow(RangeError);
@@ -107,7 +148,7 @@ describe("ReserveLedger", () => {
   it("persists atomically with bigints as decimal strings, and survives a restart", () => {
     const file = tempFile();
     const l = new ReserveLedger(file, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } }, { now: clock() });
-    l.accrueLenderBonus(receivable, 70_000n);
+    l.accrueLenderBonus(receivable, 70_000n, "tip:job_0");
     const split = l.cover(seller, 4_000_000n, "cover:job_1");
     expect(existsSync(`${file}.tmp`)).toBe(false);
 

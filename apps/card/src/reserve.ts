@@ -69,22 +69,26 @@ export class ReserveLedger {
     this.record("stake", key(seller), { usdc });
   }
 
+  /** Applies once per memo: a repeat with the same memo changes nothing. */
   creditReserve(usdc: bigint, memo: string): void {
     nonNegative(usdc, "reserve credit");
+    if (this.applied("reserve", memo)) return;
     this.state.reserveUsdc = (this.reserve() + usdc).toString();
     this.record("reserve", memo, { usdc });
   }
 
-  accrueLenderBonus(receivableId: Hex, usdc: bigint): void {
+  /** Applies once per memo: a repeat with the same memo changes nothing. */
+  accrueLenderBonus(receivableId: Hex, usdc: bigint, memo: string): void {
     nonNegative(usdc, "lender bonus");
+    if (this.applied("lenderBonus", memo)) return;
     this.state.lenderBonus[key(receivableId)] = (this.lenderBonus(receivableId) + usdc).toString();
-    this.record("lenderBonus", key(receivableId), { usdc });
+    this.record("lenderBonus", memo, { receivableId: key(receivableId), usdc });
   }
 
   /** Applies the engine's lossWaterfall to `owed`, debits stake then reserve, records the entry, returns the split. */
   cover(seller: Address, owed: bigint, memo: string): CoverSplit {
     nonNegative(owed, "owed");
-    const prior = this.state.entries.find((e) => e.kind === "cover" && e.memo === memo);
+    const prior = this.applied("cover", memo);
     if (prior) {
       return { fromStake: BigInt(prior.amounts.fromStake!), fromReserve: BigInt(prior.amounts.fromReserve!), lenderLoss: BigInt(prior.amounts.lenderLoss!) };
     }
@@ -99,7 +103,12 @@ export class ReserveLedger {
     return structuredClone(this.state.entries);
   }
 
-  private record(kind: string, memo: string, amounts: Record<string, bigint>): void {
+  /** Memos are keyed per kind, so the same memo under two kinds is two separate operations. */
+  private applied(kind: string, memo: string): LedgerEntry | undefined {
+    return this.state.entries.find((e) => e.kind === kind && e.memo === memo);
+  }
+
+  private record(kind: string, memo: string, amounts: Record<string, bigint | string>): void {
     const strings = Object.fromEntries(Object.entries(amounts).map(([k, v]) => [k, v.toString()]));
     this.state.entries.push({ at: this.now(), kind, memo, amounts: strings });
     this.save();
