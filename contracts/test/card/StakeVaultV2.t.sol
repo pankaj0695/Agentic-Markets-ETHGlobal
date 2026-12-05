@@ -180,17 +180,18 @@ abstract contract StakeVaultV2Base is CreditFacilityBase, CardSigners {
         holds.attest(h, _sigs(holds.hashHold(h), _first(attestorKeys, 2)));
     }
 
-    /// @dev Registers the job with an attested hold and the seller's recapture allowance (the advance). `amount`
-    ///      is raised to the lock floor (spec 6.5: `min(free stake, advance)`) when it is below it.
+    /// @dev Registers the job with an attested hold and the seller's recapture allowance (the advance). The vault
+    ///      locks `min(free stake, advance)` (spec 6.7.2); `amount` is passed as the minimum where it fits.
     function _lock(bytes32 rid, address operator, uint256 amount) internal {
         (address attested,,,,,,) = holds.holdOf(rid);
         if (attested == address(0)) _attestHold(rid, operator);
         uint256 funded = facility.facilityInfo(rid).funded;
         _approveRecapture(operator, funded);
         uint256 free = vault.freeStakeOf(operator);
-        uint256 floor = free < funded ? free : funded;
+        uint256 locks = free < funded ? free : funded;
         vm.prank(controller);
-        vault.lock(rid, operator, amount < floor ? floor : amount);
+        uint256 locked = vault.lock(rid, operator, amount < locks ? amount : locks);
+        assertEq(locked, locks, "the vault locks min(free stake, advance)");
     }
 
     /// @dev `_lock`, then the seller revokes its allowance: no recapture, exactly v1's cover.
@@ -680,7 +681,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         assertEq(vault.freeStakeOf(seller), 2_000_000);
     }
 
-    function test_lock_onePerId_needsFreeStake_rejectsZeroAndSmall() public {
+    function test_lock_onePerId_amountIsComputed_minAmountEnforced() public {
         _fund(id);
         bytes32 id2 = _job(keccak256("PO-1002"));
         _bond(payer, seller, 8_000_000);
@@ -690,15 +691,11 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         vm.startPrank(controller);
         vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_EXISTS.selector, id));
         vault.lock(id, seller, MIN_LOCK);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, 2_000_001, 2_000_000));
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, 2_000_000, 2_000_001));
         vault.lock(id2, seller, 2_000_001);
-        vm.expectRevert(StakeVaultV2.ZERO_AMOUNT.selector);
-        vault.lock(id2, seller, 0);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, MIN_LOCK - 1, MIN_LOCK));
-        vault.lock(id2, seller, MIN_LOCK - 1);
         vm.expectRevert(StakeVaultV2.ZERO_ADDRESS.selector);
         vault.lock(id2, address(0), MIN_LOCK);
-        vault.lock(id2, seller, 2_000_000);
+        assertEq(vault.lock(id2, seller, 0), 2_000_000, "minAmount 0: MIN_LOCK is the only floor");
         vm.stopPrank();
         assertEq(vault.lockedOf(seller), 8_000_000);
         assertEq(vault.freeStakeOf(seller), 0);
@@ -1232,7 +1229,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         reserveAmt = bound(reserveAmt, 0, 20_000_000);
         cap = bound(cap, 0, 20_000_000);
         debtCap = bound(debtCap, 0, 20_000_000);
-        fillA = bound(fillA, 1, 4_000_000);
+        fillA = bound(fillA, MIN_LOCK, 4_000_000);
         fillB = bound(fillB, 1, LIMIT - 4_000_000);
         elapsed = bound(elapsed, 0, 90 days);
 
@@ -1611,13 +1608,15 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
     }
 
     // ------------------------------------------------------------------ 6.2 a passed job never costs the operator
-
-    function test_passedJob_reservePaysOnly_noStakeNoDebt_debtCeilingIgnored() public {
+    /// @dev A final Pass: the reserve pays the lenders in full (spec 6.7.1), the stake is untouched, no debt is
+    ///      recorded although the debt ceiling is 0, the lock is emptied, and the recapture leaves the reserve with
+    ///      only the real shortfall.
+    function test_passedJob_reservePaysInFull_noStakeNoDebt_debtCeilingIgnored() public {
         _fund(id);
         _bond(payer, seller, 20_000_000);
-        _lock(id, seller, 2_000_000);
-        _approveRecapture(seller, 0);
+        _lock(id, seller, FUNDED);
         _fundReserve(10_000_000);
+        _setMaxReserve(10_000_000);
         _setMaxDebt(0);
         _finalPass(id);
         _coverable(id);
@@ -1625,20 +1624,39 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
         assertEq(owed, LENDERS_DUE);
         assertEq(fromStake, 0);
-        assertEq(fromReserve, MAX_RESERVE, "capped per receivable only");
-        assertEq(loss, LENDERS_DUE - MAX_RESERVE);
+        assertEq(fromReserve, LENDERS_DUE, "not limited by the debt ceiling");
+        assertEq(loss, 0);
 
         vm.expectEmit(true, true, false, true, address(vault));
         emit StakeVaultV2.LockReduced(id, seller, 0);
         vm.expectEmit(true, true, false, true, address(vault));
-        emit StakeVaultV2.Covered(id, seller, LENDERS_DUE, 0, MAX_RESERVE, LENDERS_DUE - MAX_RESERVE);
+        emit StakeVaultV2.Covered(id, seller, LENDERS_DUE, 0, LENDERS_DUE, 0);
         _cover(id);
         assertEq(vault.stakeOf(seller), 20_000_000, "stake untouched");
         assertEq(vault.debtOf(seller), 0, "no debt");
-        assertEq(vault.lockedOf(seller), 0, "the lock is still emptied");
-        assertEq(vault.reserve(), 10_000_000 - MAX_RESERVE);
-        assertEq(router.lenderDue(id), LENDERS_DUE - MAX_RESERVE, "the rest is the lenders' loss");
+        assertEq(vault.lockedOf(seller), 0, "the lock is emptied");
+        assertEq(vault.reserve(), 10_000_000 - (LENDERS_DUE - FUNDED), "only the real shortfall");
+        assertEq(router.lenderDue(id), 0);
         _assertVaultSolvent(_ops(seller));
+    }
+
+    /// @dev Spec 6.7.1: a final Pass the reserve cannot pay in full (per-id cap here) pays nothing.
+    function test_passedJob_reserveShortOfTheDue_paysNothing() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lock(id, seller, FUNDED);
+        _fundReserve(10_000_000);
+        _finalPass(id);
+        _coverable(id);
+        (,, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
+        assertEq(fromReserve, 0);
+        assertEq(loss, LENDERS_DUE);
+        vm.recordLogs();
+        _cover(id);
+        assertEq(vault.reserve(), 10_000_000);
+        assertEq(router.lenderDue(id), LENDERS_DUE);
+        assertFalse(vault.wasCovered(id));
+        assertEq(vault.lockedOf(seller), 0);
     }
 
     function test_passedJob_recaptureGoesToTheReserveInFull() public {
@@ -1793,7 +1811,7 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _attestHold(id2, seller);
         _approveRecapture(seller, FUNDED);
         vm.prank(controller);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, MIN_LOCK, 0));
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, 0, MIN_LOCK));
         vault.lock(id2, seller, MIN_LOCK);
         // not taken by a cover: the 6 USDC unfrozen pay, the rest is the lenders' loss (no reserve)
         _approveRecapture(seller, 0);

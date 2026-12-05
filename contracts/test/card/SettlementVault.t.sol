@@ -601,12 +601,14 @@ contract SettlementVaultTest is SettlementVaultBase {
         vault.settle(c, sigs);
     }
 
-    /// @dev Spec 6.6: a capture is accepted from its `capturedAt` up to `MAX_CAPTURE_AGE` later, both edges included.
+    /// @dev Spec 6.6 and 6.7.3: a capture is accepted from 120 s before its `capturedAt` (clock skew) up to
+    ///      `MAX_CAPTURE_AGE` after it, both edges included (the 120 s edge is in `ReviewC2Regression`).
     function test_settle_staleCaptureBoundaries() public {
         _ready(20_000_000);
         assertEq(vault.MAX_CAPTURE_AGE(), 6 hours);
+        assertEq(vault.MAX_CAPTURE_SKEW(), 120);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
-        c.capturedAt = uint64(_now() + 1);
+        c.capturedAt = uint64(_now() + 121);
         bytes[] memory sigs = _attestorSigs(c);
         vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
         vault.settle(c, sigs);

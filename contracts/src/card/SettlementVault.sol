@@ -33,7 +33,9 @@ interface IStakeReserve {
 ///      approval is exact and used up in the same call. Each receivable and each captured charge settles once,
 ///      and a receivable the wired stake vault has covered never settles (the cover already paid its lenders,
 ///      and the router would hand the card dollars to the seller). A lender-tip transfer that fails never blocks
-///      a settlement: the share goes to the seller, or stays in the vault as revenue.
+///      a settlement: the share goes to the seller, or stays in the vault as revenue. This protects the tip only:
+///      `ROUTER.repay` itself pushes each maker's repayment, so a maker that cannot receive USDC and is still owed
+///      something makes the repayment, and so the settlement, revert.
 ///      The guardian can pause settlements; funding the float is never paused.
 contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
@@ -65,6 +67,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     );
     /// @notice How long after `capturedAt` a capture may still be settled; a signed capture cannot be kept for later.
     uint256 public constant MAX_CAPTURE_AGE = 6 hours;
+    /// @notice How far `capturedAt` (the processor's clock) may run ahead of `block.timestamp`.
+    uint256 public constant MAX_CAPTURE_SKEW = 120;
     /// @notice Largest tip, in bps of the price.
     uint256 public constant TIP_LIMIT_BPS = 3_000;
     /// @notice Share of the tip paid to the lenders, pro rata of their principal.
@@ -253,7 +257,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     ///         pays the tip (seller, lenders pro rata of principal, loss reserve), feeds the reserve its share of
     ///         the fee, and adds `priceUsdc + tipUsdc` to `outstanding`. The receivable must be Financed, Overdue
     ///         or Defaulted with a Pass verdict and no open dispute, not covered by the stake vault, and `priceUsdc`
-    ///         must be its amount; the capture must be at most `MAX_CAPTURE_AGE` old. Anyone may submit an
+    ///         must be its amount; the capture must be at most `MAX_CAPTURE_AGE` old and at most
+    ///         `MAX_CAPTURE_SKEW` ahead of the block's clock. Anyone may submit an
     ///         attestor-signed capture.
     /// @dev Effects and the event first, then the external calls (repay, tip transfers, `fundReserve`).
     function settle(Capture calldata c, bytes[] calldata sigs) external nonReentrant whenNotPaused {
@@ -313,7 +318,9 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         if (sv != address(0) && IStakeReserve(sv).wasCovered(c.id)) revert ALREADY_COVERED();
         // Six hours dwarf any timestamp drift.
         // forge-lint: disable-next-line(block-timestamp)
-        if (c.capturedAt > block.timestamp || c.capturedAt + MAX_CAPTURE_AGE < block.timestamp) revert STALE_CAPTURE();
+        if (c.capturedAt > block.timestamp + MAX_CAPTURE_SKEW || c.capturedAt + MAX_CAPTURE_AGE < block.timestamp) {
+            revert STALE_CAPTURE();
+        }
         if (VERDICTS.outcomeOf(c.id) != VERDICTS.PASS() || VERDICTS.isDisputed(c.id)) revert NOT_PASSED();
         IReceivableRegistry.State st = REGISTRY.state(c.id);
         if (

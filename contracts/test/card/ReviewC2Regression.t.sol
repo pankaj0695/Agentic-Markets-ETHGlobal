@@ -9,8 +9,9 @@ import { StakeVaultV2 } from "../../src/card/StakeVaultV2.sol";
 import { VerdictRegistry } from "../../src/card/VerdictRegistry.sol";
 import { IReceivableRegistry } from "../../src/core/interfaces/IReceivableRegistry.sol";
 
-/// @notice Regression tests for the C2 security review (spec 6.5). The four `test_review*` tests are the
-///         reviewer's proofs of concept turned around: each failed on the code before fix round 1.
+/// @notice Regression tests for the C2 security reviews (spec 6.5 and 6.7). The `test_review*` tests are the
+///         first review's proofs of concept turned around (each failed before fix round 1); the `test_n*` tests
+///         are the second review's (each failed before fix round 2).
 contract ReviewC2RegressionTest is StakeVaultV2Base {
     function _fundFloat(uint256 amount) internal {
         usdc.mint(payer, amount);
@@ -45,21 +46,21 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
 
     // ------------------------------------------------------------------ Important #1 / 6.5.1
 
-    /// @dev Review #1: a Pass job covered by the reserve could then be settled from the card, and the router's
-    ///      remainder handed the reserve's payment to the seller. Now a covered id cannot be settled.
+    /// @dev Review #1: a covered job could then be settled from the card, and the router's remainder handed the
+    ///      reserve's payment to the seller. Now a covered id cannot be settled. Since 6.7 a shielded cover is all
+    ///      or nothing, so the case left is an unshielded partial cover: a Pending Pass on the due-date ground.
     function test_review1_coveredJobCannotBeSettled() public {
         _fund(id);
-        _bond(payer, seller, 20_000_000);
-        _lock(id, seller, FUNDED);
-        _fundReserve(MAX_RESERVE); // less than the lenders' due: a partial cover
+        _bond(payer, seller, 1_000_000);
+        _lock(id, seller, 1_000_000);
+        _fundReserve(1_000_000);
         _fundFloat(50_000_000);
         vm.warp(uint256(dueDate) + 1 days + 1);
-        _finalPass(id);
+        _verdict(id, PASS); // Pending: no shield, but the Pass lets settle run
 
         vm.prank(seller);
         vault.cover(id);
         assertTrue(vault.wasCovered(id));
-        assertEq(vault.reserve(), 0);
         assertTrue(registry.state(id) != IReceivableRegistry.State.Repaid, "partial: the router would accept it");
 
         SettlementVault.Capture memory c = _capture(id);
@@ -228,7 +229,7 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
     // ------------------------------------------------------------------ Important #4 / 6.5.4
 
     /// @dev Review #4: the operator front-ran the controller with a MIN_LOCK self-lock and withdrew the rest. Now
-    ///      only the controller locks, and at least min(free stake, advance).
+    ///      only the controller locks, and the amount is `min(free stake, advance)`, computed on chain.
     function test_review4_noSelfLock_andLockAtLeastMinOfFreeStakeAndAdvance() public {
         _fund(id);
         _bond(payer, seller, 7_000_000);
@@ -239,10 +240,10 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
         vault.lock(id, seller, MIN_LOCK);
 
         vm.prank(controller);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, FUNDED - 1, FUNDED));
-        vault.lock(id, seller, FUNDED - 1);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, FUNDED, 7_000_000));
+        vault.lock(id, seller, 7_000_000);
         vm.prank(controller);
-        vault.lock(id, seller, FUNDED);
+        assertEq(vault.lock(id, seller, MIN_LOCK), FUNDED, "the controller cannot lock less either");
         assertEq(vault.freeStakeOf(seller), 1_000_000);
     }
 
@@ -252,10 +253,7 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
         _attestHold(id, seller);
         _approveRecapture(seller, FUNDED);
         vm.prank(controller);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, 1_999_999, 2_000_000));
-        vault.lock(id, seller, 1_999_999);
-        vm.prank(controller);
-        vault.lock(id, seller, 2_000_000);
+        assertEq(vault.lock(id, seller, 0), 2_000_000);
         assertEq(vault.freeStakeOf(seller), 0);
     }
 
@@ -310,8 +308,9 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
         assertEq(vault.freeStakeOf(seller), 20_000_000);
         assertFalse(vault.wasCovered(id), "nothing was paid: the card may still settle it");
 
-        // the registration stays coverable: a later reserve top-up pays the lenders
-        _fundReserve(MAX_RESERVE);
+        // the registration stays coverable: a later reserve top-up pays the lenders in full
+        _setMaxReserve(10_000_000);
+        _fundReserve(10_000_000);
         _cover(id);
         assertTrue(vault.wasCovered(id));
         assertEq(vault.stakeOf(seller), 20_000_000);
@@ -352,8 +351,148 @@ contract ReviewC2RegressionTest is StakeVaultV2Base {
         vm.warp(_now() + 3 days + 1); // the ruling timeout: the dispute expires by itself, the Pass stands
         (VerdictRegistry.Status st,) = verdicts.statusOf(id);
         assertEq(uint8(st), uint8(VerdictRegistry.Status.Final));
-        _fundReserve(MAX_RESERVE);
+        _setMaxReserve(10_000_000);
+        _fundReserve(10_000_000);
         _cover(id);
         assertEq(vault.stakeOf(seller), 20_000_000, "a final Pass: shielded");
+    }
+
+    // ------------------------------------------------------------------ fix round 2 (spec 6.7)
+
+    function _sellerRepaysViaRouter(bytes32 rid, uint256 amount) internal {
+        usdc.mint(seller, amount);
+        vm.startPrank(seller);
+        usdc.approve(address(router), amount);
+        router.repay(rid, amount);
+        vm.stopPrank();
+    }
+
+    /// @dev Review-2 N-1a: a partial Pass cover (the per-id cap below the due) let the seller finish the repayment
+    ///      through the router and keep the undrawn advance the reserve had paid for. Now the shielded cover pays
+    ///      all or nothing: here nothing, so the reserve is untouched whatever the seller does next.
+    function test_n1a_partialPassCover_paysNothing_reserveUntouched() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lock(id, seller, FUNDED);
+        _fundReserve(10_000_000); // MAX_RESERVE (5 USDC) < the 6.04 USDC due
+        _finalPass(id);
+        _coverable(id);
+
+        (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
+        assertEq(fromStake + fromReserve, 0, "previewCover agrees: all or nothing");
+        assertEq(loss, owed);
+        _cover(id);
+        assertEq(vault.reserve(), 10_000_000, "the reserve paid nothing");
+        assertFalse(vault.wasCovered(id));
+        assertEq(vault.lockedOf(seller), 0, "the lock is emptied (6.5.6)");
+
+        uint256 s0 = usdc.balanceOf(seller);
+        _sellerRepaysViaRouter(id, router.lenderDue(id));
+        assertEq(usdc.balanceOf(seller) - s0, FUNDED, "the seller's own advance comes back to it");
+        assertEq(vault.reserveUsedOf(id), 0);
+        assertEq(vault.reserve(), 10_000_000, "and the reserve never paid for it");
+    }
+
+    /// @dev Review-2 N-1b: two Pass covers, the first partial, capped the recapture at the second cover's pay.
+    ///      Now the first pays nothing and the second pays in full, so the refund is recaptured in full.
+    function test_n1b_shortReserve_firstCoverPaysNothing_fullCoverRecapturesTheAdvance() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lock(id, seller, FUNDED);
+        _setMaxReserve(10_000_000);
+        _fundReserve(5_000_000);
+        _finalPass(id);
+        _coverable(id);
+
+        uint256 s0 = usdc.balanceOf(seller);
+        _cover(id);
+        assertEq(vault.reserve(), 5_000_000, "short reserve: nothing paid");
+        _fundReserve(2_000_000);
+        _cover(id);
+        assertEq(uint8(registry.state(id)), uint8(IReceivableRegistry.State.Repaid));
+        assertEq(usdc.balanceOf(seller), s0, "the seller keeps nothing");
+        assertEq(vault.reserve(), 7_000_000 - (LENDERS_DUE - FUNDED), "the reserve bears only the real shortfall");
+        assertEq(vault.debtOf(seller), 0);
+    }
+
+    /// @dev Review-2 N-2: a 1-unit reserve and a cover by anyone marked a late final-Pass job covered and blocked
+    ///      the card settlement for good. Now that cover pays nothing and the capture settles.
+    function test_n2_oneUnitReserve_coverPaysNothing_cardStillSettles() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lock(id, seller, FUNDED);
+        _fundFloat(50_000_000);
+        vm.warp(uint256(dueDate) + 1 days + 1);
+        _finalPass(id);
+
+        address griefer = makeAddr("griefer");
+        usdc.mint(griefer, 1);
+        vm.startPrank(griefer);
+        usdc.approve(address(vault), 1);
+        vault.fundReserve(1);
+        vault.cover(id);
+        vm.stopPrank();
+        assertFalse(vault.wasCovered(id));
+        assertEq(vault.reserve(), 1);
+
+        SettlementVault.Capture memory c = _capture(id);
+        settlement.settle(c, _captureSigs(c));
+        assertEq(router.lenderDue(id), 0, "the card repaid the lenders");
+    }
+
+    /// @dev Spec 6.7.2 (review-2 m-1): the lock amount is computed on chain, so a dust bond just before the
+    ///      controller's lock no longer makes it revert.
+    function test_lock_amountComputedOnChain_dustBondCannotGrief() public {
+        _fund(id);
+        _bond(payer, seller, 2_000_000);
+        _attestHold(id, seller);
+        _approveRecapture(seller, FUNDED);
+        _bond(makeAddr("griefer"), seller, 1); // front-runs the controller
+        vm.prank(controller);
+        uint256 locked = vault.lock(id, seller, 2_000_000);
+        assertEq(locked, 2_000_001, "min(free stake, advance), computed at lock time");
+        (, uint256 amount) = vault.lockOf(id);
+        assertEq(amount, 2_000_001);
+    }
+
+    function test_lock_revertsBelowMinAmountOrMinLock() public {
+        _fund(id);
+        _bond(payer, seller, 2_000_000);
+        _attestHold(id, seller);
+        _approveRecapture(seller, FUNDED);
+        vm.prank(controller);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, 2_000_000, 2_000_001));
+        vault.lock(id, seller, 2_000_001);
+
+        // a big stake still locks only the advance
+        _bond(payer, seller, 10_000_000);
+        vm.prank(controller);
+        assertEq(vault.lock(id, seller, 0), FUNDED);
+        assertEq(vault.freeStakeOf(seller), 12_000_000 - FUNDED);
+    }
+
+    function test_lock_freeStakeBelowMinLock_reverts() public {
+        _fund(id);
+        _bond(payer, seller, MIN_LOCK - 1);
+        _attestHold(id, seller);
+        _approveRecapture(seller, FUNDED);
+        vm.prank(controller);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, MIN_LOCK - 1, MIN_LOCK));
+        vault.lock(id, seller, 0);
+    }
+
+    /// @dev Spec 6.7.3: a capture up to 120 s ahead of the block's clock is accepted.
+    function test_settle_toleratesCaptureClockSkewOf120s() public {
+        _fund(id);
+        _verdict(id, PASS);
+        _fundFloat(50_000_000);
+        SettlementVault.Capture memory c = _capture(id);
+        c.capturedAt = uint64(_now() + 121);
+        bytes[] memory sigs = _captureSigs(c);
+        vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
+        settlement.settle(c, sigs);
+        c.capturedAt = uint64(_now() + 120);
+        settlement.settle(c, _captureSigs(c));
+        assertTrue(settlement.settled(id));
     }
 }

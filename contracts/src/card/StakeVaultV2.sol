@@ -25,7 +25,7 @@ import { HederaResponseCodes } from "../hedera/HederaResponseCodes.sol";
 ///         per operator), the rest is the lenders' loss; what the router and the facility then refund to the
 ///         seller (undrawn advance, overpayment) is pulled back with the seller's allowance, so a cover costs
 ///         the seller and the reserve only the lenders' real shortfall. A job whose final verdict is Pass
-///         never costs the operator: only the reserve pays. Attestor-signed chargeback notices (domain
+///         never costs the operator: only the reserve pays, in full or not at all. Attestor-signed chargeback notices (domain
 ///         `CardStakeVault` / `1`) freeze stake while open and pay a lost chargeback into the settlement float.
 /// @dev No privileged path moves funds: the controller only registers jobs, the owner (the governance timelock)
 ///      only appoints the controller and sets caps, the guardian only pauses `lock`. USDC leaves the vault only to
@@ -371,18 +371,20 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
 
     // ------------------------------------------------------------------ locks
 
-    /// @notice Registers a card-backed job: reserves `amount` of `operator`'s free stake against receivable `id`,
-    ///         which must be Financed with `operator` as its seller and an open hold attested for `operator` for at
-    ///         least the receivable's amount; `operator` must have approved this vault for at least the advance
-    ///         (the recapture allowance). `amount` is at least `MIN_LOCK` and at least `min(free stake, advance)`,
-    ///         so the job's exposure is backed by all the stake there is up to the advance. Controller only; not
-    ///         while paused. One lock per id, at most `MAX_LOCKS_PER_OPERATOR` open locks per operator, none while
-    ///         it has debt.
-    function lock(bytes32 id, address operator, uint256 amount) external whenNotPaused {
+    /// @notice Registers a card-backed job: reserves `min(free stake, advance)` of `operator`'s stake against
+    ///         receivable `id`, so the job's exposure is backed by all the stake there is up to the advance. The
+    ///         amount is computed here, at lock time (a dust bond just before cannot make the call revert); it must
+    ///         be at least `minAmount` and `MIN_LOCK`. `id` must be Financed with `operator` as its seller and an
+    ///         open hold attested for `operator` for at least the receivable's amount; `operator` must have approved
+    ///         this vault for at least the advance (the recapture allowance). Controller only; not while paused.
+    ///         One lock per id, at most `MAX_LOCKS_PER_OPERATOR` open locks per operator, none while it has debt.
+    ///         The recapture allowance is checked per job: one allowance backs all the operator's open jobs, so a
+    ///         seller with several should approve at least the sum of their advances (a shielded cover that cannot
+    ///         recapture records debt).
+    /// @return amount The stake locked.
+    function lock(bytes32 id, address operator, uint256 minAmount) external whenNotPaused returns (uint256 amount) {
         if (msg.sender != controller) revert NOT_CONTROLLER();
         if (operator == address(0)) revert ZERO_ADDRESS();
-        if (amount == 0) revert ZERO_AMOUNT();
-        if (amount < MIN_LOCK) revert LOCK_TOO_SMALL(amount, MIN_LOCK);
         if (lockOf[id].operator != address(0)) revert LOCK_EXISTS(id);
         if (REGISTRY.state(id) != IReceivableRegistry.State.Financed) revert NOT_FINANCED();
         ICreditFacility.FacilityInfo memory info = FACILITY.facilityInfo(id);
@@ -395,9 +397,10 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         _noDebt(operator);
         if (_lockIds[operator].length >= MAX_LOCKS_PER_OPERATOR) revert TOO_MANY_LOCKS();
         uint256 free = freeStakeOf(operator);
-        if (amount > free) revert INSUFFICIENT_FREE_STAKE(amount, free);
-        uint256 floor = free < info.funded ? free : info.funded;
-        if (amount < floor) revert LOCK_TOO_SMALL(amount, floor);
+        amount = free < info.funded ? free : info.funded;
+        uint256 required = minAmount > MIN_LOCK ? minAmount : MIN_LOCK;
+        if (required == 0) required = 1;
+        if (amount < required) revert LOCK_TOO_SMALL(amount, required);
 
         lockOf[id] = Lock({ operator: operator, amount: amount });
         jobOperator[id] = operator;
@@ -443,13 +446,14 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     /// @notice Pays the lenders of the registered job `id` what they are owed: the seller's unfrozen stake
     ///         (locked or not) first, then the reserve (capped per receivable and per operator); any rest is the
     ///         lenders' loss. The reserve's part becomes the seller's debt. When the job's final verdict is Pass,
-    ///         only the reserve pays and no debt is recorded for it. Anyone may cover once the receivable is
+    ///         only the reserve pays, in full or not at all, and no debt is recorded for it. Anyone may cover once the receivable is
     ///         Overdue or Defaulted, its due date plus `COVER_GRACE` has passed, its final verdict is Fail, or its
     ///         card hold was declared void (that last ground waits while the verdict is Pending or Disputed).
     ///         After the repayment, the refund the seller received from the router and the facility is pulled
     ///         back (up to what the cover paid and the seller's allowance); what of it could not be pulled back
-    ///         stays the seller's debt to the extent it should have refilled the reserve. A covered id can no longer be settled by the `SettlementVault`.
-    ///         A passed job with nothing to pay only has its lock emptied.
+    ///         stays the seller's debt to the extent it should have refilled the reserve. A covered id can no longer
+    ///         be settled by the `SettlementVault`. A passed job the reserve cannot pay in full only has its lock
+    ///         emptied: nothing is paid, the id is not marked covered, and the card can still settle it.
     /// @dev Effects and the event first (stake, reserve, debt, the job's lock, the seller's other locks and
     ///      withdrawal request), then an exact approval that `ROUTER.repay` uses up in full, then the recapture.
     function cover(bytes32 id) external nonReentrant {
@@ -573,7 +577,8 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     // ------------------------------------------------------------------ internal
 
     /// @dev `lossWaterfall` in `packages/engine/src/jobPolicy.ts` with the reserve capped per receivable and, for a
-    ///      job that did not pass, per operator; frozen stake is out of reach. `fromStake + fromReserve +
+    ///      job that did not pass, per operator; frozen stake is out of reach. Under the Pass shield the reserve
+    ///      pays everything owed or nothing. `fromStake + fromReserve +
     ///      lenderLoss == owed` always.
     function _waterfall(bytes32 id, address operator, bool passed)
         private
@@ -592,6 +597,10 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         if (!passed) {
             uint256 debtLeft = _headroom(maxDebtPerOperator, debtOf[operator]);
             if (debtLeft < fromReserve) fromReserve = debtLeft;
+        } else if (fromReserve < owed) {
+            // A shielded cover pays in full or not at all: the undrawn advance only comes back on the repayment
+            // that completes the receivable, and only inside a cover can it be recaptured (or recorded as debt).
+            fromReserve = 0;
         }
         lenderLoss = rest - fromReserve;
     }

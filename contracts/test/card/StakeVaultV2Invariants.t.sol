@@ -22,8 +22,10 @@ import { StakeVaultV2Handler } from "./StakeVaultV2Handler.sol";
 ///       every cover paid the lenders exactly the previewed `fromStake + fromReserve`, left the previewed loss,
 ///       no allowance behind, pulled back at most what it paid, and moved stake, reserve and debt exactly by the
 ///       recapture rules (under a final Pass the unrecaptured refund is debt, spec 6.5.2); a passed job's cover
-///       took no stake; every paying cover marks the id `wasCovered`; the reserve's net total per receivable stays
-///       within `maxReservePerCover`.
+///       took no stake and paid in full or nothing (6.7.1), and then the reserve's spend not backed by debt equals
+///       the lenders' real shortfall (owed minus the refunded advance); a cover paying nothing only emptied the
+///       lock; every paying cover marks the id `wasCovered`; the lock amount is `min(free stake, advance)`; the
+///       reserve's net total per receivable stays within `maxReservePerCover`.
 ///  5. invariant_frozenMatchesOpenChargebacks
 ///       frozenOf(seller) == the frozen amounts of its open chargebacks.
 ///  6. invariant_floatGotExactlyTheSlashedStake
@@ -53,10 +55,18 @@ contract StakeVaultV2InvariantsTest is StakeVaultV2Base {
         _approveRecapture(seller, 100_000_000);
 
         handler = new StakeVaultV2Handler(
-            vault, controller, buyer, seller, ids, [makerA, makerB], _first(attestorKeys, 2), _first(evaluatorKeys, 2)
+            vault,
+            controller,
+            buyer,
+            seller,
+            ids,
+            [makerA, makerB],
+            _first(attestorKeys, 2),
+            _first(evaluatorKeys, 2),
+            vaultOwner
         );
 
-        bytes4[] memory selectors = new bytes4[](21);
+        bytes4[] memory selectors = new bytes4[](23);
         selectors[0] = StakeVaultV2Handler.bond.selector;
         selectors[1] = StakeVaultV2Handler.fundReserve.selector;
         selectors[2] = StakeVaultV2Handler.requestWithdraw.selector;
@@ -78,6 +88,8 @@ contract StakeVaultV2InvariantsTest is StakeVaultV2Base {
         selectors[18] = StakeVaultV2Handler.resolveChargeback.selector;
         selectors[19] = StakeVaultV2Handler.lock.selector; // locks twice as often
         selectors[20] = StakeVaultV2Handler.bond.selector;
+        selectors[21] = StakeVaultV2Handler.setMaxReserve.selector;
+        selectors[22] = StakeVaultV2Handler.passAndVoid.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }

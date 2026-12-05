@@ -13,7 +13,8 @@ import { MockUSDC } from "../mocks/MockUSDC.sol";
 
 /// @notice The v1 `StakeVaultHandler` ported to StakeVaultV2, plus its new paths: drives the vault on top of the
 ///         real registry, facility, repayment router and card stack through bonds, reserve funding, withdrawal
-///         requests / cancels / withdrawals, job locks (by the controller or the seller), releases, public
+///         requests / cancels / withdrawals, job locks (by the controller; the seller's own attempt is a probe),
+///         owner changes of the reserve cap, releases, public
 ///         covers (with recapture), sweeps, recapture allowance changes, verdicts, hold voids, chargebacks
 ///         (opened, won, lost), overdue / default marks, buyer repayments and time.
 /// @dev Two operators: the receivables' seller and an operator that is never a seller (it can only bond and
@@ -21,8 +22,9 @@ import { MockUSDC } from "../mocks/MockUSDC.sol";
 ///      Probes that must fail go through try/catch and are counted in `acceptedBadProbe` if the vault accepts
 ///      them: a cover of an unregistered or not yet coverable job (including a void-only cover while the verdict
 ///      is Pending or Disputed), a release before Repaid, a lock by the seller itself, of the non-seller, without
-///      the recapture allowance or below the floor `min(free stake, advance)`, a lock / withdrawal request /
-///      withdrawal by an operator with debt, and a second chargeback on one id. Every cover is checked against `previewCover` and the
+///      the recapture allowance or asking for more than `min(free stake, advance)`, a lock / withdrawal request /
+///      withdrawal by an operator with debt, a cover paying nothing that is not shielded, and a second chargeback
+///      on one id. Every cover is checked against `previewCover` and the
 ///      recapture rules (`coverMismatch`).
 contract StakeVaultV2Handler is CardSigners {
     uint256 public constant N_OPS = 2;
@@ -39,6 +41,7 @@ contract StakeVaultV2Handler is CardSigners {
     HoldAttestor public holds;
     VerdictRegistry public verdicts;
     address public controller;
+    address public owner;
     address public buyer;
     address public stranger;
     address public payer;
@@ -66,6 +69,7 @@ contract StakeVaultV2Handler is CardSigners {
     uint256 public withdrawals;
     uint256 public debtProbes;
     uint256 public probes;
+    uint256 public emptyPassCovers;
 
     struct Snap {
         uint256 lenders;
@@ -85,8 +89,10 @@ contract StakeVaultV2Handler is CardSigners {
         bytes32[N_LOCK_IDS] memory receivables_,
         address[2] memory lenders_,
         Key[] memory attestors_,
-        Key[] memory evaluators_
+        Key[] memory evaluators_,
+        address owner_
     ) {
+        owner = owner_;
         vault = vault_;
         usdc = MockUSDC(address(vault_.USDC()));
         router = vault_.ROUTER();
@@ -217,23 +223,29 @@ contract StakeVaultV2Handler is CardSigners {
         if (bySeller || op != operators[0] || vault.debtOf(op) != 0 || lowAllowance) {
             if (vault.debtOf(op) != 0) ++debtProbes;
             vm.prank(caller);
-            try vault.lock(id, op, minLock) {
+            try vault.lock(id, op, 0) {
                 ++acceptedBadProbe;
             } catch { }
             return;
         }
         uint256 free = vault.freeStakeOf(op);
         if (free < minLock || vault.lockCountOf(op) >= vault.MAX_LOCKS_PER_OPERATOR()) return;
-        uint256 floor = free < funded ? free : funded;
-        if (floor < minLock) floor = minLock;
-        // A lock below the floor `min(free stake, advance)` must fail.
+        uint256 expected = free < funded ? free : funded;
+        // The vault computes the amount; asking for more than it can lock must fail.
         vm.prank(controller);
-        try vault.lock(id, op, floor - 1) {
+        try vault.lock(id, op, expected + 1) {
             ++acceptedBadProbe;
         } catch { }
-        amount = _bound(amount, floor, free);
         vm.prank(controller);
-        vault.lock(id, op, amount);
+        uint256 locked = vault.lock(id, op, _bound(amount, 0, expected));
+        if (locked != expected) ++coverMismatch;
+    }
+
+    /// @dev The owner moves the per-receivable reserve cap between binding (2 USDC) and ample (10 USDC), so both
+    ///      the capped waterfall and full shielded covers happen.
+    function setMaxReserve(uint256 seed) external useTime {
+        vm.prank(owner);
+        vault.setMaxReservePerCover(seed % 2 == 0 ? 2_000_000 : 10_000_000);
     }
 
     function release(uint256 idSeed) external useTime {
@@ -267,10 +279,14 @@ contract StakeVaultV2Handler is CardSigners {
             } catch { }
             return;
         }
-        if (mode % 2 == 0) _fundToCover(id, holder);
-        (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
-        if (owed == 0 || fromStake + fromReserve == 0) return;
         bool passed = verdicts.finalOutcome(id) == 1;
+        if (mode % 2 == 0) _fundToCover(id, holder, passed);
+        (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
+        if (owed == 0) return;
+        if (fromStake + fromReserve == 0) {
+            _coverPayingNothing(id, holder, passed);
+            return;
+        }
 
         Snap memory b = _snap(holder);
         vm.prank(stranger);
@@ -296,18 +312,46 @@ contract StakeVaultV2Handler is CardSigners {
         if (a.debt != (passed ? b.debt + unrecaptured : b.debt + fromReserve - toReserve)) ++coverMismatch;
         if (!vault.wasCovered(id)) ++coverMismatch;
         if (passed && fromStake != 0) ++coverMismatch;
+        // Spec 6.7.1: a shielded cover pays in full, so the refund lands inside it. The reserve's spend not backed
+        // by debt is then exactly the lenders' real shortfall: what they were owed beyond the refunded advance.
+        if (passed && loss != 0) ++coverMismatch;
+        if (passed && fromReserve - toReserve - unrecaptured != owed - (refund < owed ? refund : owed)) {
+            ++coverMismatch;
+        }
         if (fromStake > b.stake - b.frozen || a.frozen != b.frozen) ++coverMismatch;
         if (vault.reserveUsedOf(id) > vault.maxReservePerCover()) ++coverMismatch;
     }
 
-    function _fundToCover(bytes32 id, address op) internal {
+    /// @dev A cover the preview says pays nothing: under the shield it only empties the lock (spec 6.5.6, 6.7.1)
+    ///      and leaves the id unmarked; otherwise (or with an empty lock) it must revert.
+    function _coverPayingNothing(bytes32 id, address holder, bool passed) internal {
+        (, uint256 held) = vault.lockOf(id);
+        Snap memory b = _snap(holder);
+        bool wasCovered = vault.wasCovered(id);
+        vm.prank(stranger);
+        try vault.cover(id) {
+            if (!passed || held == 0) ++acceptedBadProbe;
+            ++emptyPassCovers;
+            Snap memory a = _snap(holder);
+            (, uint256 after_) = vault.lockOf(id);
+            if (after_ != 0 || a.vault != b.vault || a.reserve != b.reserve || a.stake != b.stake) ++coverMismatch;
+            if (a.debt != b.debt || a.lenders != b.lenders || vault.wasCovered(id) != wasCovered) ++coverMismatch;
+        } catch {
+            if (passed && held != 0) ++coverMismatch;
+        }
+    }
+
+    function _fundToCover(bytes32 id, address op, bool passed) internal {
         uint256 owed = router.lenderDue(id);
         if (owed == 0) return;
-        if (vault.reserve() < 1_000_000) {
-            usdc.mint(payer, 1_000_000);
+        // Under the shield the reserve must hold the whole due to pay anything.
+        uint256 reserveWant = passed ? owed : 1_000_000;
+        if (vault.reserve() < reserveWant) {
+            uint256 add = reserveWant - vault.reserve();
+            usdc.mint(payer, add);
             vm.startPrank(payer);
-            usdc.approve(address(vault), 1_000_000);
-            vault.fundReserve(1_000_000);
+            usdc.approve(address(vault), add);
+            vault.fundReserve(add);
             vm.stopPrank();
         }
         uint256 want = owed > 1_000_000 ? owed - 1_000_000 : 0;
@@ -329,6 +373,30 @@ contract StakeVaultV2Handler is CardSigners {
         (,, bytes32 holdHash,,,,) = holds.holdOf(id);
         uint64 at = uint64(currentTime);
         holds.voidHold(id, at, _sigs(holds.hashVoid(id, holdHash, at), attestors));
+    }
+
+    /// @dev The shielded path in one step: a locked job with no verdict gets a Pass, its window elapses (time moves
+    ///      a day) and its hold is voided, so the next cover reads a final Pass.
+    function passAndVoid(uint256 idSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        (, uint256 held) = vault.lockOf(id);
+        if (held == 0 || verdicts.verdictOf(id).submittedAt != 0) return;
+        VerdictRegistry.Verdict memory v = VerdictRegistry.Verdict({
+            id: id,
+            specHash: keccak256("doc"),
+            deliverableHash: bytes32(0),
+            outcome: 1,
+            reason: 0,
+            issuedAt: uint64(currentTime)
+        });
+        verdicts.submit(v, _sigs(verdicts.hashVerdict(v), evaluators));
+        currentTime += 1 days + 1;
+        vm.warp(currentTime);
+        if (!holds.isVoid(id)) {
+            (,, bytes32 holdHash,,,,) = holds.holdOf(id);
+            uint64 at = uint64(currentTime);
+            holds.voidHold(id, at, _sigs(holds.hashVoid(id, holdHash, at), attestors));
+        }
     }
 
     /// @dev Two verdicts in three are Pass.

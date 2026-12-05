@@ -258,8 +258,12 @@ contract DeployCardStackTest is CreditFacilityBase, CardSigners {
     }
 
     function test_loadConfig_readsEnvAndAppliesTheSpecDefaults() public {
-        // The repository's addresses.json supplies the router; an export without it has nothing to read.
-        if (!vm.exists("../deployments/testnet/addresses.json")) return;
+        // The repository's addresses.json supplies the router. Outside the repository (an exported copy) the file
+        // is missing and the cheatcode reverts rather than answering false, so probe it with try/catch.
+        try vm.readFile("../deployments/testnet/addresses.json") returns (string memory) { }
+        catch {
+            return;
+        }
         vm.setEnv("CARD_COUNCIL_MEMBERS", _csv(_addrs(members)));
         vm.setEnv("CARD_COUNCIL_THRESHOLD", "2");
         vm.setEnv("CARD_TIMELOCK_DELAY", "172800");
