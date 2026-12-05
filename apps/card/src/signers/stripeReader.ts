@@ -36,8 +36,20 @@ const isMissing = (err: unknown): boolean => {
   return e?.code === "resource_missing" || e?.statusCode === 404;
 };
 
+/**
+ * The Stripe API version the reader is written against, pinned rather than left to the SDK. The refund check relies on
+ * it: since 2025-03-31.basil a partial capture no longer writes `amount_refunded`, so a capture of less than the held
+ * amount is not read as a refund.
+ */
+export const STRIPE_API_VERSION = "2026-11-18.endive";
+
+/** A Stripe client on the pinned API version. */
+export function stripeClient(key: string): Stripe {
+  return new Stripe(key, { apiVersion: STRIPE_API_VERSION });
+}
+
 export function liveStripeReader(o: { key: string; client?: Stripe }): StripeReader {
-  const stripe = o.client ?? new Stripe(o.key);
+  const stripe = o.client ?? stripeClient(o.key);
   return {
     async paymentIntent(id) {
       let pi: Stripe.PaymentIntent;

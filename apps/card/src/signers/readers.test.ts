@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 import type { PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { liveHolds, liveReceivables, liveVerdicts } from "./chain.js";
-import { liveStripeReader } from "./stripeReader.js";
+import { STRIPE_API_VERSION, liveStripeReader, stripeClient } from "./stripeReader.js";
 
 const intent = (over: Record<string, unknown> = {}) => ({
   id: "pi_1",
@@ -22,6 +22,12 @@ const stub = () => {
 };
 
 describe("liveStripeReader", () => {
+  it("pins a Stripe API version from 2025-03-31.basil on (before it, a partial capture wrote amount_refunded)", () => {
+    expect(STRIPE_API_VERSION >= "2025-03-31").toBe(true);
+    const client = stripeClient("rk_test_x") as unknown as { getApiField(k: string): string };
+    expect(client.getApiField("version")).toBe(STRIPE_API_VERSION);
+  });
+
   it("reads the intent with its latest charge's card details, and lists no disputes for an undisputed charge", async () => {
     const { client, reader } = stub();
     client.paymentIntents.retrieve.mockResolvedValue(intent());
