@@ -11,10 +11,12 @@ import { IReceivableRegistry } from "../core/interfaces/IReceivableRegistry.sol"
 ///         caps that bound the platform's exposure: per job, per card (open holds), per UTC day (attested) and in
 ///         total (open holds). Attestors sign an EIP-712 `Hold` (domain `CardHoldAttestor` / `1`); anyone may
 ///         submit it. A hold closes once its receivable is Repaid or Cancelled, or a grace day after the card hold
-///         itself expired.
+///         itself expired. When a card hold is cancelled (it can never be captured), the attestors sign a
+///         `VoidHold` notice: the hold is marked void for good (which makes its job coverable at once in
+///         `StakeVaultV2`) and closed if it was still open.
 /// @dev Each receivable id and each card hold (`holdHash`) can be attested once, ever: closing a hold does not
 ///      free either for reuse. The day counter is never reduced. The guardian can pause new attestations; closing
-///      is never paused, so a pause cannot pin exposure.
+///      and voiding are never paused, so a pause cannot pin exposure.
 contract HoldAttestor is Guarded, EIP712 {
     struct Hold {
         bytes32 id;
@@ -31,6 +33,7 @@ contract HoldAttestor is Guarded, EIP712 {
         address operator;
         uint64 holdExpiry;
         bool open;
+        bool void_;
         bytes32 cardHash;
         bytes32 holdHash;
         uint256 amount;
@@ -39,8 +42,11 @@ contract HoldAttestor is Guarded, EIP712 {
     bytes32 public constant HOLD_TYPEHASH = keccak256(
         "Hold(bytes32 id,bytes32 holdHash,bytes32 cardHash,address operator,uint256 amount,uint64 holdExpiry,uint64 deadline)"
     );
+    bytes32 public constant VOID_TYPEHASH = keccak256("VoidHold(bytes32 id,bytes32 holdHash,uint64 issuedAt)");
     /// @notice How long after the card hold's expiry a hold may be closed whatever its receivable's state.
     uint256 public constant CLOSE_GRACE = 1 days;
+    /// @notice Oldest void notice (by `issuedAt`) that may still be submitted.
+    uint256 public constant MAX_NOTICE_AGE = 1 days;
 
     SignerSet public immutable ATTESTORS;
     IReceivableRegistry public immutable REGISTRY;
@@ -80,6 +86,7 @@ contract HoldAttestor is Guarded, EIP712 {
         uint64 holdExpiry
     );
     event HoldClosed(bytes32 indexed id, uint256 amount);
+    event HoldVoided(bytes32 indexed id);
 
     error ZERO_ADDRESS();
     error ZERO_AMOUNT();
@@ -93,6 +100,9 @@ contract HoldAttestor is Guarded, EIP712 {
     error QUORUM_NOT_MET();
     error NOT_OPEN();
     error NOT_CLOSABLE();
+    error NOT_ATTESTED();
+    error ALREADY_VOID();
+    error STALE_NOTICE();
     error ABOVE_CAP_LIMIT(uint256 value, uint256 limit);
 
     /// @param attestors_ The attestor set whose quorum signs holds.
@@ -170,6 +180,7 @@ contract HoldAttestor is Guarded, EIP712 {
             operator: h.operator,
             holdExpiry: h.holdExpiry,
             open: true,
+            void_: false,
             cardHash: h.cardHash,
             holdHash: h.holdHash,
             amount: h.amount
@@ -195,11 +206,25 @@ contract HoldAttestor is Guarded, EIP712 {
                 revert NOT_CLOSABLE();
             }
         }
-        uint256 amount = r.amount;
-        r.open = false;
-        openByCard[r.cardHash] -= amount;
-        openTotal -= amount;
-        emit HoldClosed(id, amount);
+        _close(id, r);
+    }
+
+    /// @notice Marks the hold on `id` void when an attestor quorum signed a `VoidHold` notice over its stored
+    ///         `holdHash`, issued within the last `MAX_NOTICE_AGE`: the card hold was cancelled and can never be
+    ///         captured. A still open hold is closed as `close` does. A void hold stays void. Anyone may submit,
+    ///         also while paused.
+    function voidHold(bytes32 id, uint64 issuedAt, bytes[] calldata sigs) external {
+        Record storage r = _holds[id];
+        if (r.operator == address(0)) revert NOT_ATTESTED();
+        if (r.void_) revert ALREADY_VOID();
+        // A day-long acceptance window dwarfs any timestamp drift.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (issuedAt > block.timestamp || issuedAt + MAX_NOTICE_AGE < block.timestamp) revert STALE_NOTICE();
+        if (!ATTESTORS.isQuorum(hashVoid(id, r.holdHash, issuedAt), sigs)) revert QUORUM_NOT_MET();
+
+        r.void_ = true;
+        emit HoldVoided(id);
+        if (r.open) _close(id, r);
     }
 
     // ------------------------------------------------------------------ views
@@ -210,18 +235,32 @@ contract HoldAttestor is Guarded, EIP712 {
     /// @return amount The hold amount, in USDC base units.
     /// @return holdExpiry The card hold's `capture_before`.
     /// @return open Whether the hold is open.
+    /// @return void_ Whether the attestors declared the card hold cancelled.
     function holdOf(bytes32 id)
         external
         view
-        returns (address operator, bytes32 cardHash, bytes32 holdHash, uint256 amount, uint64 holdExpiry, bool open)
+        returns (
+            address operator,
+            bytes32 cardHash,
+            bytes32 holdHash,
+            uint256 amount,
+            uint64 holdExpiry,
+            bool open,
+            bool void_
+        )
     {
         Record storage r = _holds[id];
-        return (r.operator, r.cardHash, r.holdHash, r.amount, r.holdExpiry, r.open);
+        return (r.operator, r.cardHash, r.holdHash, r.amount, r.holdExpiry, r.open, r.void_);
     }
 
     /// @notice Whether the hold on receivable `id` is open.
     function isOpen(bytes32 id) external view returns (bool) {
         return _holds[id].open;
+    }
+
+    /// @notice Whether the hold on receivable `id` was declared void (its card hold can never be captured).
+    function isVoid(bytes32 id) external view returns (bool) {
+        return _holds[id].void_;
     }
 
     /// @notice The EIP-712 digest attestors sign for hold `h`.
@@ -233,7 +272,20 @@ contract HoldAttestor is Guarded, EIP712 {
         );
     }
 
+    /// @notice The EIP-712 digest attestors sign to declare the hold `holdHash` on `id` void.
+    function hashVoid(bytes32 id, bytes32 holdHash, uint64 issuedAt) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(VOID_TYPEHASH, id, holdHash, issuedAt)));
+    }
+
     // ------------------------------------------------------------------ internal
+
+    function _close(bytes32 id, Record storage r) private {
+        uint256 amount = r.amount;
+        r.open = false;
+        openByCard[r.cardHash] -= amount;
+        openTotal -= amount;
+        emit HoldClosed(id, amount);
+    }
 
     function _checkCaps(bytes32 cardHash, uint256 amount, uint256 day) private view {
         if (amount > maxPerJob) revert ABOVE_JOB_CAP();

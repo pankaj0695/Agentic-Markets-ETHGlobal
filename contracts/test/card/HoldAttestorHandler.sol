@@ -7,7 +7,7 @@ import { IReceivableRegistry } from "../../src/core/interfaces/IReceivableRegist
 import { MockReceivableRegistry } from "../mocks/MockReceivableRegistry.sol";
 
 /// @dev Drives a HoldAttestor: attests holds (quorum-signed) on three cards, closes them, moves receivables
-///      between registry states, lowers and raises caps as the owner, and warps. After every successful attest it
+///      between registry states, voids holds (attestor-signed), lowers and raises caps as the owner, and warps. After every successful attest it
 ///      checks, at attest time, that the card's open sum, the day's sum and the open total are within their caps.
 contract HoldAttestorHandler is CardSigners {
     uint256 internal constant CAP_RANGE = 200_000_000;
@@ -30,6 +30,7 @@ contract HoldAttestorHandler is CardSigners {
     bool public capBreached;
     uint256 public attests;
     uint256 public closes;
+    uint256 public voids;
 
     constructor(HoldAttestor holds, MockReceivableRegistry registry, address owner, Key[] memory signers_) {
         HOLDS = holds;
@@ -84,6 +85,18 @@ contract HoldAttestorHandler is CardSigners {
         bytes32 id = ids[idSeed % ids.length];
         try HOLDS.close(id) {
             ++closes;
+        } catch { }
+    }
+
+    /// @dev An attestor-signed void notice for a random attested hold (open or not, void or not).
+    function voidHold(uint256 idSeed) external {
+        if (ids.length == 0) return;
+        bytes32 id = ids[idSeed % ids.length];
+        (,, bytes32 holdHash,,,,) = HOLDS.holdOf(id);
+        uint64 issuedAt = uint64(vm.getBlockTimestamp());
+        bytes[] memory sigs = _sigs(HOLDS.hashVoid(id, holdHash, issuedAt), signers);
+        try HOLDS.voidHold(id, issuedAt, sigs) {
+            ++voids;
         } catch { }
     }
 

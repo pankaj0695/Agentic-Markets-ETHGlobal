@@ -175,7 +175,9 @@ contract HoldAttestorTest is HoldAttestorBase {
         vm.prank(stranger);
         holds.attest(h, sigs);
 
-        (address op, bytes32 card, bytes32 holdHash, uint256 amount, uint64 expiry, bool open) = holds.holdOf(h.id);
+        (address op, bytes32 card, bytes32 holdHash, uint256 amount, uint64 expiry, bool open, bool void_) =
+            holds.holdOf(h.id);
+        assertFalse(void_);
         assertEq(op, operator);
         assertEq(card, CARD);
         assertEq(holdHash, h.holdHash);
@@ -452,7 +454,7 @@ contract HoldAttestorTest is HoldAttestorBase {
         holds.close(h.id);
 
         assertFalse(holds.isOpen(h.id));
-        (,,, uint256 amount,, bool open) = holds.holdOf(h.id);
+        (,,, uint256 amount,, bool open,) = holds.holdOf(h.id);
         assertEq(amount, 5_000_000);
         assertFalse(open);
         assertEq(holds.openByCard(CARD), 3_000_000);
@@ -662,5 +664,177 @@ contract HoldAttestorTest is HoldAttestorBase {
         holds.close(first.id);
         assertEq(holds.openByCard(CARD), before - a);
         assertEq(holds.openTotal(), before - a);
+    }
+
+    // ------------------------------------------------------------------ voidHold (spec 6.1)
+
+    function _voidSigs(bytes32 rid, bytes32 holdHash, uint64 issuedAt) internal view returns (bytes[] memory) {
+        return _sigs(holds.hashVoid(rid, holdHash, issuedAt), _first(_ak(), 2));
+    }
+
+    function test_voidHold_typehashAndDigest() public view {
+        assertEq(holds.VOID_TYPEHASH(), keccak256("VoidHold(bytes32 id,bytes32 holdHash,uint64 issuedAt)"));
+        bytes32 rid = keccak256("r");
+        bytes32 hh = keccak256("pi");
+        uint64 at = 123;
+        bytes32 structHash = keccak256(abi.encode(holds.VOID_TYPEHASH(), rid, hh, at));
+        (, string memory name, string memory version, uint256 chainId, address verifying,,) = holds.eip712Domain();
+        bytes32 domain = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes(name)),
+                keccak256(bytes(version)),
+                chainId,
+                verifying
+            )
+        );
+        assertEq(holds.hashVoid(rid, hh, at), keccak256(abi.encodePacked("\x19\x01", domain, structHash)));
+    }
+
+    function test_voidHold_openHold_closesAndMarksVoid() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        _attest(_hold(2, CARD, 3_000_000));
+        uint64 at = uint64(_now());
+        bytes[] memory sigs = _voidSigs(h.id, h.holdHash, at);
+
+        vm.expectEmit(address(holds));
+        emit HoldAttestor.HoldVoided(h.id);
+        vm.expectEmit(address(holds));
+        emit HoldAttestor.HoldClosed(h.id, 5_000_000);
+        vm.prank(stranger);
+        holds.voidHold(h.id, at, sigs);
+
+        assertTrue(holds.isVoid(h.id));
+        assertFalse(holds.isOpen(h.id));
+        (,,, uint256 amount,, bool open, bool void_) = holds.holdOf(h.id);
+        assertEq(amount, 5_000_000);
+        assertFalse(open);
+        assertTrue(void_);
+        assertEq(holds.openByCard(CARD), 3_000_000, "closed exactly as close does");
+        assertEq(holds.openTotal(), 3_000_000);
+        assertEq(holds.attestedOn(_now() / 1 days), 8_000_000, "the day counter is never reduced");
+    }
+
+    function test_voidHold_closedHold_marksVoidOnly() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        _attest(_hold(2, CARD, 3_000_000));
+        _setState(h.id, IReceivableRegistry.State.Cancelled);
+        holds.close(h.id);
+        uint64 at = uint64(_now());
+
+        vm.recordLogs();
+        holds.voidHold(h.id, at, _voidSigs(h.id, h.holdHash, at));
+        assertEq(vm.getRecordedLogs().length, 1, "only HoldVoided: nothing to close");
+        assertTrue(holds.isVoid(h.id));
+        assertEq(holds.openTotal(), 3_000_000, "not subtracted twice");
+        assertEq(holds.openByCard(CARD), 3_000_000);
+    }
+
+    function test_voidHold_staysVoidAfterGraceAndCloseRefusesIt() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        uint64 at = uint64(_now());
+        holds.voidHold(h.id, at, _voidSigs(h.id, h.holdHash, at));
+        vm.warp(h.holdExpiry + 2 days);
+        vm.expectRevert(HoldAttestor.NOT_OPEN.selector);
+        holds.close(h.id);
+        assertTrue(holds.isVoid(h.id));
+    }
+
+    function test_voidHold_revertsNotAttested() public {
+        bytes32 rid = keccak256("never attested");
+        uint64 at = uint64(_now());
+        bytes[] memory sigs = _voidSigs(rid, bytes32(0), at);
+        vm.expectRevert(HoldAttestor.NOT_ATTESTED.selector);
+        holds.voidHold(rid, at, sigs);
+    }
+
+    function test_voidHold_revertsAlreadyVoid() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        uint64 at = uint64(_now());
+        bytes[] memory sigs = _voidSigs(h.id, h.holdHash, at);
+        holds.voidHold(h.id, at, sigs);
+        vm.expectRevert(HoldAttestor.ALREADY_VOID.selector);
+        holds.voidHold(h.id, at, sigs);
+    }
+
+    function test_voidHold_staleBoundaries() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        uint64 nowTs = uint64(_now());
+
+        bytes[] memory sigs = _voidSigs(h.id, h.holdHash, nowTs + 1);
+        vm.expectRevert(HoldAttestor.STALE_NOTICE.selector);
+        holds.voidHold(h.id, nowTs + 1, sigs);
+
+        uint64 old = nowTs - 1 days - 1;
+        sigs = _voidSigs(h.id, h.holdHash, old);
+        vm.expectRevert(HoldAttestor.STALE_NOTICE.selector);
+        holds.voidHold(h.id, old, sigs);
+
+        // exactly one day old is accepted
+        uint64 edge = nowTs - 1 days;
+        holds.voidHold(h.id, edge, _voidSigs(h.id, h.holdHash, edge));
+        assertTrue(holds.isVoid(h.id));
+    }
+
+    function test_voidHold_quorumRules() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        uint64 at = uint64(_now());
+        bytes32 digest = holds.hashVoid(h.id, h.holdHash, at);
+
+        // below threshold
+        bytes[] memory sigs = _sigs(digest, _first(_ak(), 1));
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+        // unsorted
+        sigs = _sigsDescending(digest, _first(_ak(), 2));
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+        // a non-attestor (key 3 is not in the set)
+        Key[] memory mixed = new Key[](2);
+        mixed[0] = attestorKeys[0];
+        mixed[1] = attestorKeys[3];
+        sigs = _sigs(digest, mixed);
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+        // signed over another holdHash: the stored one is what counts
+        sigs = _voidSigs(h.id, keccak256("pi_other"), at);
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+        // a hold attestation signature is not a void notice
+        sigs = _quorum(h);
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+        // under another HoldAttestor's domain
+        HoldAttestor other = _newHolds();
+        sigs = _sigs(other.hashVoid(h.id, h.holdHash, at), _first(_ak(), 2));
+        vm.expectRevert(HoldAttestor.QUORUM_NOT_MET.selector);
+        holds.voidHold(h.id, at, sigs);
+
+        holds.voidHold(h.id, at, _voidSigs(h.id, h.holdHash, at));
+        assertTrue(holds.isVoid(h.id));
+    }
+
+    function test_voidHold_worksWhilePaused() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        _attest(h);
+        vm.prank(guardian);
+        holds.pause();
+        uint64 at = uint64(_now());
+        holds.voidHold(h.id, at, _voidSigs(h.id, h.holdHash, at));
+        assertTrue(holds.isVoid(h.id));
+        assertEq(holds.openTotal(), 0);
+    }
+
+    function test_isVoid_falseByDefault() public {
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        assertFalse(holds.isVoid(h.id));
+        _attest(h);
+        assertFalse(holds.isVoid(h.id));
     }
 }
