@@ -88,6 +88,65 @@ describe("the guarantor's check, one job per seller at a time (S2 re-review N-1)
   });
 });
 
+/** Makes the next background financing of the seller hang in the guarantor's check, holding the seller's turn. */
+function holdTurn(h: H) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let reached!: () => void;
+  const stuck = new Promise<void>((r) => (reached = r));
+  const position = h.stake.position.bind(h.stake);
+  let calls = 0;
+  let armed = true;
+  h.stake.position = async (op) => {
+    if (armed && ++calls === 2) {
+      armed = false;
+      reached();
+      await gate;
+    }
+    return position(op);
+  };
+  return { stuck, release };
+}
+
+describe("the sweep never waits for a seller's turn (S3 re-review 2 N-3)", () => {
+  it("a financed job past its deadline whose cover needs a turn held by a sibling's financing is left for a later sweep", async () => {
+    const h = setup({ allowance: 60_000_000n, stake: 30_000_000n });
+    const first = await hire(h);
+    h.clock.advance(3_601); // the first job's deadline passes with no delivery
+    const second = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 });
+    const turn = holdTurn(h);
+    await h.service.onCardEvent(h.stripe.placeHold(second.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * 86_400, fingerprint: "fp_b" }));
+    await turn.stuck;
+    let swept = false;
+    await Promise.race([h.service.sweep().then(() => (swept = true)), new Promise((r) => setTimeout(r, 300))]);
+    expect(swept).toBe(true);
+    expect(job(h, first.jobId).state).toBe("released"); // failed and released, its cover waits for the turn
+    expect(job(h, first.jobId).history.some((e) => e.event === "error" && /seller/.test(e.detail ?? ""))).toBe(false);
+    turn.release();
+    await h.service.idle();
+    await h.service.sweep();
+    expect(job(h, first.jobId).state).toBe("covered");
+  });
+
+  it("after 3 skips a job waits for the turn, with a time limit, and is taken first", async () => {
+    const h = setup({ allowance: 60_000_000n, stake: 30_000_000n, sellerWaitMs: 30 });
+    const first = await hire(h);
+    h.clock.advance(3_601);
+    const second = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 });
+    const turn = holdTurn(h);
+    await h.service.onCardEvent(h.stripe.placeHold(second.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * 86_400, fingerprint: "fp_b" }));
+    await turn.stuck;
+    for (let i = 0; i < 3; i++) await h.service.sweep();
+    expect(h.logs.some((l) => l.line.startsWith("card sweep: waited for the seller's turn"))).toBe(false);
+    await h.service.sweep();
+    expect(h.logs.filter((l) => l.line.startsWith("card sweep: waited for the seller's turn"))).toEqual([expect.objectContaining({ fields: expect.objectContaining({ jobId: first.jobId }) })]);
+    turn.release();
+    await h.service.idle();
+    await h.service.sweep();
+    expect(job(h, first.jobId).state).toBe("covered");
+  });
+});
+
 describe("only refusals the operator causes suspend it (S3 re-review 2 N-2)", () => {
   it("a lock refused NOT_CONTROLLER (a controller rotation) through the deadline unwinds the advance but suspends nobody, and says why", async () => {
     const h = setup();

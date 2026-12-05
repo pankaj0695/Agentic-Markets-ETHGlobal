@@ -33,7 +33,7 @@ export const agent: AgentOffer = {
 export const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
 export const BRIEF = "Summarise USDC payments on Hedera";
 
-export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint } = {}) {
+export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint; sellerWaitMs?: number } = {}) {
   let t = T0;
   const clock = { now: () => t, advance: (s: number) => void (t += s) };
   const config: CardConfig = {
@@ -97,6 +97,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
     randomBytes: (n: number) => Buffer.alloc(n, ++seq),
     audit: (e) => audits.push(e),
     log: (line, fields) => logs.push({ line, ...(fields ? { fields } : {}) }),
+    ...(o.sellerWaitMs !== undefined ? { sellerWaitMs: o.sellerWaitMs } : {}),
   };
   const service = new JobService(deps);
   /** The same ports without `governed`: the service as it was before governed mode. */

@@ -80,6 +80,8 @@ export type JobServiceDeps = {
   /** The reads a reconciliation report needs (`reconcile.ts`); absent, the service writes no reports. */
   reconcile?: ReconcileReads;
   judge?: JudgePort;
+  /** How long the sweep waits for a seller's turn once a job was skipped `SELLER_SKIPS_BEFORE_WAIT` times (default 60 s). */
+  sellerWaitMs?: number;
   /** Runs the checks of operators whose checks could not be read yet (`OperatorRegistry.recheck`); every sweep calls it first. */
   recheckOperators?(): Promise<void>;
   now(): number;
@@ -276,8 +278,17 @@ const OPERATOR_REFUSALS: ReadonlySet<string> = new Set([
 const REPEATED_REFUSALS = 2;
 /** The sweep publishes at most this many ledger entries to HCS per run, so a backfill never holds it for long. */
 export const LEDGER_PUBLISH_PER_SWEEP = 10;
-/** Job states whose sweep step may take the seller's turn (financing and locking, the failure path's cover). */
-const SELLER_TURN_STATES: ReadonlySet<JobState> = new Set(["held", "failed", "released"]);
+/** A job the sweep left because its seller's turn was busy is skipped this many times before the sweep waits for it. */
+export const SELLER_SKIPS_BEFORE_WAIT = 3;
+const SELLER_WAIT_MS = 60_000;
+
+/** The sweep found the job's seller's turn busy: the job is left for a later sweep (never recorded as an error). */
+class SellerBusy extends Error {
+  constructor(readonly jobId: string) {
+    super(`job ${jobId}: its seller's turn is busy; left for the next sweep`);
+    this.name = "SellerBusy";
+  }
+}
 
 /** The refusal reason a failed lock carries (the service's read, or the vault's custom error), or undefined (transport). */
 function lockRefusalOf(err: unknown): string | undefined {
@@ -310,6 +321,10 @@ export class JobService {
   private readonly sellerTurn = keyedTurns();
   /** Which job holds each seller's turn now, so that job's own nested steps (a failure path after a decline) run inside it. */
   private readonly sellerHeldBy = new Map<string, string>();
+  /** The job the sweep is running now: its steps never wait for a seller's turn (see `withSeller`). */
+  private sweeping: string | undefined;
+  /** How many sweeps in a row left each job for its seller's busy turn (in memory). */
+  private readonly sellerSkips = new Map<string, number>();
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
@@ -482,19 +497,29 @@ export class JobService {
         this.d.log?.("card sweep: claiming the relayer's dispute bonds failed", { error: errorMessage(err) });
       }
     }
-    for (const listed of this.d.store.list()) {
+    // Jobs a busy seller turn made the sweep leave go first.
+    const listedJobs = this.d.store.list().sort((a, b) => (this.sellerSkips.get(b.id) ?? 0) - (this.sellerSkips.get(a.id) ?? 0));
+    for (const listed of listedJobs) {
       const tipPending = !this.gov && listed.state === "settled" && !listed.tip;
       const governedPending = this.gov?.pending(listed) ?? false;
       if (!tipPending && !governedPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
-      // A job being worked on by another path (a webhook, a request), or whose step needs a seller turn held elsewhere,
-      // is left to that path and the next sweep: the sweep never waits on it.
+      // A job being worked on by another path (a webhook, a request) is left to it; a step needing a seller turn held
+      // elsewhere throws `SellerBusy` (see `withSeller`): the sweep never waits on either.
       if (this.queues.has(listed.id)) continue;
-      if (this.gov && this.sellerTurn.busy(listed.seller) && (SELLER_TURN_STATES.has(listed.state) || this.gov.chargebackWanted(listed))) continue;
       try {
-        await this.serial(listed.id, () => this.resume(listed.id));
+        await this.serial(listed.id, async () => {
+          this.sweeping = listed.id;
+          try {
+            await this.resume(listed.id);
+          } finally {
+            this.sweeping = undefined;
+          }
+        });
+        this.sellerSkips.delete(listed.id);
         await this.startWorker(listed.id);
       } catch (err) {
-        this.d.log?.("card sweep: job failed", { jobId: listed.id, error: errorMessage(err) });
+        if (err instanceof SellerBusy) this.sellerSkips.set(listed.id, (this.sellerSkips.get(listed.id) ?? 0) + 1);
+        else this.d.log?.("card sweep: job failed", { jobId: listed.id, error: errorMessage(err) });
       }
     }
     try {
@@ -857,6 +882,7 @@ export class JobService {
       // In the seller's turn: a frozen stake must never land between another job's guarantor check and its lock.
       await this.withSeller(job, () => this.gov!.chargeback(job));
     } catch (err) {
+      if (err instanceof SellerBusy) throw err;
       this.recordError(job, "chargeback", err);
     }
   }
@@ -1162,13 +1188,37 @@ export class JobService {
   private withSeller<T>(job: Job, fn: () => Promise<T>): Promise<T> {
     const key = job.seller.toLowerCase();
     if (this.sellerHeldBy.get(key) === job.id) return fn();
-    return this.sellerTurn(key, async () => {
+    const held = async () => {
       this.sellerHeldBy.set(key, job.id);
       try {
         return await fn();
       } finally {
         this.sellerHeldBy.delete(key);
       }
+    };
+    if (this.sweeping !== job.id) return this.sellerTurn(key, held);
+    // The sweep never waits for a busy turn; a job left `SELLER_SKIPS_BEFORE_WAIT` times waits, within a limit.
+    const skips = this.sellerSkips.get(job.id) ?? 0;
+    const waitMs = skips < SELLER_SKIPS_BEFORE_WAIT ? 0 : (this.d.sellerWaitMs ?? SELLER_WAIT_MS);
+    return new Promise<T>((resolve, reject) => {
+      let started = false;
+      let abandoned = false;
+      const timer = setTimeout(() => {
+        if (started) return;
+        abandoned = true;
+        if (waitMs > 0) this.d.log?.("card sweep: waited for the seller's turn; the job is left for the next sweep", { jobId: job.id, waitedMs: waitMs });
+        reject(new SellerBusy(job.id));
+      }, waitMs);
+      this.sellerTurn(key, async () => {
+        if (abandoned) return undefined as T;
+        started = true;
+        clearTimeout(timer);
+        return held();
+      }).then((v) => {
+        if (!abandoned) resolve(v);
+      }, (err: unknown) => {
+        if (!abandoned) reject(err);
+      });
     });
   }
 
@@ -1495,6 +1545,7 @@ export class JobService {
       }
       this.advance(job, "covered");
     } catch (caught) {
+      if (caught instanceof SellerBusy) throw caught;
       // Governed mode: a failed void and a refused cover are one error entry, so repeated sweeps merge into it.
       const err = voidError === undefined ? caught : new Error(`hold void: ${errorMessage(voidError)}; ${errorMessage(caught)}`);
       // A cover that cannot be told apart from none leaves one audit line per job for reconciling on chain.
