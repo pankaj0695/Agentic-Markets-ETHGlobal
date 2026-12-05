@@ -250,6 +250,11 @@ describe("openCardDb", () => {
     openCardDb(cfg, (l) => lines.push(l)).close();
     expect(lines).toEqual([]);
   });
+
+  it("refuses CARD_DB_FILE=:memory:, which would keep nothing across restarts", () => {
+    expect(() => openCardDb(config({ dbFile: ":memory:" }))).toThrow(/CARD_DB_FILE=:memory:/);
+    expect(() => openCardDb(config({ dbFile: " :memory: " }))).toThrow(/CARD_DB_FILE/);
+  });
 });
 
 describe("logLine", () => {

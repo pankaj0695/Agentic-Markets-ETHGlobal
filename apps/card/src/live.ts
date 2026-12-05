@@ -27,7 +27,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
 import { OperatorRegistry } from "./operators.js";
-import { CardDb } from "./db.js";
+import { CardDb, MEMORY } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
 import type { CardAppDeps } from "./server.js";
@@ -200,10 +200,13 @@ export function reserveFileFor(dataFile: string): string {
 }
 
 /**
- * Opens `CARD_DB_FILE`. A new, empty database imports the legacy `CARD_DATA_FILE` and its `reserve.json` once (both
- * are left in place and never read again) and the import is logged; a corrupt or newer-schema database throws.
+ * Opens `CARD_DB_FILE` (`:memory:` is refused). A new, empty database imports the legacy `CARD_DATA_FILE` and its
+ * `reserve.json` once (both are left in place, marked as imported and never read again) and the import is logged; a
+ * corrupt or newer-schema database, or a new one beside an import marker, throws.
  */
 export function openCardDb(cfg: CardConfig, log: Log = () => {}): CardDb {
+  // An in-memory database forgets every job and the ledger on each restart (and, beside legacy files, would import them again).
+  if (cfg.dbFile.trim() === MEMORY || cfg.dbFile.trim() === "") throw new Error(`CARD_DB_FILE=${cfg.dbFile.trim() || "(empty)"}: the service needs a database file; ${MEMORY} keeps nothing across restarts`);
   const db = CardDb.open({ file: cfg.dbFile, legacy: { jobsFile: cfg.dataFile, reserveFile: reserveFileFor(cfg.dataFile) } });
   const i = db.imported;
   if (i) {

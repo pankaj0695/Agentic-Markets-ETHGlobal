@@ -3,10 +3,12 @@
  * reserve ledger, through Node's built-in `node:sqlite` (no native dependency). WAL journal, `synchronous = FULL`, and
  * every multi-statement write in one transaction. On the first open of an empty database the legacy JSON files
  * (`CARD_DATA_FILE` and its sibling `reserve.json`) are imported once, in the same transaction that creates the schema;
- * they are left in place and never read again. A corrupt database, or one written by a newer schema, refuses to open
+ * they are left in place and never read again. Each imported file gets a marker beside it (`<file>.imported`, written
+ * before the import commits), and any later new database beside a marker refuses to open: it would bring back state
+ * that may be weeks old, and the sweep would repay and pay tips again. A corrupt database, or one written by a newer schema, refuses to open
  * with an error that names the file.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -178,6 +180,7 @@ export class CardDb {
       this.migrate(version);
       return undefined;
     }
+    this.refuseReimport(legacy);
     return this.tx(() => {
       this.sql.exec(SCHEMA);
       this.setMeta("schema_version", String(SCHEMA_VERSION));
@@ -186,6 +189,26 @@ export class CardDb {
       if (imported) this.setMeta("legacy_import", JSON.stringify(imported));
       return imported;
     });
+  }
+
+  /** A new, empty database beside an import marker would resurrect the frozen legacy state: refused, naming both files. */
+  private refuseReimport(legacy: LegacyFiles): void {
+    for (const f of [legacy.jobsFile, legacy.reserveFile]) {
+      if (!f || !existsSync(markerOf(f))) continue;
+      let into = "another database";
+      try {
+        const m = JSON.parse(readFileSync(markerOf(f), "utf8")) as { database?: unknown };
+        if (typeof m.database === "string") into = m.database;
+      } catch {
+        // an unreadable marker still marks the file as imported
+      }
+      throw new CardDbError(
+        this.file,
+        `is a new, empty database, but the legacy file ${f} was already imported into ${into} (marker ${markerOf(f)}). ` +
+          `Importing it again would bring back stale jobs and ledger entries. Restore that database (or point CARD_DB_FILE at it); ` +
+          `to start empty instead, move the legacy files and their markers away`,
+      );
+    }
   }
 
   /** Brings an older schema up to `SCHEMA_VERSION`, one step per transaction. */
@@ -229,6 +252,19 @@ export class CardDb {
       for (const e of state.entries ?? []) out.ledgerEntries += Number(entry.run(e.at, e.kind, e.memo, JSON.stringify(e.amounts)).changes);
       this.setMeta("ledger_initialised", "1");
     }
+    // Inside the transaction: a marker that cannot be written rolls the import back. A crash after the marker but
+    // before the commit leaves a marker and an empty database, which then refuses to open (the safe side).
+    const written: string[] = [];
+    for (const f of [jobsFile, reserveFile]) {
+      if (!f) continue;
+      try {
+        writeFileSync(markerOf(f), `${JSON.stringify({ at, database: this.file })}\n`, { flag: "wx" });
+        written.push(markerOf(f));
+      } catch (err) {
+        for (const w of written) rmSync(w, { force: true });
+        throw new Error(`the import marker ${markerOf(f)} cannot be written, so the import was rolled back: ${message(err)}`);
+      }
+    }
     return out;
   }
 }
@@ -240,6 +276,9 @@ type LegacyLedger = {
   lenderBonus?: Record<string, string>;
   entries?: { at: number; kind: string; memo: string; amounts: Record<string, string> }[];
 };
+
+/** The marker written beside a legacy file once it is imported. */
+export const markerOf = (legacyFile: string): string => `${legacyFile}.imported`;
 
 function readJson(file: string): unknown {
   try {

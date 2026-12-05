@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,6 +150,53 @@ describe("the one-time import of the legacy JSON files", () => {
     expect(reopened.imported).toBeUndefined();
     expect(new JobStore(reopened).list()).toHaveLength(3);
     expect(new JobStore(reopened).seenEvent("evt_new")).toBe(false);
+  });
+
+  it("marks each imported file with a marker beside it, and refuses to import again into any other new database", () => {
+    const l = legacyDir();
+    CardDb.open({ file: l.file, legacy: { jobsFile: l.jobsFile, reserveFile: l.reserveFile }, now: () => 1_800_100_000 }).close();
+    for (const f of [l.jobsFile, l.reserveFile]) {
+      expect(JSON.parse(readFileSync(`${f}.imported`, "utf8"))).toEqual({ at: 1_800_100_000, database: l.file });
+    }
+    // The database is lost, moved or replaced: a new empty one must not bring the stale JSON back.
+    for (const file of [join(l.dir, "elsewhere.db"), undefined]) {
+      expect(() => CardDb.open({ ...(file ? { file } : {}), legacy: { jobsFile: l.jobsFile, reserveFile: l.reserveFile } })).toThrow(
+        new RegExp(`${l.jobsFile}.*already imported into ${l.file}.*${l.jobsFile}\\.imported`),
+      );
+    }
+    // The database that did the import opens as before.
+    expect(new JobStore(CardDb.open({ file: l.file, legacy: { jobsFile: l.jobsFile, reserveFile: l.reserveFile } })).list()).toHaveLength(3);
+  });
+
+  it("rolls the import back and stops, naming the marker, when the marker cannot be written", () => {
+    const l = legacyDir();
+    const file = join(tempDir(), "card.db");
+    chmodSync(l.dir, 0o555);
+    try {
+      expect(() => CardDb.open({ file, legacy: { jobsFile: l.jobsFile, reserveFile: l.reserveFile } })).toThrow(new RegExp(`${l.jobsFile}\\.imported`));
+    } finally {
+      chmodSync(l.dir, 0o755);
+    }
+    expect(existsSync(`${l.jobsFile}.imported`)).toBe(false);
+    const raw = new DatabaseSync(file);
+    expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toEqual([]);
+    raw.close();
+    expect(CardDb.open({ file, legacy: { jobsFile: l.jobsFile, reserveFile: l.reserveFile } }).imported).toMatchObject({ jobs: 3 });
+  });
+
+  it("removes a marker it wrote when the next one fails, so a rolled-back import leaves no marker behind", () => {
+    const l = legacyDir();
+    const other = tempDir();
+    const reserveFile = join(other, "reserve.json");
+    copyFileSync(fixture("legacy-reserve.json"), reserveFile);
+    const file = join(tempDir(), "card.db");
+    chmodSync(other, 0o555);
+    try {
+      expect(() => CardDb.open({ file, legacy: { jobsFile: l.jobsFile, reserveFile } })).toThrow(/reserve\.json\.imported/);
+    } finally {
+      chmodSync(other, 0o755);
+    }
+    expect(existsSync(`${l.jobsFile}.imported`)).toBe(false);
   });
 
   it("imports only the jobs file when there is no reserve.json; the ledger is then seeded as on a first start", () => {
