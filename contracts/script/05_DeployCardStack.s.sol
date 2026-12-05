@@ -53,6 +53,8 @@ contract DeployCardStack is Script {
     string internal constant ADDRESSES = "../deployments/testnet/addresses.json";
     string internal constant OUT = "../deployments/testnet/card-stack.json";
     uint256 internal constant WIRE_GAS = 100_000;
+    /// @notice Shortest timelock delay the script accepts: a zero delay would let the council act instantly.
+    uint256 public constant MIN_TIMELOCK_DELAY = 60;
 
     struct Config {
         address router;
@@ -164,6 +166,7 @@ contract DeployCardStack is Script {
     /// @notice Deploys and wires the stack; the caller (the broadcaster) becomes the settlement's `WIRER` and uses
     ///         it at once.
     function deploy(Config memory c) public returns (Deployed memory d) {
+        require(c.timelockDelay >= MIN_TIMELOCK_DELAY, "timelock delay below 60 s");
         RepaymentRouter router = RepaymentRouter(c.router);
         d.council = new Council(c.councilMembers, c.councilThreshold);
         address[] memory council = new address[](1);
@@ -212,31 +215,100 @@ contract DeployCardStack is Script {
         d.settlement.wire{ gas: WIRE_GAS }(address(d.stakeVault));
     }
 
-    /// @notice Reverts unless every contract is wired and configured as `c` says.
+    /// @notice Reverts unless every contract is wired and configured as `c` says: roles, members, thresholds,
+    ///         cross-references and every parameter.
     function check(Config memory c, Deployed memory d) public view {
-        RepaymentRouter router = RepaymentRouter(c.router);
-        address owner = address(d.timelock);
+        _checkGovernance(c, d);
+        _checkHolds(c, d);
+        _checkVerdicts(c, d);
+        _checkSettlement(c, d);
+        _checkStakeVault(c, d);
+    }
+
+    function _checkGovernance(Config memory c, Deployed memory d) private view {
         TimelockController t = d.timelock;
         require(t.hasRole(t.PROPOSER_ROLE(), address(d.council)), "timelock proposer");
         require(t.hasRole(t.EXECUTOR_ROLE(), address(d.council)), "timelock executor");
         require(t.hasRole(t.CANCELLER_ROLE(), address(d.council)), "timelock canceller");
-        require(t.getMinDelay() == c.timelockDelay, "timelock delay");
+        require(t.getMinDelay() == c.timelockDelay && c.timelockDelay >= MIN_TIMELOCK_DELAY, "timelock delay");
         require(d.council.threshold() == c.councilThreshold, "council threshold");
-        require(d.attestors.owner() == owner && d.evaluators.owner() == owner, "signer set owner");
-        require(d.arbiters.owner() == owner, "arbiter set owner");
-        require(d.holds.owner() == owner && d.holds.guardian() == c.guardian, "holds owner / guardian");
-        require(address(d.holds.REGISTRY()) == address(router.REGISTRY()), "holds.REGISTRY != router's");
-        require(address(d.verdicts.REGISTRY()) == address(router.REGISTRY()), "verdicts.REGISTRY != router's");
-        require(address(d.verdicts.USDC()) == address(router.USDC()), "verdicts.USDC != router's");
-        require(d.verdicts.TREASURY() == c.treasury, "verdicts.TREASURY");
-        require(d.verdicts.CUSTOMER_RELAY() == c.customerRelay, "verdicts.CUSTOMER_RELAY");
-        require(d.settlement.owner() == owner && d.settlement.guardian() == c.guardian, "settlement owner");
-        require(d.settlement.stakeVault() == address(d.stakeVault), "settlement not wired");
-        require(address(d.settlement.VERDICTS()) == address(d.verdicts), "settlement.VERDICTS");
-        require(d.stakeVault.owner() == owner && d.stakeVault.guardian() == c.guardian, "stake vault owner");
-        require(d.stakeVault.controller() == c.controller, "stake vault controller");
-        require(address(d.stakeVault.SETTLEMENT()) == address(d.settlement), "stake vault SETTLEMENT");
-        require(address(d.stakeVault.HOLDS()) == address(d.holds), "stake vault HOLDS");
+        _checkMembers(d.council.members(), c.councilMembers, "council members");
+        _checkSet(d.attestors, c.attestors, c.attestorThreshold, address(t), "attestor set");
+        _checkSet(d.evaluators, c.evaluators, c.evaluatorThreshold, address(t), "evaluator set");
+        _checkSet(d.arbiters, c.arbiters, c.arbiterThreshold, address(t), "arbiter set");
+    }
+
+    function _checkHolds(Config memory c, Deployed memory d) private view {
+        HoldAttestor h = d.holds;
+        require(h.owner() == address(d.timelock) && h.guardian() == c.guardian, "holds owner / guardian");
+        require(address(h.ATTESTORS()) == address(d.attestors), "holds.ATTESTORS");
+        require(address(h.REGISTRY()) == address(RepaymentRouter(c.router).REGISTRY()), "holds.REGISTRY != router's");
+        require(h.CAP_LIMIT() == c.holdCapLimit, "holds.CAP_LIMIT");
+        require(h.maxPerJob() == c.holdMaxPerJob && h.maxPerCard() == c.holdMaxPerCard, "holds caps");
+        require(h.maxPerDay() == c.holdMaxPerDay && h.maxOpenTotal() == c.holdMaxOpenTotal, "holds caps");
+    }
+
+    function _checkVerdicts(Config memory c, Deployed memory d) private view {
+        VerdictRegistry v = d.verdicts;
+        RepaymentRouter router = RepaymentRouter(c.router);
+        require(address(v.EVALUATORS()) == address(d.evaluators), "verdicts.EVALUATORS");
+        require(address(v.ARBITERS()) == address(d.arbiters), "verdicts.ARBITERS");
+        require(address(v.REGISTRY()) == address(router.REGISTRY()), "verdicts.REGISTRY != router's");
+        require(address(v.USDC()) == address(router.USDC()), "verdicts.USDC != router's");
+        require(v.TREASURY() == c.treasury, "verdicts.TREASURY");
+        require(v.CUSTOMER_RELAY() == c.customerRelay, "verdicts.CUSTOMER_RELAY");
+        require(v.DISPUTE_WINDOW() == c.disputeWindow, "verdicts.DISPUTE_WINDOW");
+        require(v.RULING_TIMEOUT() == c.rulingTimeout, "verdicts.RULING_TIMEOUT");
+        require(v.DISPUTE_BOND() == c.disputeBond, "verdicts.DISPUTE_BOND");
+    }
+
+    function _checkSettlement(Config memory c, Deployed memory d) private view {
+        SettlementVault s = d.settlement;
+        require(s.owner() == address(d.timelock) && s.guardian() == c.guardian, "settlement owner / guardian");
+        require(address(s.ROUTER()) == c.router, "settlement.ROUTER");
+        require(address(s.ATTESTORS()) == address(d.attestors), "settlement.ATTESTORS");
+        require(address(s.VERDICTS()) == address(d.verdicts), "settlement.VERDICTS");
+        require(s.stakeVault() == address(d.stakeVault), "settlement not wired");
+        require(s.FEE_BPS_LIMIT() == c.feeBpsLimit && s.feeBps() == c.feeBps, "settlement fee");
+        require(s.RESERVE_FEE_SHARE_BPS() == c.reserveFeeShareBps, "settlement reserve share");
+        require(s.CAP_LIMIT() == c.settlementCapLimit, "settlement.CAP_LIMIT");
+        require(s.maxPerSettle() == c.maxPerSettle && s.maxOutstanding() == c.maxOutstanding, "settlement caps");
+    }
+
+    function _checkStakeVault(Config memory c, Deployed memory d) private view {
+        StakeVaultV2 v = d.stakeVault;
+        require(v.owner() == address(d.timelock) && v.guardian() == c.guardian, "stake vault owner / guardian");
+        require(v.controller() == c.controller, "stake vault controller");
+        require(address(v.ROUTER()) == c.router, "stake vault ROUTER");
+        require(address(v.HOLDS()) == address(d.holds), "stake vault HOLDS");
+        require(address(v.ATTESTORS()) == address(d.attestors), "stake vault ATTESTORS");
+        require(address(v.VERDICTS()) == address(d.verdicts), "stake vault VERDICTS");
+        require(address(v.SETTLEMENT()) == address(d.settlement), "stake vault SETTLEMENT");
+        require(v.WITHDRAW_DELAY() == c.withdrawDelay && v.MIN_LOCK() == c.minLock, "stake vault delay / min lock");
+        require(v.maxReservePerCover() == c.maxReservePerCover, "stake vault maxReservePerCover");
+        require(v.maxDebtPerOperator() == c.maxDebtPerOperator, "stake vault maxDebtPerOperator");
+        require(v.RESERVE_CAP_LIMIT() == c.reserveCapLimit, "stake vault RESERVE_CAP_LIMIT");
+    }
+
+    function _checkSet(SignerSet set, address[] memory want, uint8 threshold, address owner, string memory what)
+        private
+        view
+    {
+        require(set.owner() == owner, string.concat(what, " owner"));
+        require(set.threshold() == threshold, string.concat(what, " threshold"));
+        _checkMembers(set.signers(), want, what);
+    }
+
+    /// @dev `got` holds exactly the addresses of `want` (any order, no duplicates by construction).
+    function _checkMembers(address[] memory got, address[] memory want, string memory what) private pure {
+        require(got.length == want.length, what);
+        for (uint256 i; i < want.length; ++i) {
+            bool found;
+            for (uint256 k; k < got.length; ++k) {
+                if (got[k] == want[i]) found = true;
+            }
+            require(found, what);
+        }
     }
 
     function _deployStakeVault(Config memory c, Deployed memory d, address owner) private returns (StakeVaultV2) {
