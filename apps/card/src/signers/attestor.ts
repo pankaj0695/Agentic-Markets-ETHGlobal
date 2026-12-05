@@ -49,10 +49,17 @@ export type AttestorDeps = {
   log?: SignerLog;
 };
 
-/** Stripe's dispute status as a `ChargebackNotice.status`: 2 when the merchant keeps the money, 3 lost, 1 still open. */
-export function chargebackStatus(stripeStatus: string): 1 | 2 | 3 {
+/**
+ * Stripe's dispute status as a `ChargebackNotice.status`: 2 when the merchant keeps the money, 3 lost, 1 still open.
+ * `prevented` covers both a dispute blocked in the merchant's favour and one a dispute-resolution rule settled by
+ * refunding the customer, and an inquiry (`warning_closed`) may have been closed by a refund: either is lost (3) when
+ * the charge shows any refund, else won (2).
+ */
+export function chargebackStatus(stripeStatus: string, charge: Pick<PaymentIntentFacts, "amountRefundedCents" | "chargeRefunded">): 1 | 2 | 3 {
+  const refunded = (charge.amountRefundedCents ?? 0) > 0 || charge.chargeRefunded === true;
   if (stripeStatus === "lost") return 3;
-  if (stripeStatus === "won" || stripeStatus === "warning_closed" || stripeStatus === "prevented") return 2;
+  if (stripeStatus === "won") return 2;
+  if (stripeStatus === "prevented" || stripeStatus === "warning_closed") return refunded ? 3 : 2;
   return 1;
 }
 
@@ -165,7 +172,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     if (!pi.latestChargeId) throw new Refusal("NO_CHARGE", "the payment intent has no charge to read");
     // amount_received never goes down: the money that went back to the card is on the charge.
     if ((pi.amountRefundedCents ?? 0) > 0 || pi.chargeRefunded) throw new Refusal("CHARGE_REFUNDED", "the charge was refunded, in full or in part");
-    if (pi.dispute && chargebackStatus(pi.dispute.status) !== 2) throw new Refusal("CHARGE_DISPUTED", "the charge has an open or lost dispute");
+    if (pi.dispute && chargebackStatus(pi.dispute.status, pi) !== 2) throw new Refusal("CHARGE_DISPUTED", "the charge has an open or lost dispute");
     const r = await receivable(id);
     if (r.state === RECEIVABLE_NONE) throw new Refusal("NO_RECEIVABLE", "no receivable exists for this hold");
     const received = BigInt(pi.amountReceivedCents) * CENT_USDC;
@@ -186,7 +193,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     if (!pi.dispute) throw new Refusal("NO_DISPUTE", "the charge has no dispute", 409);
     return cardTypedData("ChargebackNotice", stakeVaultDomain(d.stack.stakeVaultV2, d.stack.chainId), {
       id,
-      status: chargebackStatus(pi.dispute.status),
+      status: chargebackStatus(pi.dispute.status, pi),
       amount: BigInt(pi.dispute.amountCents) * CENT_USDC,
       issuedAt: BigInt(issuedAt),
       vault: d.stack.stakeVaultV2,

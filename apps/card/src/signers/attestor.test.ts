@@ -281,12 +281,23 @@ describe("POST /attest/capture", () => {
 });
 
 describe("POST /attest/chargeback", () => {
-  it("maps Stripe's dispute status: won (and closed or prevented in the merchant's favour) 2, lost 3, anything open 1", () => {
-    expect(chargebackStatus("won")).toBe(2);
-    expect(chargebackStatus("warning_closed")).toBe(2);
-    expect(chargebackStatus("prevented")).toBe(2);
-    expect(chargebackStatus("lost")).toBe(3);
-    for (const s of ["needs_response", "under_review", "warning_needs_response", "warning_under_review", "appeal_needs_response", "something_new"]) expect(chargebackStatus(s)).toBe(1);
+  it("maps Stripe's dispute status: won 2, lost 3, anything open 1; prevented and warning_closed 2 unless the charge shows any refund, then 3", () => {
+    const clean = { amountRefundedCents: 0, chargeRefunded: false };
+    expect(chargebackStatus("won", clean)).toBe(2);
+    expect(chargebackStatus("lost", clean)).toBe(3);
+    for (const s of ["prevented", "warning_closed"]) {
+      expect(chargebackStatus(s, clean)).toBe(2);
+      expect(chargebackStatus(s, {})).toBe(2);
+      expect(chargebackStatus(s, { amountRefundedCents: 1 })).toBe(3); // a dispute-resolution rule refunded the customer
+      expect(chargebackStatus(s, { amountRefundedCents: 0, chargeRefunded: true })).toBe(3);
+    }
+    for (const s of ["needs_response", "under_review", "warning_needs_response", "warning_under_review", "appeal_needs_response", "something_new"]) expect(chargebackStatus(s, clean)).toBe(1);
+  });
+
+  it("signs a prevented dispute whose charge was refunded as lost", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_600, amountRefundedCents: 2_600, chargeRefunded: true, dispute: { id: "dp_1", status: "prevented", amountCents: 2_600 } }));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice.status).toBe(3);
   });
 
   it("signs a ChargebackNotice for the charge's dispute, in USDC base units, under StakeVaultV2's domain", async () => {
