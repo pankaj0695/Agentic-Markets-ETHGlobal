@@ -49,3 +49,30 @@ export {
 export type { AccessTokenClaims, AgentAssertionClaims, SignAgentAssertionInput } from "./auth.js";
 export { HEDERA_IDS_PATH, HederaIdsSchema, loadHederaIds } from "./hederaIds.js";
 export type { HederaIds } from "./hederaIds.js";
+export {
+  CARD_CHAIN_ID,
+  CARD_DOMAIN_NAMES,
+  CARD_TYPES,
+  cardTypedData,
+  cardTypedDataFromJson,
+  cardTypedDataToJson,
+  hashCardTypedData,
+  holdAttestorDomain,
+  settlementDomain,
+  sortSignatures,
+  stakeVaultDomain,
+  verdictsDomain,
+} from "./cardTypedData.js";
+export type {
+  Capture,
+  CardDomain,
+  CardMessages,
+  CardPrimaryType,
+  CardTypedData,
+  CardTypedDataJson,
+  ChargebackNotice,
+  Hold,
+  Ruling,
+  Verdict,
+  VoidHold,
+} from "./cardTypedData.js";
