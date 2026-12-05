@@ -27,7 +27,7 @@ import { OperatorUnavailable, type OperatorRegistry, type OperatorStatus, type O
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { GovernedFlow, type GovernedDeps } from "./governed/flow.js";
 import { keyedTurns } from "./relayerLock.js";
-import { ReportStore, publishReports, reconcileDue, runReconciliation, type ReconReport, type ReconcileReads } from "./reconcile.js";
+import { ReportStore, publishReports, reconcileDue, redact, runReconciliation, type ReconReport, type ReconcileReads } from "./reconcile.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
@@ -570,7 +570,7 @@ export class JobService {
       try {
         this.ledger.markPublished(entry.entryId, await hcs.publish(ledgerHcsMessage(entry, digest, new Date(this.d.now() * 1000).toISOString())));
       } catch (err) {
-        this.d.log?.("card ledger: HCS publish failed; the next sweep tries again", { entryId: entry.entryId, error: errorMessage(err) });
+        this.d.log?.("card ledger: HCS publish failed; the next sweep tries again", { entryId: entry.entryId, error: redact(errorMessage(err)) });
         return;
       }
     }

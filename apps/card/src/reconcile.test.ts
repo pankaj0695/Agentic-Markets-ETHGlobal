@@ -2,7 +2,7 @@
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { CardDb } from "./db.js";
-import { ReportStore, buildReport, reportDigest, reportHcsMessage, type ReconcileReads } from "./reconcile.js";
+import { ReportStore, buildReport, redact, reportDigest, reportHcsMessage, type ReconcileReads } from "./reconcile.js";
 import type { Job } from "./store.js";
 
 const NOW = 1_800_100_000;
@@ -79,7 +79,9 @@ describe("buildReport", () => {
       coveredThenCaptured: [],
       capturedThenFailed: [],
       absent: [],
+      settlementSource: "chain",
       errors: [],
+      errorCount: 0,
       ok: true,
     });
     expect(report.jobs).toEqual([{ jobId: settledJob.id, receivableId: rid(1), capturedAt: NOW - 5 * HOUR, stripeReceivedUsdc: "26000000", settledUsdc: "26000000", settleTx: tx(1) }]);
@@ -135,18 +137,36 @@ describe("buildReport", () => {
     r.stripe.set("pi_1", { status: "succeeded", amountReceivedCents: 2_600 });
     const report = await buildReport(r, [captured(1, 5 * HOUR, 2_600, { repayTx: tx(1), tip: { operator: 480, lenders: 60, reserve: 60 } })], NOW);
     expect(report.absent).toEqual(["float", "stake", "holds"]);
+    expect(report.settlementSource).toBe("job_record");
     expect(report.float).toBeUndefined();
     expect(report.jobs).toEqual([{ jobId: job(1).id, receivableId: rid(1), capturedAt: NOW - 5 * HOUR, stripeReceivedUsdc: "26000000", settledUsdc: "26000000", settleTx: tx(1) }]);
     expect(report.ok).toBe(true);
   });
 
-  it("a part that cannot be read is an error and the report is not ok; jobs captured more than 30 days ago are left out", async () => {
-    const r = reads({ stripeReceived: async () => Promise.reject(new Error("stripe down")), float: async () => Promise.reject(new Error("rpc down")) });
-    const report = await buildReport(r, [captured(1, 5 * HOUR, 2_600, { state: "captured" }), captured(2, 31 * 86_400, 2_600)], NOW);
+  it("a part that cannot be read is a stable code in the report (never its message, which goes to the log redacted); old captures are left out", async () => {
+    const logs: { line: string; fields?: Record<string, unknown> }[] = [];
+    const r = reads({
+      stripeReceived: async () => Promise.reject(new Error("No such payment_intent: 'pi_3Secret123'")),
+      float: async () => Promise.reject(new Error('HTTP request failed.\n\nURL: https://relay.example/api?key=sk_abc\nRequest body: {"method":"eth_call"}')),
+    });
+    const report = await buildReport(r, [captured(1, 5 * HOUR, 2_600, { state: "captured" }), captured(2, 31 * 86_400, 2_600)], NOW, { log: (line, fields) => logs.push({ line, ...(fields ? { fields } : {}) }) });
     expect(report.jobs.map((j) => j.jobId)).toEqual([job(1).id]);
-    expect(report.errors).toEqual(["float: rpc down", `stripe ${job(1).id}: stripe down`]);
+    expect(report.errors).toEqual([
+      { part: "float", code: "UNREADABLE" },
+      { part: "stripe", jobId: job(1).id, code: "NOT_FOUND" },
+    ]);
+    expect(report.errorCount).toBe(2);
     expect(report.float).toBeUndefined();
     expect(report.ok).toBe(false);
+    const text = JSON.stringify(report);
+    expect(text).not.toMatch(/pi_3Secret|relay\.example|sk_abc|eth_call/);
+    const logged = JSON.stringify(logs);
+    expect(logged).toMatch(/unreadable/);
+    expect(logged).not.toMatch(/pi_3Secret|relay\.example|sk_abc|eth_call/);
+  });
+
+  it("redact removes URLs, payment intent and other Stripe ids, and request bodies", () => {
+    expect(redact('failed at https://x.io/a?key=1 for pi_ABC and ch_9 dp_7\nRequest body: {"a":1}\nmore')).toBe("failed at <url> for pi_<id> and ch_<id> dp_<id>\n<request body removed>\nmore");
   });
 
   it("the digest is the keccak256 of the canonical report and the HCS message fits one message", async () => {

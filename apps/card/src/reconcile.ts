@@ -63,9 +63,29 @@ export type ReconReport = {
   capturedThenFailed: { jobId: string; receivableId?: Hex; capturedUsdc: string; reason: string }[];
   /** The parts this mode does not have. */
   absent: ("float" | "stake" | "holds")[];
-  /** The parts that could not be read (a report with any is not ok). */
-  errors: string[];
+  /** Where `settledUsdc` comes from: the chain's `Settled` events (governed), or the job record (the guarantor's repayment). */
+  settlementSource: "chain" | "job_record";
+  /**
+   * The parts that could not be read (a report with any is not ok), as stable codes: a public report never carries an
+   * error's text, which may hold a URL, a payment intent id or a request body; the text goes to the log, redacted.
+   */
+  errors: { part: string; jobId?: string; code: "UNREADABLE" | "NOT_FOUND" }[];
+  errorCount: number;
   ok: boolean;
+};
+
+/** An error's text with URLs, Stripe object ids and request bodies removed, for the log. */
+export function redact(text: string): string {
+  return text
+    .replace(/Request body:[^\n]*/g, "<request body removed>")
+    .replace(/https?:\/\/\S+/g, "<url>")
+    .replace(/\b(pi|ch|py|dp|re|cus|pm|seti|src|cs)_[A-Za-z0-9]+/g, "$1_<id>");
+}
+
+/** A Stripe "no such object" answer is NOT_FOUND; anything else UNREADABLE. */
+const errorCode = (err: unknown): "UNREADABLE" | "NOT_FOUND" => {
+  const e = err as { code?: unknown; message?: unknown };
+  return e?.code === "resource_missing" || (typeof e?.message === "string" && /\bNo such\b/.test(e.message)) ? "NOT_FOUND" : "UNREADABLE";
 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -78,14 +98,16 @@ function capturedAt(job: Job): number | undefined {
 }
 
 /** Builds one report at `now` from `jobs` and the chain and Stripe reads. */
-export async function buildReport(r: ReconcileReads, jobs: Job[], now: number): Promise<ReconReport> {
-  const errors: string[] = [];
-  const read = async <T,>(part: string, fn: (() => Promise<T>) | undefined): Promise<T | undefined> => {
+export async function buildReport(r: ReconcileReads, jobs: Job[], now: number, o: { log?(line: string, fields?: Record<string, unknown>): void } = {}): Promise<ReconReport> {
+  const errors: ReconReport["errors"] = [];
+  const read = async <T,>(label: string, fn: (() => Promise<T>) | undefined): Promise<T | undefined> => {
     if (!fn) return undefined;
     try {
       return await fn();
     } catch (err) {
-      errors.push(`${part}: ${message(err)}`);
+      const [part, jobId] = label.split(" ");
+      errors.push({ part: part!, ...(jobId ? { jobId } : {}), code: errorCode(err) });
+      o.log?.("card reconciliation: a part is unreadable", { part, ...(jobId ? { jobId } : {}), error: redact(message(err)) });
       return undefined;
     }
   };
@@ -98,7 +120,9 @@ export async function buildReport(r: ReconcileReads, jobs: Job[], now: number): 
     coveredThenCaptured: [],
     capturedThenFailed: [],
     absent: [],
+    settlementSource: r.mode === "governed" ? "chain" : "job_record",
     errors,
+    errorCount: 0,
     ok: false,
   };
   const float = await read("float", r.float && (() => r.float!()));
@@ -125,6 +149,7 @@ export async function buildReport(r: ReconcileReads, jobs: Job[], now: number): 
     if (at === undefined || at < now - RECONCILE_WINDOW_SEC) continue;
     await reconcileJob(r, job, at, now, report, read);
   }
+  report.errorCount = errors.length;
   report.ok = errors.length === 0 && report.mismatches.length === 0 && report.capturedThenFailed.length === 0;
   return report;
 }
@@ -263,7 +288,7 @@ export type ReconcileDeps = {
  * anything mismatched), then publishes every stored report not yet on HCS. Returns the report.
  */
 export async function runReconciliation(d: ReconcileDeps): Promise<ReconReport> {
-  const report = await buildReport(d.reads, d.jobs(), d.now());
+  const report = await buildReport(d.reads, d.jobs(), d.now(), d.log ? { log: d.log } : {});
   d.reports.put(report);
   const digest = reportDigest(report);
   d.audit?.({ type: "card_reconciliation", jobId: "", at: report.at, fields: { digest, ok: report.ok, summary: reportSummary(report) } });
@@ -281,7 +306,7 @@ export async function publishReports(d: Pick<ReconcileDeps, "reports" | "hcs" | 
     try {
       d.reports.markPublished(id, await d.hcs.publish(reportHcsMessage(report, digest)));
     } catch (err) {
-      d.log?.("card reconciliation: HCS publish failed; the next run tries again", { at: report.at, error: message(err) });
+      d.log?.("card reconciliation: HCS publish failed; the next run tries again", { at: report.at, error: redact(message(err)) });
       return;
     }
   }
