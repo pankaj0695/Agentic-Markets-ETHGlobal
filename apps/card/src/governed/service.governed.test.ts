@@ -730,3 +730,18 @@ describe("governed mode: no advance the stake lock cannot follow (review C-1)", 
     expect(audited(k, "operator_suspended")).toEqual([]);
   });
 });
+
+describe("governed mode: an expiry sent by someone else is recorded as an expiry", () => {
+  it("records dispute_expired, not dispute_resolved, when the ruling timeout passed with the verdict standing", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    await h.service.disputeAsCustomer(jobId);
+    h.clock.advance(TIMEOUT + 1);
+    h.gov.verdictRows.get(rid(h, pi).toLowerCase())!.resolved = true; // someone else called expireDispute
+    await h.service.sweep();
+    expect(job(h, jobId).dispute).toMatchObject({ status: "expired", overturned: false });
+    expect(events(h, jobId)).toContain("dispute_expired");
+    expect(events(h, jobId)).not.toContain("dispute_resolved");
+  });
+});
+

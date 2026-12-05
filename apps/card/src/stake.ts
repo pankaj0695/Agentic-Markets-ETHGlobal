@@ -43,6 +43,8 @@ export const LOCK_GAS = 1_000_000n;
 export const RELEASE_GAS = 1_000_000n;
 /** StakeVaultV2 chargebacks: a lost one approves and pays the float (HTS), so both get the HTS limit. */
 export const CHARGEBACK_GAS = 3_000_000n;
+/** StakeVaultV2 `openChargeback` only freezes stake (no USDC moves). */
+export const OPEN_CHARGEBACK_GAS = 1_000_000n;
 /** The mirror node counts as stale when its latest block is this much older than the clock: its reads then fall back to the JSON-RPC node. */
 export const MIRROR_STALE_SEC = 120;
 /** `eth_getLogs` is asked for at most this many blocks at a time (the relay's limit). */
@@ -501,10 +503,11 @@ export function vaultStake(o: {
   const chargeback = async (fn: "openChargeback" | "resolveChargeback", notice: ChargebackNotice, sigs: readonly Hex[], done: (c: ChargebackRecord | undefined) => boolean) => {
     if (done(await port.chargebackOf!(notice.id))) return {};
     const args = [notice, sigs] as const;
-    const refused = await simulate(fn, args, CHARGEBACK_GAS);
+    const gas = fn === "openChargeback" ? OPEN_CHARGEBACK_GAS : CHARGEBACK_GAS;
+    const refused = await simulate(fn, args, gas);
     if (refused) throw new VaultRefused(fn, refused);
     try {
-      return { txHash: (await write(fn, encodeFunctionData({ abi: StakeVaultV2Abi, functionName: fn, args }), CHARGEBACK_GAS)).hash };
+      return { txHash: (await write(fn, encodeFunctionData({ abi: StakeVaultV2Abi, functionName: fn, args }), gas)).hash };
     } catch (err) {
       if (done(await port.chargebackOf!(notice.id).catch(() => undefined))) return {};
       throw err;

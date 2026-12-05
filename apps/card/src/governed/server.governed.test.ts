@@ -57,3 +57,12 @@ describe("governed routes", () => {
     expect(res.body).toEqual(STACK);
   });
 });
+
+describe("the dispute route's rate limit", () => {
+  it("answers 429 after 10 calls a minute from one client, wrong tokens included", async () => {
+    const h = setup();
+    const app = appOf(h);
+    for (let i = 0; i < 10; i++) expect((await request(app).post("/jobs/job_x/dispute").set(bearer("wrong-token-0123456789-abcdef"))).status).toBe(401);
+    expect((await request(app).post("/jobs/job_x/dispute").set(bearer("wrong-token-0123456789-abcdef"))).status).toBe(429);
+  });
+});

@@ -338,14 +338,16 @@ export class GovernedFlow {
       await this.refreshOn(err, "evaluators");
       throw err;
     }
-    const s = await this.g.verdicts.status(id);
+    // A failed read now must not lose the signers and the checks: the window is the registry's immutable.
+    const s = await this.g.verdicts.status(id).catch(() => undefined);
+    const window = s?.window ?? (await this.g.verdicts.params().catch(() => ({ window: 0 }))).window;
     const checks = ChecksSchema.safeParse(q.bodies[0]?.checks);
     job.evaluation = {
       verdict: q.struct.outcome === PASS ? "pass" : "fail",
       checks: checks.success ? checks.data.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail ?? "" })) : [],
     };
-    const submittedAt = s.submittedAt || this.h.now();
-    this.recordVerdict(job, { outcome: q.struct.outcome, ...(txHash ? { tx: txHash } : {}), signers: q.signers, issuedAt: Number(q.struct.issuedAt), submittedAt, finalAt: submittedAt + s.window });
+    const submittedAt = s?.submittedAt || this.h.now();
+    this.recordVerdict(job, { outcome: q.struct.outcome, ...(txHash ? { tx: txHash } : {}), signers: q.signers, issuedAt: Number(q.struct.issuedAt), submittedAt, finalAt: submittedAt + window });
   }
 
   private recordVerdict(job: Job, v: NonNullable<Job["verdict"]>, detail?: string): void {
@@ -405,10 +407,11 @@ export class GovernedFlow {
       return s;
     }
     if (s.status === "final" && s.resolved) {
-      // Resolved by someone else's transaction: recorded from the chain.
+      // Closed by someone else's transaction: an expiry when the ruling timeout has passed with the verdict standing.
       const overturned = job.verdict ? s.outcome !== job.verdict.outcome : false;
-      Object.assign(d, { status: "resolved", outcome: s.outcome, overturned });
-      this.note(job, "dispute_resolved", { receivableId: id, outcome: s.outcome, overturned }, "found on chain");
+      const expired = !overturned && this.h.now() > s.disputedAt + s.timeout;
+      Object.assign(d, { status: expired ? "expired" : "resolved", outcome: s.outcome, overturned });
+      this.note(job, expired ? "dispute_expired" : "dispute_resolved", { receivableId: id, outcome: s.outcome, overturned }, "found on chain");
       return s;
     }
     if (s.status === "final") {

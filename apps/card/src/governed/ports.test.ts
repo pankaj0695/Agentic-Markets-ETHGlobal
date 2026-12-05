@@ -515,7 +515,7 @@ describe("StakePort on StakeVaultV2", () => {
     expect(writes(h)).toEqual(["lock", "submit", "cover"]);
   });
 
-  it("openChargeback and resolveChargeback send once each with HTS gas and read the record", async () => {
+  it("openChargeback (1,000,000 gas: it moves no USDC) and resolveChargeback (HTS gas) send once each and read the record", async () => {
     const h = setup();
     const port = v2Port(h);
     const notice = { id: ID, status: 1, amount: 2_000_000n, issuedAt: BigInt(T0), vault: VAULT };
@@ -526,7 +526,7 @@ describe("StakePort on StakeVaultV2", () => {
     expect(await port.resolveChargeback!({ ...notice, status: 3 }, SIGS)).toEqual({});
     expect(await port.chargebackOf!(ID)).toEqual({ operator: OPERATOR, open: false, claimed: 2_000_000n, frozen: 2_000_000n });
     expect(h.node.sent.map((s) => [s.functionName, s.gas])).toEqual([
-      ["openChargeback", HTS_GAS],
+      ["openChargeback", CALL_GAS],
       ["resolveChargeback", HTS_GAS],
     ]);
   });

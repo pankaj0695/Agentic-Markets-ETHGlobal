@@ -26,6 +26,8 @@ export type CardAppDeps = {
 export const AUDIT_RATE_PER_MIN = 60;
 /** `GET /operator/jobs`'s own per-client rate; it also bounds operator-token guessing. */
 export const OPERATOR_JOBS_RATE_PER_MIN = 60;
+/** `POST /jobs/:id/dispute`'s own per-client rate. */
+export const DISPUTE_RATE_PER_MIN = 10;
 
 const JOB_STATES: ReadonlySet<string> = new Set<JobState>([
   "requested",
@@ -123,6 +125,8 @@ export function createCardApp(d: CardAppDeps): express.Express {
   const createLimit = rateLimit(new TokenBucket(d.config.createRatePerMin, now));
   const auditLimit = rateLimit(new TokenBucket(AUDIT_RATE_PER_MIN, now));
   const operatorJobsLimit = rateLimit(new TokenBucket(OPERATOR_JOBS_RATE_PER_MIN, now));
+  // Its own bucket: each call reads the chain, and wrong tokens spend it too.
+  const disputeLimit = rateLimit(new TokenBucket(DISPUTE_RATE_PER_MIN, now));
   const createKeyDigests = d.config.createKeys?.map(sha256);
   const adminDigest = d.config.adminToken ? sha256(d.config.adminToken) : undefined;
 
@@ -304,6 +308,7 @@ export function createCardApp(d: CardAppDeps): express.Express {
   // to send itself to dispute a Fail verdict. Either token; anything else is 401.
   app.post(
     "/jobs/:id/dispute",
+    disputeLimit,
     wrap(async (req, res) => {
       const id = String(req.params.id);
       const token = bearer(req);
