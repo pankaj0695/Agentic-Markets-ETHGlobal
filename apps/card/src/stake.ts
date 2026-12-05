@@ -204,6 +204,16 @@ export class CoverEventMissing extends Error {
 }
 
 const COVERED_TOPIC = encodeEventTopics({ abi: StakeVaultAbi, eventName: "Covered" })[0]!.toLowerCase();
+const LOCKED_TOPIC = encodeEventTopics({ abi: StakeVaultV2Abi, eventName: "Locked" })[0]!.toLowerCase();
+
+/** V2: the amount the vault locked for `id`, from its `Locked` event among the lock transaction's logs. */
+function lockedAmount(logs: Log[], id: Hex): bigint | undefined {
+  for (const log of logs) {
+    if (log.topics[0]?.toLowerCase() !== LOCKED_TOPIC || log.topics[1]?.toLowerCase() !== id.toLowerCase()) continue;
+    return decodeEventLog({ abi: StakeVaultV2Abi, eventName: "Locked", data: log.data, topics: log.topics as [Hex, ...Hex[]] }).args.amount;
+  }
+  return undefined;
+}
 
 /**
  * The split of the last `Covered` event for `id` among `logs`, with its transaction. The logs are the vault's own (its
@@ -333,10 +343,11 @@ export function vaultStake(o: {
       const refused = await simulate("lock", args, LOCK_GAS);
       if (refused) throw new VaultRefused("lock", refused);
       const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "lock", args });
-      const txHash = (await write("lock", data, LOCK_GAS)).hash;
-      if (!v2) return { txHash };
-      const locked = await port.lockOf(receivableId);
-      return { txHash, ...(locked ? { amount: locked.amount } : {}) };
+      const sent = await write("lock", data, LOCK_GAS);
+      if (!v2) return { txHash: sent.hash };
+      // What the vault locked is its own choice: read from its Locked event (the lock record only as a fallback).
+      const amount = lockedAmount(sent.logs, receivableId) ?? (await port.lockOf(receivableId))?.amount;
+      return { txHash: sent.hash, ...(amount !== undefined ? { amount } : {}) };
     },
 
     async release(receivableId) {

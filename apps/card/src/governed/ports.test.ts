@@ -226,7 +226,10 @@ function setup() {
       lock: ([id, operator, min]) => {
         const amount = v2.free < v2.funded ? v2.free : v2.funded;
         if (amount < min) throw new Revert(StakeVaultV2Abi, "LOCK_TOO_SMALL", [amount, min]);
-        return () => void v2.locks.set(id.toLowerCase(), { operator, amount });
+        return () => {
+          v2.locks.set(id.toLowerCase(), { operator, amount });
+          return [eventLog(VAULT, StakeVaultV2Abi, "Locked", { id, operator }, { types: [{ type: "uint256" }], values: [amount] })];
+        };
       },
       release: ([id]) => {
         if (!v2.locks.has(id.toLowerCase())) throw new Revert(StakeVaultV2Abi, "NO_LOCK", [id]);
@@ -468,6 +471,10 @@ describe("StakePort on StakeVaultV2", () => {
     const out = await v2Port(h).lock(ID, OPERATOR, 7_000_000n);
     expect(h.node.sent[0]).toMatchObject({ functionName: "lock", args: [ID, OPERATOR, 1_000_000n] });
     expect(out.amount).toBe(5_000_000n);
+    // The amount is the vault's Locked event's: the lock record is not read back after the send.
+    const sentAt = h.node.requests.lastIndexOf("eth_sendRawTransaction");
+    expect(h.node.calls.filter((c) => c.functionName === "lockOf")).toHaveLength(1);
+    expect(sentAt).toBeGreaterThan(0);
     expect(await v2Port(h).lock(ID, OPERATOR, 7_000_000n)).toEqual({ amount: 5_000_000n });
   });
 
