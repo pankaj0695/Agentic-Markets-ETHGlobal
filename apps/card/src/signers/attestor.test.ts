@@ -216,6 +216,16 @@ describe("POST /attest/hold", () => {
     expect(h.logs.filter((l) => l.fields?.code === "SIGNED")).toHaveLength(1);
   });
 
+  it("never serves a stored Hold whose deadline has passed: the same terms are signed again with a fresh deadline", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const first = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 - 300 });
+    expect(first.body.hold.deadline).toBe(String(T0 + 300));
+    h.advance(260); // 40 s before its deadline: too close to submit, so it is not served
+    const again = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    expect(again.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 260 + 600) });
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
