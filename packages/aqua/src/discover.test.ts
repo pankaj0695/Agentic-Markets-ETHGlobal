@@ -10,7 +10,7 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { decodeStrategy, discoverStrategies, listOpenStrategies, LOG_CHUNK_BLOCKS, openStrategyHashes } from "./discover.js";
+import { createAquaLogCache, decodeStrategy, discoverStrategies, listOpenStrategies, LOG_CHUNK_BLOCKS, openStrategyHashes } from "./discover.js";
 import { creditArgs } from "./types.js";
 
 const A = "0x00000000000000000000000000000000000000a1" as const;
@@ -122,6 +122,32 @@ describe("discoverStrategies with untrusted Shipped data", () => {
     expect(skipped).toEqual(
       makers.map((maker, i) => ({ maker, strategyHash: keccak256(orderBytes(maker, AQUA_TRAITS | hooked[i]![1])), reason: "UNSUPPORTED_ORDER_FLAGS" })),
     );
+  });
+
+  it("reads the Aqua logs from a mirror source without a relay head read or log scan", async () => {
+    const asMirror = (l: ReturnType<typeof shippedLog>, i: number) => ({
+      address: l.address.toLowerCase(),
+      data: l.data,
+      topics: l.topics,
+      block_number: 100 + i,
+      block_hash: `0x${"11".repeat(48)}`,
+      timestamp: `${1_000 + i}.000000001`,
+      transaction_hash: `0x${(i + 1).toString(16).padStart(64, "0")}`,
+      transaction_index: 0,
+      index: 0,
+    });
+    const mirror = async <T>() => ({ logs: logs.map(asMirror), links: { next: null } }) as T;
+    const relay = {
+      ...stubChain([], balances),
+      getBlockNumber: async () => {
+        throw new Error("relay head read");
+      },
+      getLogs: async () => {
+        throw new Error("relay log scan");
+      },
+    } as unknown as Parameters<typeof discoverStrategies>[0];
+    const { strategies } = await discoverStrategies(relay, addrs, { fromBlock: 0n, cache: createAquaLogCache({ mirror }) });
+    expect(strategies.map((s) => [s.maker, s.strategyHash])).toEqual([[LENDER, keccak256(good)]]);
   });
 
   it("still throws on transport errors", async () => {
