@@ -21,8 +21,9 @@ import { StakeVaultV2Handler } from "./StakeVaultV2Handler.sol";
 ///  4. invariant_coversMatchWaterfallAndRecapture
 ///       every cover paid the lenders exactly the previewed `fromStake + fromReserve`, left the previewed loss,
 ///       no allowance behind, pulled back at most what it paid, and moved stake, reserve and debt exactly by the
-///       recapture rules; a passed job's cover took no stake and recorded no debt; the reserve's net total per
-///       receivable stays within `maxReservePerCover`.
+///       recapture rules (under a final Pass the unrecaptured refund is debt, spec 6.5.2); a passed job's cover
+///       took no stake; every paying cover marks the id `wasCovered`; the reserve's net total per receivable stays
+///       within `maxReservePerCover`.
 ///  5. invariant_frozenMatchesOpenChargebacks
 ///       frozenOf(seller) == the frozen amounts of its open chargebacks.
 ///  6. invariant_floatGotExactlyTheSlashedStake

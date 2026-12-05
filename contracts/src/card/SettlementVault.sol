@@ -14,9 +14,10 @@ import { IReceivableRegistry } from "../core/interfaces/IReceivableRegistry.sol"
 import { IHRC719 } from "../hedera/IHRC719.sol";
 import { HederaResponseCodes } from "../hedera/HederaResponseCodes.sol";
 
-/// @notice The loss reserve a settlement feeds (`StakeVault.fundReserve` / `StakeVaultV2.fundReserve`).
+/// @notice The loss reserve a settlement feeds (`StakeVaultV2`): it takes the reserve share and reports covers.
 interface IStakeReserve {
     function fundReserve(uint256 amount) external;
+    function wasCovered(bytes32 id) external view returns (bool);
 }
 
 /// @title SettlementVault
@@ -29,7 +30,10 @@ interface IStakeReserve {
 ///         float back up.
 /// @dev USDC leaves the vault only through `ROUTER.repay`, tip transfers to the seller and the makers of the
 ///      settled receivable, `fundReserve` on the wired stake vault, and the owner's `withdrawFloat`. Every
-///      approval is exact and used up in the same call. Each receivable and each captured charge settles once.
+///      approval is exact and used up in the same call. Each receivable and each captured charge settles once,
+///      and a receivable the wired stake vault has covered never settles (the cover already paid its lenders,
+///      and the router would hand the card dollars to the seller). A lender-tip transfer that fails never blocks
+///      a settlement: the share goes to the seller, or stays in the vault as revenue.
 ///      The guardian can pause settlements; funding the float is never paused.
 contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
@@ -59,6 +63,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     bytes32 public constant CAPTURE_TYPEHASH = keccak256(
         "Capture(bytes32 id,bytes32 chargeHash,uint256 priceUsdc,uint256 tipUsdc,uint64 capturedAt,address vault)"
     );
+    /// @notice How long after `capturedAt` a capture may still be settled; a signed capture cannot be kept for later.
+    uint256 public constant MAX_CAPTURE_AGE = 6 hours;
     /// @notice Largest tip, in bps of the price.
     uint256 public constant TIP_LIMIT_BPS = 3_000;
     /// @notice Share of the tip paid to the lenders, pro rata of their principal.
@@ -105,6 +111,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     event Wired(address indexed stakeVault);
     event FloatFunded(address indexed payer, uint256 amount, bytes32 indexed ref, uint256 outstanding);
     event FloatWithdrawn(address indexed to, uint256 amount);
+    /// @notice `amount` of the tip could not be sent to `to`; it went on to the seller, or stayed as revenue.
+    event TipUndelivered(bytes32 indexed id, address indexed to, uint256 amount);
     /// @notice Receivable `id` was settled from captured charge `chargeHash`: `toLenders` of the price repaid the
     ///         lenders, `feeKept` stayed as the platform fee, `lenderTip` of the tip went to the lenders and
     ///         `reserveIn` to the loss reserve (or stayed as revenue while none is wired).
@@ -129,6 +137,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     error ALREADY_WIRED();
     error WRONG_VAULT();
     error ALREADY_SETTLED();
+    error ALREADY_COVERED();
+    error STALE_CAPTURE();
     error CHARGE_USED();
     error NOT_PASSED();
     error NOT_FINANCED();
@@ -242,8 +252,9 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     /// @notice Settles the captured card charge `c` against its receivable: repays the router (lenders first),
     ///         pays the tip (seller, lenders pro rata of principal, loss reserve), feeds the reserve its share of
     ///         the fee, and adds `priceUsdc + tipUsdc` to `outstanding`. The receivable must be Financed, Overdue
-    ///         or Defaulted with a Pass verdict and no open dispute, and `priceUsdc` must be its amount. Anyone may
-    ///         submit an attestor-signed capture.
+    ///         or Defaulted with a Pass verdict and no open dispute, not covered by the stake vault, and `priceUsdc`
+    ///         must be its amount; the capture must be at most `MAX_CAPTURE_AGE` old. Anyone may submit an
+    ///         attestor-signed capture.
     /// @dev Effects and the event first, then the external calls (repay, tip transfers, `fundReserve`).
     function settle(Capture calldata c, bytes[] calldata sigs) external nonReentrant whenNotPaused {
         _checkCapture(c);
@@ -267,6 +278,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         );
 
         USDC.forceApprove(address(ROUTER), s.repayAmount);
+        // nonReentrant; only a lender tip that cannot be delivered anywhere touches `revenue` after this call.
+        // forge-lint: disable-next-line(reentrancy-no-eth)
         ROUTER.repay(c.id, s.repayAmount);
         if (s.operatorTip != 0) USDC.safeTransfer(s.seller, s.operatorTip);
         if (s.lenderTip != 0) _payLenderTip(c.id, s.lenderTip, s.seller);
@@ -296,6 +309,11 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         if (c.vault != address(this)) revert WRONG_VAULT();
         if (settled[c.id]) revert ALREADY_SETTLED();
         if (chargeUsed[c.chargeHash]) revert CHARGE_USED();
+        address sv = stakeVault;
+        if (sv != address(0) && IStakeReserve(sv).wasCovered(c.id)) revert ALREADY_COVERED();
+        // Six hours dwarf any timestamp drift.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (c.capturedAt > block.timestamp || c.capturedAt + MAX_CAPTURE_AGE < block.timestamp) revert STALE_CAPTURE();
         if (VERDICTS.outcomeOf(c.id) != VERDICTS.PASS() || VERDICTS.isDisputed(c.id)) revert NOT_PASSED();
         IReceivableRegistry.State st = REGISTRY.state(c.id);
         if (
@@ -335,7 +353,8 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     }
 
     /// @dev Splits `amount` over the receivable's makers pro rata of their original principal (floor; the last
-    ///      maker takes the remainder); to `seller` when there are no makers or no principal.
+    ///      maker takes the remainder); to `seller` when there are no makers or no principal. A share a maker
+    ///      cannot receive goes to the seller; one the seller cannot receive either stays as revenue.
     function _payLenderTip(bytes32 id, uint256 amount, address seller) private {
         address[] memory makers = FACILITY.makers(id);
         uint256 n = makers.length;
@@ -347,19 +366,28 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
             principal[i] = FACILITY.position(id, makers[i]).principal;
             total += principal[i];
         }
+        uint256 undelivered = 0;
         if (total == 0) {
-            USDC.safeTransfer(seller, amount);
-            return;
+            undelivered = amount;
+        } else {
+            uint256 paid = 0;
+            uint256 last = n - 1;
+            for (uint256 i; i < last; ++i) {
+                uint256 share = amount * principal[i] / total;
+                paid += share;
+                undelivered += _tryPay(id, makers[i], share);
+            }
+            undelivered += _tryPay(id, makers[last], amount - paid);
         }
-        uint256 paid = 0;
-        uint256 last = n - 1;
-        for (uint256 i; i < last; ++i) {
-            uint256 share = amount * principal[i] / total;
-            paid += share;
-            if (share != 0) USDC.safeTransfer(makers[i], share);
-        }
-        uint256 rest = amount - paid;
-        if (rest != 0) USDC.safeTransfer(makers[last], rest);
+        if (undelivered != 0 && _tryPay(id, seller, undelivered) != 0) revenue += undelivered;
+    }
+
+    /// @dev Sends `amount` to `to`; returns what could not be delivered (all of it, or zero).
+    function _tryPay(bytes32 id, address to, uint256 amount) private returns (uint256) {
+        if (amount == 0 || USDC.trySafeTransfer(to, amount)) return 0;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit TipUndelivered(id, to, amount);
+        return amount;
     }
 
     function _setFeeBps(uint256 feeBps_) private {

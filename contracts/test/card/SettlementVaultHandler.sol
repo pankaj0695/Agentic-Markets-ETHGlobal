@@ -9,9 +9,10 @@ import { RepaymentRouter } from "../../src/core/RepaymentRouter.sol";
 import { ICreditFacility } from "../../src/core/interfaces/ICreditFacility.sol";
 import { IReceivableRegistry } from "../../src/core/interfaces/IReceivableRegistry.sol";
 import { MockUSDC } from "../mocks/MockUSDC.sol";
+import { MockCoverableStakeVault } from "../mocks/MockCoverableStakeVault.sol";
 
 /// @notice Drives a SettlementVault on top of the real registry, facility, repayment router and verdict registry
-///         (and a real v1 StakeVault as the loss reserve) through random float top-ups and withdrawals, verdicts,
+///         (and a v1 StakeVault that answers `wasCovered` as the loss reserve) through random float top-ups and withdrawals, verdicts,
 ///         attestor-signed settlements with random tips, buyer repayments, fee changes, overdue marks, the
 ///         one-shot wiring of the reserve, and time.
 /// @dev Every action measures the vault's USDC balance before and after. A settlement must send out exactly
@@ -19,7 +20,7 @@ import { MockUSDC } from "../mocks/MockUSDC.sol";
 ///      the seller and the reserve gain must equal that outflow plus the facility's undrawn advance; a withdrawal
 ///      must pay exactly its recipient; every other action must not lower the balance. Breaks are counted in
 ///      `flowMismatch`. Probes that must fail (replaying a settlement, a charge used twice, a Fail verdict, a
-///      wrong vault) are counted in `acceptedBadProbe` if accepted. Ghost copies of `outstanding` and `revenue`
+///      wrong vault, a covered receivable) are counted in `acceptedBadProbe` if accepted. Ghost copies of `outstanding` and `revenue`
 ///      follow the spec's formulas.
 contract SettlementVaultHandler is CardSigners {
     uint256 public constant N_IDS = 4;
@@ -224,6 +225,11 @@ contract SettlementVaultHandler is CardSigners {
         FACILITY.markOverdue(id);
     }
 
+    /// @dev The stake vault reports a cover of `id` (as a StakeVaultV2 cover would).
+    function markCovered(uint256 idSeed) external keepsFloat(0) {
+        MockCoverableStakeVault(STAKE).setCovered(ids[idSeed % N_IDS], true);
+    }
+
     function wire() external keepsFloat(0) {
         if (VAULT.stakeVault() != address(0)) return;
         vm.prank(VAULT.WIRER());
@@ -239,6 +245,7 @@ contract SettlementVaultHandler is CardSigners {
 
     function _settleable(bytes32 id, SettlementVault.Capture memory c) internal view returns (bool) {
         if (VAULT.settled(id) || VAULT.chargeUsed(c.chargeHash)) return false;
+        if (VAULT.stakeVault() != address(0) && MockCoverableStakeVault(STAKE).wasCovered(id)) return false;
         if (VERDICTS.outcomeOf(id) != 1 || VERDICTS.isDisputed(id)) return false;
         IReceivableRegistry.State s = REGISTRY.state(id);
         if (

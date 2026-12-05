@@ -9,7 +9,7 @@ import { CardSigners } from "./CardSigners.sol";
 import { SettlementVault } from "../../src/card/SettlementVault.sol";
 import { SignerSet } from "../../src/card/SignerSet.sol";
 import { VerdictRegistry } from "../../src/card/VerdictRegistry.sol";
-import { StakeVault } from "../../src/core/StakeVault.sol";
+import { MockCoverableStakeVault } from "../mocks/MockCoverableStakeVault.sol";
 import { RepaymentRouter } from "../../src/core/RepaymentRouter.sol";
 import { ICreditFacility } from "../../src/core/interfaces/ICreditFacility.sol";
 import { IReceivableRegistry } from "../../src/core/interfaces/IReceivableRegistry.sol";
@@ -17,8 +17,8 @@ import { IKYARegistry } from "../../src/core/interfaces/IKYARegistry.sol";
 import { IReceivableCreditNote } from "../../src/core/interfaces/IReceivableCreditNote.sol";
 import { MockHtsUsdc } from "../mocks/MockHtsUsdc.sol";
 
-/// @dev The facility suites' registry + facility, the REAL RepaymentRouter, a real VerdictRegistry and a real v1
-///      StakeVault as the loss reserve, with a SettlementVault on top. Receivable `id` (10 USDC, seller = the
+/// @dev The facility suites' registry + facility, the REAL RepaymentRouter, a real VerdictRegistry and a v1 StakeVault
+///      (answering `wasCovered`) as the loss reserve, with a SettlementVault on top. Receivable `id` (10 USDC, seller = the
 ///      operator) is funded by lenders A 4_000_000 @ 700 bps and B 2_000_000 @ 850 bps; minimum-term dues
 ///      A 4_023_013, B 2_013_972, total 6_036_985. The facility holds the 6 USDC advance undrawn, so closing it
 ///      sends 6 USDC to the seller.
@@ -50,7 +50,7 @@ abstract contract SettlementVaultBase is CreditFacilityBase, CardSigners {
     SignerSet internal evaluators;
     SignerSet internal arbiters;
     VerdictRegistry internal verdicts;
-    StakeVault internal stake;
+    MockCoverableStakeVault internal stake;
     SettlementVault internal vault;
 
     function _deployRepaymentRouter() internal override returns (address) {
@@ -84,7 +84,7 @@ abstract contract SettlementVaultBase is CreditFacilityBase, CardSigners {
             treasury,
             customerRelay
         );
-        stake = new StakeVault(router, 7 days, 100_000, 5_000_000, 10_000_000, 100_000_000, platform);
+        stake = new MockCoverableStakeVault(router, platform);
         vault = _newVault(router, FEE_LIMIT, RESERVE_SHARE);
     }
 
@@ -577,6 +577,65 @@ contract SettlementVaultTest is SettlementVaultBase {
         sigs = _attestorSigs(c2);
         vm.expectRevert(SettlementVault.CHARGE_USED.selector);
         vault.settle(c2, sigs);
+    }
+
+    /// @dev Spec 6.5.1: an id the wired stake vault covered never settles; unwired, nothing is asked.
+    function test_settle_revertsAlreadyCovered_whenWired() public {
+        _ready(20_000_000);
+        stake.setCovered(id, true);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes[] memory sigs = _attestorSigs(c);
+        _settle(c); // not wired yet: the vault cannot know
+        assertTrue(vault.settled(id));
+
+        bytes32 id2 = _registerReceivable(keccak256("PO-1002"), dueDate);
+        _fund(id2);
+        _verdict(id2, PASS);
+        _wire();
+        stake.setCovered(id2, true);
+        c = _capture(id2, AMOUNT, 0);
+        sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.ALREADY_COVERED.selector);
+        vault.settle(c, sigs);
+        stake.setCovered(id2, false);
+        vault.settle(c, sigs);
+    }
+
+    /// @dev Spec 6.6: a capture is accepted from its `capturedAt` up to `MAX_CAPTURE_AGE` later, both edges included.
+    function test_settle_staleCaptureBoundaries() public {
+        _ready(20_000_000);
+        assertEq(vault.MAX_CAPTURE_AGE(), 6 hours);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        c.capturedAt = uint64(_now() + 1);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
+        vault.settle(c, sigs);
+
+        c.capturedAt = uint64(_now() - 6 hours - 1);
+        sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
+        vault.settle(c, sigs);
+
+        // a signed capture kept for later goes stale
+        c.capturedAt = uint64(_now());
+        sigs = _attestorSigs(c);
+        uint256 t = _now();
+        vm.warp(t + 6 hours + 1);
+        vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
+        vault.settle(c, sigs);
+
+        // exactly MAX_CAPTURE_AGE old is accepted
+        vm.warp(t + 6 hours);
+        vault.settle(c, sigs);
+        assertTrue(vault.settled(id));
+    }
+
+    function test_settle_captureAtTheCurrentSecond_isAccepted() public {
+        _ready(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        assertEq(c.capturedAt, _now());
+        _settle(c);
+        assertTrue(vault.settled(id));
     }
 
     function test_settle_revertsNotPassed() public {

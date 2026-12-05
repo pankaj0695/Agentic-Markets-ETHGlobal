@@ -5,7 +5,7 @@ import { SettlementVaultBase } from "./SettlementVault.t.sol";
 import { SettlementVaultHandler } from "./SettlementVaultHandler.sol";
 
 /// @title SettlementVault invariants
-/// @notice `SettlementVaultBase` (real registry, facility, RepaymentRouter and VerdictRegistry, a v1 StakeVault as
+/// @notice `SettlementVaultBase` (real registry, facility, RepaymentRouter and VerdictRegistry, a v1 StakeVault (answering `wasCovered`) as
 ///         the loss reserve) with four funded 10 USDC receivables of the same seller, due in 30, 45, 60 and 90
 ///         days, driven by `SettlementVaultHandler`: float top-ups and owner withdrawals, Pass / Fail verdicts,
 ///         settlements with random tips (and replay / wrong-vault probes), buyer repayments, fee changes, overdue
@@ -25,7 +25,7 @@ import { SettlementVaultHandler } from "./SettlementVaultHandler.sol";
 ///       no allowance from the vault to the router or the reserve, and the router holds no USDC.
 ///  5. invariant_eachReceivableSettlesOnce
 ///       a receivable settles at most once, and every probe that must fail (a replay, a wrong vault, a Fail or
-///       disputed verdict, a repaid receivable) was refused.
+///       disputed verdict, a repaid or covered receivable) was refused.
 contract SettlementVaultInvariantsTest is SettlementVaultBase {
     SettlementVaultHandler internal handler;
 
@@ -54,7 +54,7 @@ contract SettlementVaultInvariantsTest is SettlementVaultBase {
             [makerA, makerB]
         );
 
-        bytes4[] memory selectors = new bytes4[](11);
+        bytes4[] memory selectors = new bytes4[](12);
         selectors[0] = SettlementVaultHandler.fundFloat.selector;
         selectors[1] = SettlementVaultHandler.withdrawFloat.selector;
         selectors[2] = SettlementVaultHandler.verdict.selector;
@@ -66,6 +66,7 @@ contract SettlementVaultInvariantsTest is SettlementVaultBase {
         selectors[8] = SettlementVaultHandler.wire.selector;
         selectors[9] = SettlementVaultHandler.warp.selector;
         selectors[10] = SettlementVaultHandler.verdict.selector;
+        selectors[11] = SettlementVaultHandler.markCovered.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }

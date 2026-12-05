@@ -19,9 +19,10 @@ import { MockUSDC } from "../mocks/MockUSDC.sol";
 /// @dev Two operators: the receivables' seller and an operator that is never a seller (it can only bond and
 ///      withdraw). The lock ids are the four funded receivables, each with an open hold attested for the seller.
 ///      Probes that must fail go through try/catch and are counted in `acceptedBadProbe` if the vault accepts
-///      them: a cover of an unregistered or not yet coverable job, a release before Repaid, a lock of the
-///      non-seller or without the recapture allowance, a lock / withdrawal request / withdrawal by an operator
-///      with debt, and a second chargeback on one id. Every cover is checked against `previewCover` and the
+///      them: a cover of an unregistered or not yet coverable job (including a void-only cover while the verdict
+///      is Pending or Disputed), a release before Repaid, a lock by the seller itself, of the non-seller, without
+///      the recapture allowance or below the floor `min(free stake, advance)`, a lock / withdrawal request /
+///      withdrawal by an operator with debt, and a second chargeback on one id. Every cover is checked against `previewCover` and the
 ///      recapture rules (`coverMismatch`).
 contract StakeVaultV2Handler is CardSigners {
     uint256 public constant N_OPS = 2;
@@ -64,6 +65,7 @@ contract StakeVaultV2Handler is CardSigners {
     uint256 public sweeps;
     uint256 public withdrawals;
     uint256 public debtProbes;
+    uint256 public probes;
 
     struct Snap {
         uint256 lenders;
@@ -72,6 +74,7 @@ contract StakeVaultV2Handler is CardSigners {
         uint256 reserve;
         uint256 debt;
         uint256 frozen;
+        uint256 wallet;
     }
 
     constructor(
@@ -209,8 +212,9 @@ contract StakeVaultV2Handler is CardSigners {
 
         uint256 minLock = vault.MIN_LOCK();
         address caller = bySeller ? op : controller;
-        bool lowAllowance = usdc.allowance(op, address(vault)) < facility.facilityInfo(id).funded;
-        if (op != operators[0] || vault.debtOf(op) != 0 || lowAllowance) {
+        uint256 funded = facility.facilityInfo(id).funded;
+        bool lowAllowance = usdc.allowance(op, address(vault)) < funded;
+        if (bySeller || op != operators[0] || vault.debtOf(op) != 0 || lowAllowance) {
             if (vault.debtOf(op) != 0) ++debtProbes;
             vm.prank(caller);
             try vault.lock(id, op, minLock) {
@@ -220,8 +224,15 @@ contract StakeVaultV2Handler is CardSigners {
         }
         uint256 free = vault.freeStakeOf(op);
         if (free < minLock || vault.lockCountOf(op) >= vault.MAX_LOCKS_PER_OPERATOR()) return;
-        amount = _bound(amount, minLock, free);
-        vm.prank(caller);
+        uint256 floor = free < funded ? free : funded;
+        if (floor < minLock) floor = minLock;
+        // A lock below the floor `min(free stake, advance)` must fail.
+        vm.prank(controller);
+        try vault.lock(id, op, floor - 1) {
+            ++acceptedBadProbe;
+        } catch { }
+        amount = _bound(amount, floor, free);
+        vm.prank(controller);
         vault.lock(id, op, amount);
     }
 
@@ -249,6 +260,7 @@ contract StakeVaultV2Handler is CardSigners {
         bytes32 id = lockIds[idSeed % N_LOCK_IDS];
         (address holder,) = vault.lockOf(id);
         if (holder == address(0) || !_coverable(id)) {
+            ++probes;
             vm.prank(stranger);
             try vault.cover(id) {
                 ++acceptedBadProbe;
@@ -258,7 +270,7 @@ contract StakeVaultV2Handler is CardSigners {
         if (mode % 2 == 0) _fundToCover(id, holder);
         (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
         if (owed == 0 || fromStake + fromReserve == 0) return;
-        bool passed = verdicts.outcomeOf(id) == 1 && !verdicts.isDisputed(id);
+        bool passed = verdicts.finalOutcome(id) == 1;
 
         Snap memory b = _snap(holder);
         vm.prank(stranger);
@@ -268,6 +280,8 @@ contract StakeVaultV2Handler is CardSigners {
         uint256 pay = fromStake + fromReserve;
         uint256 take = a.vault + pay - b.vault;
         uint256 toReserve = take < fromReserve ? take : fromReserve;
+        uint256 refund = a.wallet + take - b.wallet;
+        uint256 unrecaptured = (refund < pay ? refund : pay) - take;
         ++covers;
         if (loss != 0) ++partialCovers;
         if (fromReserve != 0) ++reserveCovers;
@@ -279,7 +293,8 @@ contract StakeVaultV2Handler is CardSigners {
         if (router.lenderDue(id) != loss) ++coverMismatch;
         if (a.stake != b.stake - fromStake + (take - toReserve)) ++coverMismatch;
         if (a.reserve != b.reserve - fromReserve + toReserve) ++coverMismatch;
-        if (a.debt != (passed ? b.debt : b.debt + fromReserve - toReserve)) ++coverMismatch;
+        if (a.debt != (passed ? b.debt + unrecaptured : b.debt + fromReserve - toReserve)) ++coverMismatch;
+        if (!vault.wasCovered(id)) ++coverMismatch;
         if (passed && fromStake != 0) ++coverMismatch;
         if (fromStake > b.stake - b.frozen || a.frozen != b.frozen) ++coverMismatch;
         if (vault.reserveUsedOf(id) > vault.maxReservePerCover()) ++coverMismatch;
@@ -316,8 +331,10 @@ contract StakeVaultV2Handler is CardSigners {
         holds.voidHold(id, at, _sigs(holds.hashVoid(id, holdHash, at), attestors));
     }
 
-    function verdict(uint256 idSeed, bool pass) external useTime {
+    /// @dev Two verdicts in three are Pass.
+    function verdict(uint256 idSeed, uint256 passSeed) external useTime {
         bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        bool pass = passSeed % 3 != 0;
         if (verdicts.verdictOf(id).submittedAt != 0) return;
         VerdictRegistry.Verdict memory v = VerdictRegistry.Verdict({
             id: id,
@@ -403,13 +420,17 @@ contract StakeVaultV2Handler is CardSigners {
 
     // ------------------------------------------------------------------ helpers and views
 
+    /// @dev Spec 4.2 with 6.5.3: a void-only ground waits while the verdict is Pending or Disputed.
     function _coverable(bytes32 id) internal view returns (bool) {
         IReceivableRegistry.Receivable memory r = registry.get(id);
         if (r.state == IReceivableRegistry.State.Overdue || r.state == IReceivableRegistry.State.Defaulted) {
             return true;
         }
         if (currentTime > uint256(r.dueDate) + 1 days) return true;
-        return verdicts.finalOutcome(id) == 2 || holds.isVoid(id);
+        (VerdictRegistry.Status st, uint8 outcome) = verdicts.statusOf(id);
+        if (st == VerdictRegistry.Status.Final && outcome == 2) return true;
+        if (!holds.isVoid(id)) return false;
+        return st != VerdictRegistry.Status.Pending && st != VerdictRegistry.Status.Disputed;
     }
 
     function _notice(bytes32 id, uint8 status, uint256 amount)
@@ -429,6 +450,7 @@ contract StakeVaultV2Handler is CardSigners {
         s.reserve = vault.reserve();
         s.debt = vault.debtOf(op);
         s.frozen = vault.frozenOf(op);
+        s.wallet = usdc.balanceOf(op);
     }
 
     function reportCoverage() external view {

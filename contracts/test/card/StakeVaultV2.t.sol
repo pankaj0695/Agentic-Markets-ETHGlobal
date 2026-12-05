@@ -180,13 +180,17 @@ abstract contract StakeVaultV2Base is CreditFacilityBase, CardSigners {
         holds.attest(h, _sigs(holds.hashHold(h), _first(attestorKeys, 2)));
     }
 
-    /// @dev Registers the job with an attested hold and the seller's recapture allowance (the advance).
+    /// @dev Registers the job with an attested hold and the seller's recapture allowance (the advance). `amount`
+    ///      is raised to the lock floor (spec 6.5: `min(free stake, advance)`) when it is below it.
     function _lock(bytes32 rid, address operator, uint256 amount) internal {
         (address attested,,,,,,) = holds.holdOf(rid);
         if (attested == address(0)) _attestHold(rid, operator);
-        _approveRecapture(operator, facility.facilityInfo(rid).funded);
+        uint256 funded = facility.facilityInfo(rid).funded;
+        _approveRecapture(operator, funded);
+        uint256 free = vault.freeStakeOf(operator);
+        uint256 floor = free < funded ? free : funded;
         vm.prank(controller);
-        vault.lock(rid, operator, amount);
+        vault.lock(rid, operator, amount < floor ? floor : amount);
     }
 
     /// @dev `_lock`, then the seller revokes its allowance: no recapture, exactly v1's cover.
@@ -205,6 +209,20 @@ abstract contract StakeVaultV2Base is CreditFacilityBase, CardSigners {
         (,, bytes32 holdHash,,,,) = holds.holdOf(rid);
         uint64 at = uint64(_now());
         holds.voidHold(rid, at, _sigs(holds.hashVoid(rid, holdHash, at), _first(attestorKeys, 2)));
+    }
+
+    /// @dev Bonds exactly `amount` for the seller and locks it on `rid` (with no other free stake, the lock floor
+    ///      `min(free stake, advance)` is `amount` itself): the way to build many small locks.
+    function _bondAndLock(bytes32 rid, uint256 amount, bool v1) internal {
+        _bond(payer, seller, amount);
+        if (v1) _lockV1(rid, seller, amount);
+        else _lock(rid, seller, amount);
+    }
+
+    /// @dev A Pass verdict on `rid` that is Final (its dispute window elapsed undisputed).
+    function _finalPass(bytes32 rid) internal {
+        _verdict(rid, PASS);
+        vm.warp(_now() + 1 days + 1);
     }
 
     function _cover(bytes32 rid) internal {
@@ -629,33 +647,35 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
     }
 
     // ------------------------------------------------------------------ locks
-
-    function test_lock_controllerOrOperator_emits_andReservesFreeStake() public {
+    function test_lock_controllerOnly_emits_andReservesFreeStake() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
+        _bond(payer, seller, 8_000_000);
         _attestHold(id, seller);
         _approveRecapture(seller, FUNDED);
 
         vm.prank(stranger);
         vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
-        vault.lock(id, seller, 1_000_000);
+        vault.lock(id, seller, FUNDED);
         vm.prank(vaultOwner);
         vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
-        vault.lock(id, seller, 1_000_000);
+        vault.lock(id, seller, FUNDED);
         vm.prank(guardian);
         vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
-        vault.lock(id, seller, 1_000_000);
+        vault.lock(id, seller, FUNDED);
+        vm.prank(seller);
+        vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
+        vault.lock(id, seller, FUNDED);
 
         vm.expectEmit(true, true, false, true, address(vault));
-        emit StakeVaultV2.Locked(id, seller, 3_000_000);
+        emit StakeVaultV2.Locked(id, seller, FUNDED);
         vm.prank(controller);
-        vault.lock(id, seller, 3_000_000);
+        vault.lock(id, seller, FUNDED);
 
         (address op, uint256 amount) = vault.lockOf(id);
         assertEq(op, seller);
-        assertEq(amount, 3_000_000);
+        assertEq(amount, FUNDED);
         assertEq(vault.jobOperator(id), seller);
-        assertEq(vault.lockedOf(seller), 3_000_000);
+        assertEq(vault.lockedOf(seller), FUNDED);
         assertEq(vault.lockCountOf(seller), 1);
         assertEq(vault.freeStakeOf(seller), 2_000_000);
     }
@@ -663,8 +683,8 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
     function test_lock_onePerId_needsFreeStake_rejectsZeroAndSmall() public {
         _fund(id);
         bytes32 id2 = _job(keccak256("PO-1002"));
-        _bond(payer, seller, 5_000_000);
-        _lock(id, seller, 3_000_000);
+        _bond(payer, seller, 8_000_000);
+        _lock(id, seller, FUNDED);
         _attestHold(id2, seller);
 
         vm.startPrank(controller);
@@ -680,7 +700,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         vault.lock(id2, address(0), MIN_LOCK);
         vault.lock(id2, seller, 2_000_000);
         vm.stopPrank();
-        assertEq(vault.lockedOf(seller), 5_000_000);
+        assertEq(vault.lockedOf(seller), 8_000_000);
         assertEq(vault.freeStakeOf(seller), 0);
     }
 
@@ -715,12 +735,12 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
     }
 
     function test_lock_capsOpenLocksPerOperator() public {
-        _bond(payer, seller, 33 * MIN_LOCK);
         for (uint256 i; i < 32; ++i) {
-            _lock(_job(bytes32(i + 1)), seller, MIN_LOCK);
+            _bondAndLock(_job(bytes32(i + 1)), MIN_LOCK, false);
         }
         assertEq(vault.lockCountOf(seller), 32);
         bytes32 extra = _job(keccak256("one-too-many"));
+        _bond(payer, seller, MIN_LOCK);
         _attestHold(extra, seller);
         vm.prank(controller);
         vm.expectRevert(StakeVaultV2.TOO_MANY_LOCKS.selector);
@@ -729,8 +749,8 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
 
     function test_lock_blocksWithdrawalOfLockedStake() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
-        _lock(id, seller, 3_000_000);
+        _bond(payer, seller, 8_000_000);
+        _lock(id, seller, FUNDED);
         vm.prank(seller);
         vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, 2_000_001, 2_000_000));
         vault.requestWithdraw(2_000_001);
@@ -738,16 +758,16 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
 
     function test_maturedRequest_paysOnlyFreePart() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
+        _bond(payer, seller, 8_000_000);
         vm.prank(seller);
         vault.requestWithdraw(4_000_000);
-        _lock(id, seller, 3_000_000);
+        _lock(id, seller, FUNDED);
         vm.warp(_now() + DELAY);
         vm.expectEmit(true, false, false, true, address(vault));
         emit StakeVaultV2.Withdrawn(seller, 2_000_000);
         vm.prank(seller);
         vault.withdraw();
-        assertEq(vault.stakeOf(seller), 3_000_000);
+        assertEq(vault.stakeOf(seller), FUNDED);
         (uint256 amount,) = vault.withdrawRequestOf(seller);
         assertEq(amount, 0, "request cleared even though only part was paid");
     }
@@ -793,7 +813,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
 
         _buyerPays(id, router.lenderDue(id));
         vm.expectEmit(true, true, false, true, address(vault));
-        emit StakeVaultV2.Released(id, seller, 3_000_000);
+        emit StakeVaultV2.Released(id, seller, 5_000_000);
         vm.prank(stranger);
         vault.release(id);
         assertEq(vault.lockedOf(seller), 0);
@@ -1016,17 +1036,17 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         assertEq(vault.debtOf(seller), 0);
         assertEq(vault.reserve(), 10_000_000, "reserve made whole");
         vm.prank(controller);
-        vault.lock(id2, seller, MIN_LOCK);
+        vault.lock(id2, seller, 6_000_000 - fromReserve);
         _assertVaultSolvent(_ops(seller));
     }
 
     function test_cover_trimsPendingWithdrawalRequest() public {
         _fund(id);
         _bond(payer, seller, 7_000_000);
-        _lockV1(id, seller, 500_000);
         vm.prank(seller);
         vault.requestWithdraw(6_500_000);
         (, uint256 availableAt) = vault.withdrawRequestOf(seller);
+        _lockV1(id, seller, FUNDED);
         _coverable(id);
         vm.expectEmit(true, false, false, true, address(vault));
         emit StakeVaultV2.WithdrawTrimmed(seller, 7_000_000 - LENDERS_DUE);
@@ -1039,9 +1059,9 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
     function test_cover_eatingWholeStake_deletesWithdrawalRequest() public {
         _fund(id);
         _bond(payer, seller, 3_000_000);
-        _lockV1(id, seller, 1_000_000);
         vm.prank(seller);
         vault.requestWithdraw(2_000_000);
+        _lockV1(id, seller, 3_000_000);
         _coverable(id);
         vm.expectEmit(true, false, false, true, address(vault));
         emit StakeVaultV2.WithdrawTrimmed(seller, 0);
@@ -1051,36 +1071,39 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         assertEq(at, 0);
     }
 
+    /// @dev Three locks (6, 6 and 1 USDC of 13 USDC); the cover of the first leaves 6_963_015 of stake against 7
+    ///      USDC of other locks. Taking `id` out of the list (swap and pop) leaves [job3, job2]; trimming starts at
+    ///      the end: job2 shrinks by the 36_985 excess.
     function test_cover_shrinksOperatorsOtherLocks_toRemainingStake() public {
         _fund(id);
         bytes32 job2 = _job(keccak256("PO-1002"));
         bytes32 job3 = _job(keccak256("PO-1003"));
-        _bond(payer, seller, 7_000_000);
-        _lockV1(id, seller, 1_000_000);
-        _lockV1(job2, seller, 1_000_000);
-        _lockV1(job3, seller, 4_000_000);
+        _bond(payer, seller, 13_000_000);
+        _lockV1(id, seller, FUNDED);
+        _lockV1(job2, seller, FUNDED);
+        _lockV1(job3, seller, 1_000_000);
         _coverable(id);
 
-        uint256 left = 7_000_000 - LENDERS_DUE;
+        uint256 left = 13_000_000 - LENDERS_DUE;
         vm.expectEmit(true, true, false, true, address(vault));
-        emit StakeVaultV2.LockReduced(job2, seller, 0);
-        vm.expectEmit(true, true, false, true, address(vault));
-        emit StakeVaultV2.LockReduced(job3, seller, left);
+        emit StakeVaultV2.LockReduced(job2, seller, left - 1_000_000);
         _cover(id);
 
         assertEq(vault.stakeOf(seller), left);
-        assertEq(vault.lockedOf(seller), left);
-        assertEq(vault.lockCountOf(seller), 1);
-        (address op2, uint256 a2) = vault.lockOf(job2);
-        assertEq(op2, seller);
-        assertEq(a2, 0);
+        assertEq(vault.lockedOf(seller), left, "locked never above stake");
+        assertEq(vault.lockCountOf(seller), 2);
+        (, uint256 a2) = vault.lockOf(job2);
+        (, uint256 a3) = vault.lockOf(job3);
+        assertEq(a2, left - 1_000_000);
+        assertEq(a3, 1_000_000);
 
         _buyerPays(job3, AMOUNT);
         vault.release(job3);
         _coverable(job2);
         _cover(job2);
-        assertEq(vault.stakeOf(seller), 0);
-        assertEq(router.lenderDue(job2), LENDERS_DUE - left);
+        assertEq(vault.stakeOf(seller), left - LENDERS_DUE);
+        assertEq(router.lenderDue(job2), 0);
+        assertEq(vault.lockedOf(seller), 0);
     }
 
     function test_cover_revertsNothingOwed_afterBuyerRepaidInFull() public {
@@ -1093,20 +1116,21 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         _cover(id);
     }
 
+    /// @dev The worst case for `_fitToStake`: 31 small locks registered first, the covered job's lock last, and a
+    ///      cover that wipes the whole stake and empties the 31 others.
     function test_cover_gas_with32OtherLocks_staysUnder3M() public {
         _fund(id);
-        _bond(payer, seller, 32 * MIN_LOCK);
-        _lock(id, seller, MIN_LOCK);
         for (uint256 i; i < 31; ++i) {
-            _lock(_job(bytes32(i + 1)), seller, MIN_LOCK);
+            _bondAndLock(_job(bytes32(i + 1)), MIN_LOCK, false);
         }
+        _bondAndLock(id, MIN_LOCK, false);
         assertEq(vault.lockCountOf(seller), 32);
         _coverable(id);
         vm.prank(stranger);
         uint256 before = gasleft();
         vault.cover(id);
         uint256 used = before - gasleft();
-        emit log_named_uint("cover gas with 31 other locks emptied (and a recapture)", used);
+        emit log_named_uint("cover gas with 31 other locks emptied", used);
         assertEq(vault.lockCountOf(seller), 0);
         assertLt(used, 3_000_000, "cover gas at the lock cap");
     }
@@ -1117,10 +1141,9 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         _fund(id);
         bytes32 id2 = _job(keccak256("PO-1002"));
         bytes32 id3 = _job(keccak256("PO-1003"));
-        _bond(payer, seller, 3 * MIN_LOCK);
-        _lockV1(id, seller, MIN_LOCK);
-        _lockV1(id2, seller, MIN_LOCK);
-        _lockV1(id3, seller, MIN_LOCK);
+        _bondAndLock(id, MIN_LOCK, true);
+        _bondAndLock(id2, MIN_LOCK, true);
+        _bondAndLock(id3, MIN_LOCK, true);
         _fundReserve(50_000_000);
         _setMaxDebt(8_000_000);
         vm.warp(uint256(dueDate) + 7 days);
@@ -1145,17 +1168,15 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
         for (uint256 i; i < jobs.length; ++i) {
             jobs[i] = _job(bytes32(i + 1));
         }
-        _bond(payer, seller, 32 * MIN_LOCK);
         for (uint256 i; i < 32; ++i) {
-            _lockV1(jobs[i], seller, MIN_LOCK);
+            _bondAndLock(jobs[i], MIN_LOCK, true);
         }
         _coverable(jobs[0]);
         _cover(jobs[0]);
         assertEq(vault.debtOf(seller), 0);
         assertEq(vault.lockCountOf(seller), 0);
-        _bond(payer, seller, 8 * MIN_LOCK);
         for (uint256 i = 32; i < 40; ++i) {
-            _lockV1(jobs[i], seller, MIN_LOCK);
+            _bondAndLock(jobs[i], MIN_LOCK, true);
         }
 
         _fundReserve(100_000_000);
@@ -1177,9 +1198,8 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
     function test_debtCeiling_repaidDebtRestoresHeadroom() public {
         _fund(id);
         bytes32 id2 = _job(keccak256("PO-1002"));
-        _bond(payer, seller, 2 * MIN_LOCK);
-        _lockV1(id, seller, MIN_LOCK);
-        _lockV1(id2, seller, MIN_LOCK);
+        _bondAndLock(id, MIN_LOCK, true);
+        _bondAndLock(id2, MIN_LOCK, true);
         _fundReserve(20_000_000);
         _setMaxDebt(MAX_RESERVE);
         _coverable(id);
@@ -1301,26 +1321,26 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _approveRecapture(seller, FUNDED - 1);
         vm.prank(controller);
         vm.expectRevert(StakeVaultV2.RECAPTURE_NOT_APPROVED.selector);
-        vault.lock(id, seller, MIN_LOCK);
+        vault.lock(id, seller, 5_000_000);
 
         _approveRecapture(seller, FUNDED);
         vm.prank(controller);
-        vault.lock(id, seller, MIN_LOCK);
+        vault.lock(id, seller, 5_000_000);
     }
 
-    function test_lock_byTheOperatorItself_notForAnotherOperator() public {
+    /// @dev Spec 6.5.4: no operator self-lock, not even on its own job.
+    function test_lock_neitherTheOperatorNorAnotherOperator() public {
         _fund(id);
         _bond(payer, seller, 5_000_000);
         _attestHold(id, seller);
         _approveRecapture(seller, FUNDED);
-        address other = makeAddr("otherOperator");
-        vm.prank(other);
+        vm.prank(makeAddr("otherOperator"));
         vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
-        vault.lock(id, seller, MIN_LOCK);
-
+        vault.lock(id, seller, 5_000_000);
         vm.prank(seller);
-        vault.lock(id, seller, MIN_LOCK);
-        assertEq(vault.jobOperator(id), seller);
+        vm.expectRevert(StakeVaultV2.NOT_CONTROLLER.selector);
+        vault.lock(id, seller, 5_000_000);
+        assertEq(vault.jobOperator(id), address(0));
     }
 
     // ------------------------------------------------------------------ 5. pause
@@ -1359,7 +1379,7 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         vault.unpause();
         _approveRecapture(seller, FUNDED);
         vm.prank(controller);
-        vault.lock(id2, seller, MIN_LOCK);
+        vault.lock(id2, seller, FUNDED);
     }
 
     // ------------------------------------------------------------------ 2. cover conditions
@@ -1599,7 +1619,7 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _approveRecapture(seller, 0);
         _fundReserve(10_000_000);
         _setMaxDebt(0);
-        _verdict(id, PASS);
+        _finalPass(id);
         _coverable(id);
 
         (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
@@ -1627,7 +1647,7 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _lock(id, seller, 2_000_000);
         _fundReserve(10_000_000);
         _setMaxReserve(10_000_000);
-        _verdict(id, PASS);
+        _finalPass(id);
         _coverable(id);
 
         vm.expectEmit(true, true, false, true, address(vault));
@@ -1640,11 +1660,14 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _assertVaultSolvent(_ops(seller));
     }
 
+    /// @dev A Pass under an open dispute is not final: a void-only cover waits (spec 6.5.3), and past the due date
+    ///      plus grace the stake pays.
     function test_passedJob_withOpenDispute_isNotSpared() public {
         _fund(id);
         _bond(payer, seller, 20_000_000);
-        _lock(id, seller, 2_000_000);
+        _lock(id, seller, FUNDED);
         _approveRecapture(seller, 0);
+        vm.warp(uint256(dueDate) - 1 hours);
         _verdict(id, PASS);
         usdc.mint(customerRelay, 1_000_000);
         vm.startPrank(customerRelay);
@@ -1652,28 +1675,38 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         verdicts.dispute(id);
         vm.stopPrank();
         _coverable(id);
-        (, uint256 fromStake,,) = vault.previewCover(id);
-        assertEq(fromStake, LENDERS_DUE, "an open dispute: the stake pays");
+        vm.expectRevert(StakeVaultV2.VERDICT_NOT_FINAL.selector);
         _cover(id);
-        assertEq(vault.stakeOf(seller), 20_000_000 - LENDERS_DUE);
+
+        vm.warp(uint256(dueDate) + 1 days + 1);
+        assertTrue(verdicts.isDisputed(id));
+        (, uint256 fromStake,,) = vault.previewCover(id);
+        assertEq(fromStake, router.lenderDue(id), "an open dispute: the stake pays");
+        _cover(id);
+        assertLt(vault.stakeOf(seller), 20_000_000);
     }
 
-    function test_passedJob_nothingToPayWithoutReserve() public {
+    /// @dev Spec 6.5.6: a final Pass with no reserve to pay still sets the operator's stake free.
+    function test_passedJob_nothingToPay_freesTheLock() public {
         _fund(id);
         _bond(payer, seller, 20_000_000);
-        _lock(id, seller, 2_000_000);
-        _verdict(id, PASS);
+        _lock(id, seller, FUNDED);
+        _finalPass(id);
         _coverable(id);
-        vm.expectRevert(StakeVaultV2.NOTHING_TO_PAY.selector);
         _cover(id);
+        assertEq(vault.lockedOf(seller), 0);
+        assertEq(vault.freeStakeOf(seller), 20_000_000);
+        (address op, uint256 amount) = vault.lockOf(id);
+        assertEq(op, seller, "still registered");
+        assertEq(amount, 0);
+        assertEq(vault.stakeOf(seller), 20_000_000);
     }
 
     // ------------------------------------------------------------------ 4. chargebacks
-
     function test_chargeback_open_freezesMinOfAmountAndFreeStake() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
-        _lock(id, seller, 2_000_000);
+        _bond(payer, seller, 9_000_000);
+        _lock(id, seller, FUNDED);
         StakeVaultV2.ChargebackNotice memory n = _notice(id, 1, 4_000_000);
         bytes[] memory sigs = _noticeSigs(n);
         vm.expectEmit(true, true, false, true, address(vault));
@@ -1744,31 +1777,32 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
     function test_chargeback_frozenStake_cannotBeWithdrawnLockedOrCovered() public {
         _fund(id);
         bytes32 id2 = _job(keccak256("PO-1002"));
-        _bond(payer, seller, 7_000_000);
+        _bond(payer, seller, 8_000_000);
         vm.prank(seller);
         vault.requestWithdraw(5_000_000);
-        _lock(id, seller, 1_000_000);
+        _lock(id, seller, FUNDED);
         _openChargeback(id, 3_000_000);
-        assertEq(vault.freeStakeOf(seller), 3_000_000);
+        assertEq(vault.frozenOf(seller), 2_000_000, "all the free stake");
+        assertEq(vault.freeStakeOf(seller), 0);
 
         // not withdrawable
         vm.prank(seller);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, 3_000_001, 3_000_000));
-        vault.requestWithdraw(3_000_001);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, 1, 0));
+        vault.requestWithdraw(1);
         // not lockable
         _attestHold(id2, seller);
         _approveRecapture(seller, FUNDED);
         vm.prank(controller);
-        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, 3_000_001, 3_000_000));
-        vault.lock(id2, seller, 3_000_001);
-        // not taken by a cover: 4 USDC unfrozen pays, the rest is the lenders' loss (no reserve)
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.INSUFFICIENT_FREE_STAKE.selector, MIN_LOCK, 0));
+        vault.lock(id2, seller, MIN_LOCK);
+        // not taken by a cover: the 6 USDC unfrozen pay, the rest is the lenders' loss (no reserve)
         _approveRecapture(seller, 0);
         _coverable(id);
         (, uint256 fromStake,, uint256 loss) = vault.previewCover(id);
-        assertEq(fromStake, 4_000_000);
+        assertEq(fromStake, FUNDED);
         _cover(id);
-        assertEq(vault.stakeOf(seller), 3_000_000);
-        assertEq(vault.frozenOf(seller), 3_000_000, "the frozen stake survived the cover");
+        assertEq(vault.stakeOf(seller), 2_000_000);
+        assertEq(vault.frozenOf(seller), 2_000_000, "the frozen stake survived the cover");
         assertEq(router.lenderDue(id), loss);
         (uint256 req,) = vault.withdrawRequestOf(seller);
         assertEq(req, 0, "the request is trimmed to the unfrozen stake");
@@ -1777,22 +1811,22 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
 
     function test_chargeback_maturedRequest_paysOnlyUnfrozen() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
+        _bond(payer, seller, 10_000_000);
         vm.prank(seller);
-        vault.requestWithdraw(5_000_000);
-        _lock(id, seller, 1_000_000);
+        vault.requestWithdraw(10_000_000);
+        _lock(id, seller, FUNDED);
         _openChargeback(id, 3_000_000);
         vm.warp(_now() + DELAY);
         vm.prank(seller);
         vault.withdraw();
         assertEq(usdc.balanceOf(seller), 1_000_000);
-        assertEq(vault.stakeOf(seller), 4_000_000);
+        assertEq(vault.stakeOf(seller), 9_000_000);
     }
 
     function test_chargeback_won_unfreezes() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
-        _lock(id, seller, 1_000_000);
+        _bond(payer, seller, 10_000_000);
+        _lock(id, seller, FUNDED);
         _openChargeback(id, 3_000_000);
         StakeVaultV2.ChargebackNotice memory n = _notice(id, 2, 0);
         bytes[] memory sigs = _noticeSigs(n);
@@ -1801,7 +1835,7 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         vault.resolveChargeback(n, sigs);
         assertEq(vault.frozenOf(seller), 0);
         assertEq(vault.freeStakeOf(seller), 4_000_000);
-        assertEq(vault.stakeOf(seller), 5_000_000);
+        assertEq(vault.stakeOf(seller), 10_000_000);
 
         vm.expectRevert(StakeVaultV2.NO_OPEN_CHARGEBACK.selector);
         vault.resolveChargeback(n, sigs);
@@ -1815,8 +1849,8 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
     /// @dev Spec: a lost chargeback pays the float; the unfrozen rest of the claim becomes debt.
     function test_chargeback_lost_paysTheFloat_shortfallIsDebt() public {
         _fund(id);
-        _bond(payer, seller, 5_000_000);
-        _lock(id, seller, 2_000_000);
+        _bond(payer, seller, 9_000_000);
+        _lock(id, seller, FUNDED);
         _openChargeback(id, 4_000_000);
         uint256 floatBefore = settlement.available();
 
@@ -1829,9 +1863,9 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         vault.resolveChargeback(n, sigs);
 
         assertEq(settlement.available(), floatBefore + 3_000_000);
-        assertEq(vault.stakeOf(seller), 2_000_000);
+        assertEq(vault.stakeOf(seller), FUNDED);
         assertEq(vault.frozenOf(seller), 0);
-        assertEq(vault.lockedOf(seller), 2_000_000, "the lock still fits");
+        assertEq(vault.lockedOf(seller), FUNDED, "the lock still fits");
         assertEq(vault.debtOf(seller), 1_000_000);
         assertEq(usdc.allowance(address(vault), address(settlement)), 0);
         _assertVaultSolvent(_ops(seller));
@@ -1843,13 +1877,13 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         _bond(payer, seller, 1_500_000);
         assertEq(vault.debtOf(seller), 0);
         assertEq(vault.reserve(), 1_000_000);
-        assertEq(vault.stakeOf(seller), 2_500_000);
+        assertEq(vault.stakeOf(seller), FUNDED + 500_000);
     }
 
     function test_chargeback_lost_lowersTheFloatsOutstanding() public {
         // A settlement fronted 10 USDC; the lost chargeback's slashed stake tops the float back up.
         _fund(id);
-        _bond(payer, seller, 5_000_000);
+        _bond(payer, seller, 10_000_000);
         _lock(id, seller, 1_000_000);
         _verdict(id, PASS);
         usdc.mint(payer, 20_000_000);
@@ -1962,24 +1996,38 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         if (reserveAmt != 0) _fundReserve(reserveAmt);
         _setMaxReserve(cap);
         vm.warp(_now() + elapsed);
-        if (passed) _verdict(id, PASS);
+        if (passed) _finalPass(id);
         _coverable(id);
 
         (, uint256 fromStake, uint256 fromReserve,) = vault.previewCover(id);
         uint256 pay = fromStake + fromReserve;
         if (pay == 0) return;
         if (passed) assertEq(fromStake, 0);
+        _coverAndCheckBooks(stake + reserveAmt, fromStake, fromReserve, allowance, passed);
+        assertEq(vault.reserve() + vault.stakeOf(seller), usdc.balanceOf(address(vault)));
+        _assertVaultSolvent(_ops(seller));
+    }
+
+    function _coverAndCheckBooks(uint256 held, uint256 fromStake, uint256 fromReserve, uint256 allowance, bool passed)
+        internal
+    {
+        uint256 pay = fromStake + fromReserve;
         uint256 lendersBefore = usdc.balanceOf(makerA) + usdc.balanceOf(makerB);
+        uint256 stakeBefore = vault.stakeOf(seller);
+        uint256 reserveBefore = vault.reserve();
         uint256 debtBefore = vault.debtOf(seller);
+        uint256 walletBefore = usdc.balanceOf(seller);
         _cover(id);
-        uint256 take = usdc.balanceOf(address(vault)) + pay - (stake + reserveAmt);
+        uint256 take = usdc.balanceOf(address(vault)) + pay - held;
+        uint256 refund = usdc.balanceOf(seller) - walletBefore + take;
+        uint256 due = refund < pay ? refund : pay;
         uint256 toReserve = take < fromReserve ? take : fromReserve;
         assertLe(take, pay);
         assertLe(take, allowance);
         assertEq(usdc.balanceOf(makerA) + usdc.balanceOf(makerB) - lendersBefore, pay);
-        assertEq(vault.stakeOf(seller), stake - fromStake + (take - toReserve));
-        assertEq(vault.reserve(), reserveAmt - fromReserve + toReserve);
-        assertEq(vault.debtOf(seller), passed ? debtBefore : debtBefore + fromReserve - toReserve);
-        _assertVaultSolvent(_ops(seller));
+        assertEq(vault.stakeOf(seller), stakeBefore - fromStake + (take - toReserve));
+        assertEq(vault.reserve(), reserveBefore - fromReserve + toReserve);
+        // Under the shield the unrecaptured refund is debt; otherwise the reserve's part stays debt until recaptured.
+        assertEq(vault.debtOf(seller), passed ? debtBefore + due - take : debtBefore + fromReserve - toReserve);
     }
 }
