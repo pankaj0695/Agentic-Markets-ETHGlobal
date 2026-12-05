@@ -46,7 +46,13 @@ type Step = PurchaseOutcome | Error | (() => Promise<PurchaseOutcome>);
 /** `script` answers each `buy` in turn (the last answer repeats); an Error is thrown, a function is awaited. */
 function fakes(
   script: Step | Step[],
-  o: { release?: (spendId: Hex, n: number) => Promise<{ txHash: Hex }>; everyMs?: number; maxWaitMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+  o: {
+    release?: (spendId: Hex, n: number) => Promise<{ txHash: Hex }>;
+    everyMs?: number;
+    maxWaitMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+  } = {},
 ) {
   const steps = Array.isArray(script) ? script : [script];
   const calls: string[] = [];
@@ -87,6 +93,7 @@ function fakes(
       delivered.push({ jobId, text });
     },
     log: (message, fields) => logs.push({ message, ...(fields ? { fields } : {}) }),
+    ...(o.now ? { now: o.now } : {}),
     drain: {
       ...(o.everyMs !== undefined ? { everyMs: o.everyMs } : {}),
       ...(o.maxWaitMs !== undefined ? { maxWaitMs: o.maxWaitMs } : {}),
@@ -216,6 +223,28 @@ describe("researchWorker", () => {
     expect(f.calls.indexOf(`setBudgets 0xefef`)).toBeGreaterThan(f.calls.indexOf(`buy ${JOB}`));
   });
 
+  it("refuses, without budgeting or buying, a job whose deadline passed while it waited in the queue", async () => {
+    let now = 1_800_000_000;
+    const first = deferred<PurchaseOutcome>();
+    const f = fakes([() => first.promise, COMMITTED], { now: () => now });
+    const a = f.port.start(financedJob({ deadline: now + 3_600 }));
+    const b = f.port.start(financedJob({ id: "job_b", receivableId: `0x${"ef".repeat(32)}`, deadline: now + 600 }));
+    await flush();
+    now += 601; // job_b's deadline passes while job_0123... holds the queue
+    first.resolve(COMMITTED);
+    await a;
+    await expect(b).rejects.toThrow(/deadline/);
+    expect(f.calls).toEqual([`setBudgets 0xabab`, `buy ${JOB}`, `deliver ${JOB}`]);
+    expect(f.delivered.map((d) => d.jobId)).toEqual([JOB]);
+  });
+
+  it("buys for a job still inside its deadline (the deadline second itself included)", async () => {
+    const now = 1_800_000_000;
+    const f = fakes(COMMITTED, { now: () => now });
+    await f.port.start(financedJob({ deadline: now }));
+    expect(f.delivered.map((d) => d.jobId)).toEqual([JOB]);
+  });
+
   it("does not let one job's failure block the next", async () => {
     const f = fakes([{ status: "rejected", stage: "reserve", code: "WALLET_BUSY" }, COMMITTED]);
     const a = f.port.start(financedJob());
@@ -311,6 +340,23 @@ describe("researchWorker", () => {
       f.calls.length = 0;
       await f.port.start(jobB());
       expect(f.calls).toEqual([`buy ${JOB}`, "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+    });
+
+    it("treats an interval below 1 ms as 1 ms, so the maximum wait still ends the drain", async () => {
+      const sleeps: number[] = [];
+      const f = fakes([new PurchaseError(SPEND, new Error("x")), COMMITTED], {
+        everyMs: 0,
+        maxWaitMs: 3,
+        release: () => NOT_EXPIRED(),
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          if (sleeps.length > 10) throw new Error("drain did not stop"); // keeps a broken guard from spinning forever
+        },
+      });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      await f.port.start(jobB());
+      expect(sleeps).toEqual([1, 1, 1]);
+      expect(f.delivered.map((d) => d.jobId)).toEqual(["job_b"]);
     });
 
     it("survives a drain whose release and sleep both throw", async () => {

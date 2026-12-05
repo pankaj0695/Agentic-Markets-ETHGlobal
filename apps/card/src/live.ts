@@ -82,8 +82,9 @@ export function stripeKeys(cfg: CardConfig): { secretKey: string; webhookSecret:
 }
 
 /**
- * `mcpCredit` does not check the catalogue's seller against the identity that uploads the receivable, and the loss
- * cover debits the catalogue address's stake: so every catalogue seller must be the identity wired for its agent.
+ * `mcpCredit.finance` refuses an upload whose seller is not the job's seller, so a mismatch would only fail every job.
+ * The check stays at start-up because the loss cover debits the stake of `job.seller` (the catalogue address): every
+ * catalogue seller must be the identity wired for its agent, or a failed job would debit a stake nobody posted.
  */
 export function assertSellerIdentities(agents: AgentOffer[], wired: Record<string, Address>): void {
   for (const a of agents) {

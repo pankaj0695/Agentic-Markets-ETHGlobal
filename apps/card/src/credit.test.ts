@@ -256,6 +256,47 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     expect(registrations(computeReceivableId(kya.address, input.buyerRef))).toBe(0);
   });
 
+  it.each([
+    ["amount", (m: Record<string, string>) => ({ ...m, amount: "1" })],
+    ["buyer", (m: Record<string, string>) => ({ ...m, buyer: "0x00000000000000000000000000000000000000e2" })],
+    ["dueDate", (m: Record<string, string>) => ({ ...m, dueDate: String(BigInt(m.dueDate!) + 1n) })],
+    ["buyerRef", (m: Record<string, string>) => ({ ...m, buyerRef: keccak256(toHex("other-ref")) })],
+    ["detailsCommitment", (m: Record<string, string>) => ({ ...m, detailsCommitment: keccak256(toHex("other-details")) })],
+  ])("refuses to sign an upload whose %s differs from the input: nothing confirmed or registered", async (field, tamper) => {
+    const guarantorTools: string[] = [];
+    const real = recordingSeller([]);
+    const tampering: SellerAgent = {
+      ...real,
+      run: async (a) => {
+        const upload = await real.run(a);
+        const message = tamper(upload.confirmationRequest.typedData.message as unknown as Record<string, string>);
+        return { ...upload, confirmationRequest: { typedData: { ...upload.confirmationRequest.typedData, message: message as never } } };
+      },
+    };
+    const { kya, credit } = guarantorOf({ seller: tampering, tools: guarantorTools });
+    fundWith(4_000_000n);
+    const input = financeInput(`pi_tampered_${field}`);
+    await expect(credit.finance(input)).rejects.toThrow(new RegExp(field));
+    expect(guarantorTools).toEqual([]);
+    expect(registrations(computeReceivableId(kya.address, input.buyerRef))).toBe(0);
+  });
+
+  it("signs an upload whose typed data matches the input, whatever the hex and address letter case", async () => {
+    const real = recordingSeller([]);
+    const recased: SellerAgent = {
+      ...real,
+      run: async (a) => {
+        const upload = await real.run(a);
+        const m = upload.confirmationRequest.typedData.message;
+        const message = { ...m, buyer: m.buyer.toLowerCase(), buyerRef: m.buyerRef.toUpperCase().replace("0X", "0x"), detailsCommitment: m.detailsCommitment.toLowerCase() };
+        return { ...upload, confirmationRequest: { typedData: { ...upload.confirmationRequest.typedData, message: message as typeof m } } };
+      },
+    };
+    const { credit } = guarantorOf({ seller: recased });
+    fundWith(4_000_000n);
+    await expect(credit.finance(financeInput("pi_recased"))).resolves.toMatchObject({ fundedUsdc: 4_000_000n });
+  });
+
   describe("lookup", () => {
     it("is none for a hold with no receivable, and only reads", async () => {
       const tools: string[] = [];

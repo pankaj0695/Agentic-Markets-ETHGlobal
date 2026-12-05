@@ -4,7 +4,8 @@
  * report through `JobService.deliver`. The report only renders the purchased body: it never adds sources.
  *
  * Every job shares one worker identity and one spend wallet, which holds at most one open reservation
- * (`WALLET_BUSY`): budgets and purchases therefore run one job at a time; delivery runs outside that queue.
+ * (`WALLET_BUSY`): budgets and purchases therefore run one job at a time; delivery runs outside that queue. A job
+ * whose deadline passed while it waited is refused before anything is budgeted or bought.
  * A reservation a failed purchase may have left open is kept as pending and cleared before the next purchase: released
  * (refused until it expires, 600 s + 180 s after a co-signature) or, when it was paid, committed by replaying the buy.
  */
@@ -34,11 +35,15 @@ export function researchWorker(o: {
   /** `JobService.deliver`. */
   deliver(jobId: string, text: string): Promise<unknown>;
   log?: Log;
+  /** Unix seconds, the clock of the job's `deadline` (default the system clock). */
+  now?: () => number;
   /** Pending-reservation retries: interval and maximum wait (defaults 30 s, 15 min); `sleep` is injectable for tests. */
   drain?: { everyMs?: number; maxWaitMs?: number; sleep?: (ms: number) => Promise<void> };
 }): WorkerPort {
   const log = o.log ?? (() => {});
-  const everyMs = o.drain?.everyMs ?? DRAIN_EVERY_MS;
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const requested = o.drain?.everyMs ?? DRAIN_EVERY_MS;
+  const everyMs = requested >= 1 ? requested : 1; // a zero (or NaN) interval would never reach the maximum wait
   const maxWaitMs = o.drain?.maxWaitMs ?? DRAIN_MAX_WAIT_MS;
   const sleep = o.drain?.sleep ?? sleepMs;
 
@@ -112,6 +117,10 @@ export function researchWorker(o: {
       await drain();
     } catch (err) {
       log("card worker: draining pending reservations failed", { jobId: job.id, error: messageOf(err) });
+    }
+    // The queue and the drain may have taken longer than the job had: spend nothing on a job that has already failed.
+    if (job.deadline !== undefined && now() > job.deadline) {
+      throw new Error(`job ${job.id} passed its deadline while waiting to buy; nothing was bought`);
     }
     await o.seller.setBudgets(id, [{ worker: o.workerAddress, alloc: funded, maxPerTx: funded, maxDaily: funded, merchants: [...o.merchants] }]);
     const request: PurchaseRequest = { id, service: "research", budgetHint: funded, purchaseId: job.id, query: job.brief };

@@ -135,7 +135,14 @@ export function mcpCredit(o: {
         // Nothing, or only a pending upload: the same idempotency key replays that upload rather than adding one.
         const upload = await seller.run({ invoice: { buyer: o.guarantorAddress, amount: amountUsdc, dueDate, buyerRef, detailsCommitment } });
         if (!sameAddress(upload.id, receivableId)) throw new Error(`upload_receivable returned id ${upload.id}, expected ${receivableId}`);
-        checkSeller(upload.confirmationRequest.typedData.message.seller);
+        const message = upload.confirmationRequest.typedData.message;
+        checkSeller(message.seller);
+        // The guarantor signs only the terms this job asked for (a replayed upload may carry other terms).
+        const expected = { amount: amountUsdc.toString(), buyer: o.guarantorAddress, dueDate: dueDate.toString(), buyerRef, detailsCommitment };
+        for (const [field, want] of Object.entries(expected)) {
+          const got = String(message[field as keyof typeof expected]);
+          if (got.toLowerCase() !== want.toLowerCase()) throw new Error(`receivable ${receivableId} upload names ${field} ${got}, not ${want}`);
+        }
         const { decision } = await o.guarantor.confirm(upload);
         if (!decision.approved) throw new CreditDeclined(decision.reasons);
       }
