@@ -302,20 +302,6 @@ contract SettlementVaultTest is SettlementVaultBase {
             platform,
             guardian
         );
-        vm.expectRevert(SettlementVault.ZERO_ADDRESS.selector);
-        new SettlementVault(
-            router,
-            attestors,
-            VerdictRegistry(address(0)),
-            FEE_LIMIT,
-            RESERVE_SHARE,
-            CAP_LIMIT,
-            FEE_BPS,
-            MAX_PER_SETTLE,
-            MAX_OUTSTANDING,
-            platform,
-            guardian
-        );
     }
 
     // ------------------------------------------------------------------ owner setters
@@ -992,5 +978,156 @@ contract SettlementVaultTest is SettlementVaultBase {
         vm.prank(coordinator);
         facility.openAndFund(rid, fills, ADVANCE_BPS, LIMIT);
         vm.warp(_now() + elapsed);
+    }
+}
+
+contract SettlementVaultOptionalTest is SettlementVaultBase {
+    function _noVerdictVault() internal returns (SettlementVault v) {
+        v = new SettlementVault(
+            router,
+            attestors,
+            VerdictRegistry(address(0)),
+            FEE_LIMIT,
+            RESERVE_SHARE,
+            CAP_LIMIT,
+            FEE_BPS,
+            MAX_PER_SETTLE,
+            MAX_OUTSTANDING,
+            platform,
+            guardian
+        );
+        vault = v;
+    }
+
+    // ---- verdicts optional
+
+    function test_zeroRegistry_isAccepted_settleNeedsNoVerdict() public {
+        SettlementVault v = _noVerdictVault();
+        assertEq(address(v.VERDICTS()), address(0));
+        _fund(id);
+        _fundFloat(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        _settle(c);
+        assertTrue(vault.settled(id));
+        assertEq(vault.capturedAt(id), c.capturedAt, "settle records the capture time");
+    }
+
+    function test_zeroRegistry_stillChecksStateAndPrice() public {
+        _noVerdictVault();
+        _fundFloat(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.NOT_FINANCED.selector);
+        vault.settle(c, sigs);
+    }
+
+    function test_nonZeroRegistry_stillNeedsPassAndNoDispute() public {
+        _fund(id);
+        _fundFloat(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.NOT_PASSED.selector);
+        vault.settle(c, sigs);
+    }
+
+    // ---- noteCapture
+
+    function test_noteCapture_recordsEmits_movesNoMoney_noVerdictNeeded() public {
+        _fund(id);
+        _fundFloat(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 500_000);
+        bytes[] memory sigs = _attestorSigs(c);
+        uint256 vaultBal = usdc.balanceOf(address(vault));
+        uint256 sellerBal = usdc.balanceOf(seller);
+        uint256 debt = router.lenderDue(id);
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SettlementVault.CaptureNoted(id, c.chargeHash, AMOUNT, 500_000);
+        vm.prank(stranger);
+        vault.noteCapture(c, sigs);
+
+        assertEq(vault.capturedAt(id), c.capturedAt);
+        assertEq(usdc.balanceOf(address(vault)), vaultBal, "no money moved");
+        assertEq(usdc.balanceOf(seller), sellerBal);
+        assertEq(router.lenderDue(id), debt, "lenders not repaid");
+        assertEq(vault.outstanding(), 0);
+        assertFalse(vault.settled(id));
+        assertFalse(vault.chargeUsed(c.chargeHash), "the charge is still settleable");
+    }
+
+    function test_noteCapture_idempotent_secondCallIsANoOp() public {
+        _fund(id);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        vault.noteCapture(c, _attestorSigs(c));
+        vm.warp(_now() + 7 hours);
+        vm.recordLogs();
+        bytes[] memory none = new bytes[](0);
+        vault.noteCapture(c, none);
+        assertEq(vm.getRecordedLogs().length, 0, "no event the second time");
+        assertEq(vault.capturedAt(id), c.capturedAt);
+    }
+
+    function test_noteCapture_quorumRules() public {
+        _fund(id);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes32 digest = vault.hashCapture(c);
+        vm.expectRevert(SettlementVault.QUORUM_NOT_MET.selector);
+        vault.noteCapture(c, _sigs(digest, _first(attestorKeys, 1)));
+        vm.expectRevert(SettlementVault.QUORUM_NOT_MET.selector);
+        vault.noteCapture(c, _sigs(digest, _first(evaluatorKeys, 2)));
+        SettlementVault.Capture memory t = _capture(id, AMOUNT, 1);
+        bytes[] memory good = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.QUORUM_NOT_MET.selector);
+        vault.noteCapture(t, good);
+        assertEq(vault.capturedAt(id), 0);
+    }
+
+    function test_noteCapture_sameChecksAsSettle() public {
+        _fund(id);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        c.vault = address(0xBEEF);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.WRONG_VAULT.selector);
+        vault.noteCapture(c, sigs);
+
+        c = _capture(id, AMOUNT, 0);
+        c.capturedAt = uint64(_now() - 6 hours - 1);
+        sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.STALE_CAPTURE.selector);
+        vault.noteCapture(c, sigs);
+
+        c = _capture(id, AMOUNT + 1, 0);
+        sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.PRICE_MISMATCH.selector);
+        vault.noteCapture(c, sigs);
+
+        c = _capture(id, AMOUNT, AMOUNT);
+        sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.TIP_TOO_HIGH.selector);
+        vault.noteCapture(c, sigs);
+
+        // not financed
+        bytes32 other = keccak256("not financed");
+        c = _capture(other, AMOUNT, 0);
+        sigs = _attestorSigs(c);
+        vm.expectRevert();
+        vault.noteCapture(c, sigs);
+    }
+
+    function test_noteCapture_neverPaused_thenSettleStillWorks() public {
+        _ready(20_000_000);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        vm.prank(guardian);
+        vault.pause();
+        vault.noteCapture(c, _attestorSigs(c));
+        assertEq(vault.capturedAt(id), c.capturedAt);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert();
+        vault.settle(c, sigs);
+        vm.prank(platform);
+        vault.unpause();
+        vault.settle(c, sigs);
+        assertTrue(vault.settled(id));
+        assertEq(vault.capturedAt(id), c.capturedAt);
     }
 }

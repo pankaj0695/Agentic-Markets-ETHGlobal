@@ -61,8 +61,19 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     uint256 public immutable WITHDRAW_DELAY;
     /// @notice Smallest lock, in USDC base units.
     uint256 public immutable MIN_LOCK;
+    /// @notice Extra stake a lock reserves above the advance, in bps of it (room for the lenders' fee), at most 2_000.
+    uint256 public immutable LOCK_BUFFER_BPS;
+    /// @notice After a receivable of an operator is repaid (its lock released), its stake cannot be withdrawn for
+    ///         this long (the chargeback tail), at most 180 days.
+    uint256 public immutable WITHDRAW_HOLD;
     /// @notice Hard ceiling, fixed at deployment, for both `maxReservePerCover` and `maxDebtPerOperator`.
     uint256 public immutable RESERVE_CAP_LIMIT;
+
+    /// @notice Constructor settings for the lock buffer and the withdrawal hold.
+    struct Hold {
+        uint256 lockBufferBps;
+        uint256 withdrawHold;
+    }
 
     /// @notice A pending withdrawal: `amount` may be withdrawn from `availableAt` (zero when there is none).
     struct WithdrawRequest {
@@ -111,6 +122,8 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     /// @notice Stake frozen by each operator's open chargebacks.
     mapping(address => uint256) public frozenOf;
     mapping(address => WithdrawRequest) public withdrawRequestOf;
+    /// @notice When each operator's last job was released as Repaid.
+    mapping(address => uint64) public lastReleaseAt;
     /// @notice The job registered for each receivable id (operator zero when there is none).
     mapping(bytes32 => Lock) public lockOf;
     /// @notice The operator each id was ever locked for; kept after release (chargebacks may come later).
@@ -176,6 +189,9 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     error ZERO_ADDRESS();
     error ZERO_AMOUNT();
     error BAD_WITHDRAW_DELAY(uint256 delay);
+    error BAD_BPS(uint256 bps);
+    error BAD_WITHDRAW_HOLD(uint256 hold);
+    error WITHDRAW_HELD(uint256 until);
     error ASSOCIATION_FAILED(uint256 responseCode);
     error INSUFFICIENT_FREE_STAKE(uint256 requested, uint256 free);
     error NO_WITHDRAW_REQUEST();
@@ -210,10 +226,13 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     /// @param router_ The live `RepaymentRouter`; USDC, the facility and the registry are read from it.
     /// @param holds_ The hold attestor a lock needs an open hold in.
     /// @param attestors_ The attestor set whose quorum signs chargeback notices.
-    /// @param verdicts_ The verdict registry (a Fail makes a job coverable; a Pass spares the operator).
+    /// @param verdicts_ The verdict registry (a Fail makes a job coverable; a Pass spares the operator); zero for none.
     /// @param settlement_ The settlement float a lost chargeback is paid into.
     /// @param withdrawDelay_ Seconds between a withdrawal request and the withdrawal, within 1 to 30 days.
     /// @param minLock_ Smallest lock, in USDC base units.
+    /// @param hold_ The lock buffer (extra lock above the advance, in bps, at most 2_000) and the withdrawal hold
+    ///        (seconds a withdrawal waits after a repaid job's release, at most 180 days). Grouped in a struct so
+    ///        the deploy script's `new` expression stays within the stack limit.
     /// @param maxReservePerCover_ Initial cap on what the reserve pays towards one receivable.
     /// @param maxDebtPerOperator_ Initial cap on what one operator may owe the reserve from covers.
     /// @param reserveCapLimit_ Hard ceiling for both caps, now and after any owner change.
@@ -228,6 +247,7 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         SettlementVault settlement_,
         uint256 withdrawDelay_,
         uint256 minLock_,
+        Hold memory hold_,
         uint256 maxReservePerCover_,
         uint256 maxDebtPerOperator_,
         uint256 reserveCapLimit_,
@@ -237,11 +257,15 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     ) Guarded(owner_, guardian_) EIP712("CardStakeVault", "1") {
         if (
             address(router_) == address(0) || address(holds_) == address(0) || address(attestors_) == address(0)
-                || address(verdicts_) == address(0) || address(settlement_) == address(0) || controller_ == address(0)
+                || address(settlement_) == address(0) || controller_ == address(0)
         ) revert ZERO_ADDRESS();
         if (withdrawDelay_ < MIN_WITHDRAW_DELAY || withdrawDelay_ > MAX_WITHDRAW_DELAY) {
             revert BAD_WITHDRAW_DELAY(withdrawDelay_);
         }
+        if (hold_.lockBufferBps > 2_000) revert BAD_BPS(hold_.lockBufferBps);
+        if (hold_.withdrawHold > 180 days) revert BAD_WITHDRAW_HOLD(hold_.withdrawHold);
+        LOCK_BUFFER_BPS = hold_.lockBufferBps;
+        WITHDRAW_HOLD = hold_.withdrawHold;
         ROUTER = router_;
         USDC = router_.USDC();
         FACILITY = router_.FACILITY();
@@ -349,6 +373,11 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     ///         Not while the caller has debt.
     function withdraw() external nonReentrant {
         _noDebt(msg.sender);
+        // A hold of at most 180 days dwarfs any timestamp drift.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < uint256(lastReleaseAt[msg.sender]) + WITHDRAW_HOLD) {
+            revert WITHDRAW_HELD(uint256(lastReleaseAt[msg.sender]) + WITHDRAW_HOLD);
+        }
         WithdrawRequest memory r = withdrawRequestOf[msg.sender];
         if (r.availableAt == 0) revert NO_WITHDRAW_REQUEST();
         // A delay of at least a day dwarfs any timestamp drift.
@@ -397,7 +426,8 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         _noDebt(operator);
         if (_lockIds[operator].length >= MAX_LOCKS_PER_OPERATOR) revert TOO_MANY_LOCKS();
         uint256 free = freeStakeOf(operator);
-        amount = free < info.funded ? free : info.funded;
+        uint256 target = info.funded + info.funded * LOCK_BUFFER_BPS / 10_000;
+        amount = free < target ? free : target;
         uint256 required = minAmount > MIN_LOCK ? minAmount : MIN_LOCK;
         if (required == 0) required = 1;
         if (amount < required) revert LOCK_TOO_SMALL(amount, required);
@@ -418,6 +448,9 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         if (REGISTRY.state(id) != IReceivableRegistry.State.Repaid) revert NOT_RELEASABLE();
         if (l.amount != 0) _unlock(id, l.operator, l.amount);
         delete lockOf[id];
+        // A timestamp fits in 64 bits for the life of the chain.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        lastReleaseAt[l.operator] = uint64(block.timestamp);
         emit Released(id, l.operator, l.amount);
     }
 
@@ -660,6 +693,10 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         // A grace of a day dwarfs any timestamp drift.
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > uint256(r.dueDate) + COVER_GRACE) return;
+        if (address(VERDICTS) == address(0)) {
+            if (!HOLDS.isVoid(id)) revert NOT_COVERABLE();
+            return;
+        }
         (VerdictRegistry.Status status, uint8 outcome) = VERDICTS.statusOf(id);
         bool final_ = status == VerdictRegistry.Status.Final;
         if (final_ && outcome == VERDICTS.FAIL()) return;
@@ -669,8 +706,10 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         }
     }
 
-    /// @dev The job's verdict is final and Pass.
+    /// @dev The job's verdict is final and Pass, or its card was captured (the customer paid).
     function _passed(bytes32 id) private view returns (bool) {
+        if (SETTLEMENT.capturedAt(id) != 0) return true;
+        if (address(VERDICTS) == address(0)) return false;
         return VERDICTS.finalOutcome(id) == VERDICTS.PASS();
     }
 

@@ -29,6 +29,8 @@ import { MockHtsUsdc } from "../mocks/MockHtsUsdc.sol";
 abstract contract StakeVaultV2Base is CreditFacilityBase, CardSigners {
     uint256 internal constant DELAY = 7 days;
     uint256 internal constant MIN_LOCK = 100_000;
+    uint256 internal constant LOCK_BUFFER = 0;
+    uint256 internal constant HOLD = 0;
     uint256 internal constant MAX_RESERVE = 5_000_000;
     uint256 internal constant MAX_DEBT = 10_000_000;
     uint256 internal constant CAP_LIMIT = 100_000_000;
@@ -119,6 +121,7 @@ abstract contract StakeVaultV2Base is CreditFacilityBase, CardSigners {
             settlement,
             delay,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -368,6 +371,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             settlement,
             DELAY,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -384,6 +388,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             settlement,
             DELAY,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -400,22 +405,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             settlement,
             DELAY,
             MIN_LOCK,
-            MAX_RESERVE,
-            MAX_DEBT,
-            CAP_LIMIT,
-            controller,
-            vaultOwner,
-            guardian
-        );
-        vm.expectRevert(StakeVaultV2.ZERO_ADDRESS.selector);
-        new StakeVaultV2(
-            router,
-            holds,
-            attestors,
-            VerdictRegistry(address(0)),
-            settlement,
-            DELAY,
-            MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -432,6 +422,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             SettlementVault(address(0)),
             DELAY,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -448,6 +439,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             settlement,
             DELAY,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -464,6 +456,7 @@ contract StakeVaultV2PortedTest is StakeVaultV2Base {
             settlement,
             DELAY,
             MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: LOCK_BUFFER, withdrawHold: HOLD }),
             MAX_RESERVE,
             MAX_DEBT,
             CAP_LIMIT,
@@ -2047,5 +2040,236 @@ contract StakeVaultV2RulesTest is StakeVaultV2Base {
         assertEq(vault.reserve(), reserveBefore - fromReserve + toReserve);
         // Under the shield the unrecaptured refund is debt; otherwise the reserve's part stays debt until recaptured.
         assertEq(vault.debtOf(seller), passed ? debtBefore + due - take : debtBefore + fromReserve - toReserve);
+    }
+}
+
+contract StakeVaultV2OptionsTest is StakeVaultV2Base {
+    function _vaultWith(uint256 buffer, uint256 hold, VerdictRegistry v) internal {
+        vault = new StakeVaultV2(
+            router,
+            holds,
+            attestors,
+            v,
+            settlement,
+            DELAY,
+            MIN_LOCK,
+            StakeVaultV2.Hold({ lockBufferBps: buffer, withdrawHold: hold }),
+            MAX_RESERVE,
+            MAX_DEBT,
+            CAP_LIMIT,
+            controller,
+            vaultOwner,
+            guardian
+        );
+    }
+
+    function _note(bytes32 rid) internal {
+        SettlementVault.Capture memory c = SettlementVault.Capture({
+            id: rid,
+            chargeHash: keccak256(abi.encode("pi_", rid)),
+            priceUsdc: AMOUNT,
+            tipUsdc: 0,
+            capturedAt: uint64(_now()),
+            vault: address(settlement)
+        });
+        settlement.noteCapture(c, _sigs(settlement.hashCapture(c), _first(attestorKeys, 2)));
+    }
+
+    function _lockNow(bytes32 rid, address operator) internal returns (uint256) {
+        _attestHold(rid, operator);
+        _approveRecapture(operator, FUNDED);
+        vm.prank(controller);
+        return vault.lock(rid, operator, 1);
+    }
+
+    // ---- constructor bounds
+
+    function test_constructor_holdBounds() public {
+        _vaultWith(2_000, 180 days, verdicts);
+        assertEq(vault.LOCK_BUFFER_BPS(), 2_000);
+        assertEq(vault.WITHDRAW_HOLD(), 180 days);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.BAD_BPS.selector, 2_001));
+        _vaultWith(2_001, 0, verdicts);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.BAD_WITHDRAW_HOLD.selector, 180 days + 1));
+        _vaultWith(0, 180 days + 1, verdicts);
+    }
+
+    // ---- verdicts optional
+
+    function test_zeroRegistry_coverHasNoVerdictGrounds() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        // a Fail verdict exists, but with no registry it is no ground
+        _verdict(id, FAIL);
+        vm.warp(_now() + 1 days + 1);
+        vm.expectRevert(StakeVaultV2.NOT_COVERABLE.selector);
+        _cover(id);
+    }
+
+    function test_zeroRegistry_voidHold_coversAtOnce_noVerdictWait_stakeTaken() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _approveRecapture(seller, 0);
+        _coverable(id);
+        _cover(id);
+        assertTrue(vault.wasCovered(id));
+        assertEq(vault.stakeOf(seller), 20_000_000 - LENDERS_DUE, "no Pass shield: the stake pays");
+    }
+
+    function test_zeroRegistry_dueDatePlusGrace_isAGround() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _approveRecapture(seller, 0);
+        vm.warp(dueDate + 1 days + 1);
+        _cover(id);
+        assertTrue(vault.wasCovered(id));
+    }
+
+    function test_nonZeroRegistry_finalPassStillShields() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _fundReserve(10_000_000);
+        _setMaxReserve(10_000_000);
+        _finalPass(id);
+        _coverable(id);
+        _cover(id);
+        assertEq(vault.stakeOf(seller), 20_000_000);
+    }
+
+    // ---- captured shield
+
+    function test_cover_afterNoteCapture_leavesStakeUntouched_reservePays() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _fundReserve(10_000_000);
+        _setMaxReserve(10_000_000);
+        _note(id);
+        _coverable(id);
+        _cover(id);
+        assertEq(vault.stakeOf(seller), 20_000_000, "stake untouched");
+        assertEq(vault.debtOf(seller), 0);
+        assertEq(vault.reserve(), 10_000_000 - (LENDERS_DUE - FUNDED), "only the real shortfall");
+    }
+
+    function test_cover_afterNoteCapture_reserveShort_paysNothing_emptiesLock() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _fundReserve(1_000_000);
+        _note(id);
+        _coverable(id);
+        _cover(id);
+        assertFalse(vault.wasCovered(id));
+        assertEq(vault.stakeOf(seller), 20_000_000);
+        assertEq(vault.lockedOf(seller), 0);
+        assertEq(vault.reserve(), 1_000_000);
+    }
+
+    function test_cover_withoutCapture_takesTheStake() public {
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _approveRecapture(seller, 0);
+        _coverable(id);
+        _cover(id);
+        assertEq(vault.stakeOf(seller), 20_000_000 - LENDERS_DUE);
+    }
+
+    // ---- lock buffer
+
+    function test_lock_buffer_sizesFundedPlusBuffer() public {
+        _vaultWith(500, 0, verdicts);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        assertEq(_lockNow(id, seller), FUNDED + FUNDED * 500 / 10_000);
+    }
+
+    function test_lock_buffer_cappedByFreeStake_belowTheBufferedAmount() public {
+        _vaultWith(1_000, 0, verdicts);
+        _fund(id);
+        _bond(payer, seller, FUNDED + 100_000); // above the advance, below funded + 10%
+        assertEq(_lockNow(id, seller), FUNDED + 100_000);
+    }
+
+    function test_lock_buffer_zero_isTheAdvance() public {
+        _vaultWith(0, 0, verdicts);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        assertEq(_lockNow(id, seller), FUNDED);
+    }
+
+    function test_lock_buffer_stillRequiresMinAmount() public {
+        _vaultWith(500, 0, verdicts);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _attestHold(id, seller);
+        _approveRecapture(seller, FUNDED);
+        vm.prank(controller);
+        vm.expectRevert(
+            abi.encodeWithSelector(StakeVaultV2.LOCK_TOO_SMALL.selector, FUNDED + 300_000, FUNDED + 300_001)
+        );
+        vault.lock(id, seller, FUNDED + 300_001);
+    }
+
+    // ---- withdrawal hold
+
+    function test_withdraw_heldAfterARepaidRelease_thenAllowed() public {
+        _vaultWith(0, 1 days, verdicts);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        vm.prank(seller);
+        vault.requestWithdraw(5_000_000);
+        _buyerPays(id, router.lenderDue(id));
+        vault.release(id);
+        uint256 releasedAt = _now();
+        assertEq(vault.lastReleaseAt(seller), releasedAt);
+
+        vm.warp(releasedAt + DELAY); // request matured, hold (1 day) too: allowed
+        vm.prank(seller);
+        vault.withdraw();
+        assertEq(vault.stakeOf(seller), 15_000_000);
+    }
+
+    function test_withdraw_revertsWhileHeld_untilTheHoldEnds() public {
+        _vaultWith(0, 30 days, verdicts);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _buyerPays(id, router.lenderDue(id));
+        vault.release(id);
+        uint256 until = _now() + 30 days;
+        vm.prank(seller);
+        vault.requestWithdraw(5_000_000);
+        vm.warp(_now() + DELAY);
+        vm.prank(seller);
+        vm.expectRevert(abi.encodeWithSelector(StakeVaultV2.WITHDRAW_HELD.selector, until));
+        vault.withdraw();
+        // staking, requesting, locking are unaffected
+        _bond(payer, seller, 1_000_000);
+        vm.warp(until);
+        vm.prank(seller);
+        vault.withdraw();
+        assertEq(vault.stakeOf(seller), 16_000_000);
+    }
+
+    function test_withdraw_neverReleased_isNotHeld() public {
+        _vaultWith(0, 180 days, verdicts);
+        _bond(payer, seller, 5_000_000);
+        vm.prank(seller);
+        vault.requestWithdraw(5_000_000);
+        vm.warp(_now() + DELAY);
+        vm.prank(seller);
+        vault.withdraw();
+        assertEq(vault.stakeOf(seller), 0);
     }
 }

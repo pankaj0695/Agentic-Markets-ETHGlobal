@@ -73,6 +73,9 @@ contract DeployCardStack is Script {
         address customerRelay;
         uint256 withdrawDelay;
         uint256 minLock;
+        uint256 lockBufferBps;
+        uint256 withdrawHold;
+        bool verdictsRequired;
         uint256 maxReservePerCover;
         uint256 maxDebtPerOperator;
         uint256 reserveCapLimit;
@@ -144,6 +147,9 @@ contract DeployCardStack is Script {
         c.customerRelay = vm.envAddress("CARD_CUSTOMER_RELAY");
         c.withdrawDelay = vm.envOr("CARD_WITHDRAW_DELAY", uint256(7 days));
         c.minLock = vm.envOr("CARD_MIN_LOCK", uint256(1_000_000));
+        c.lockBufferBps = vm.envOr("CARD_LOCK_BUFFER_BPS", uint256(500));
+        c.withdrawHold = vm.envOr("CARD_WITHDRAW_HOLD", uint256(600));
+        c.verdictsRequired = vm.envOr("CARD_VERDICTS_REQUIRED", false);
         c.maxReservePerCover = vm.envOr("CARD_MAX_RESERVE_PER_COVER", uint256(20_000_000));
         c.maxDebtPerOperator = vm.envOr("CARD_MAX_DEBT_PER_OPERATOR", uint256(20_000_000));
         c.reserveCapLimit = vm.envOr("CARD_RESERVE_CAP_LIMIT", uint256(100_000_000));
@@ -198,20 +204,8 @@ contract DeployCardStack is Script {
             c.treasury,
             c.customerRelay
         );
-        d.settlement = new SettlementVault(
-            router,
-            d.attestors,
-            d.verdicts,
-            c.feeBpsLimit,
-            c.reserveFeeShareBps,
-            c.settlementCapLimit,
-            c.feeBps,
-            c.maxPerSettle,
-            c.maxOutstanding,
-            owner,
-            c.guardian
-        );
-        d.stakeVault = _deployStakeVault(c, d, owner);
+        d.settlement = _deploySettlement(c, d, owner);
+        d.stakeVault = _deployStakeVault(c, d);
         d.settlement.wire{ gas: WIRE_GAS }(address(d.stakeVault));
     }
 
@@ -267,7 +261,7 @@ contract DeployCardStack is Script {
         require(s.owner() == address(d.timelock) && s.guardian() == c.guardian, "settlement owner / guardian");
         require(address(s.ROUTER()) == c.router, "settlement.ROUTER");
         require(address(s.ATTESTORS()) == address(d.attestors), "settlement.ATTESTORS");
-        require(address(s.VERDICTS()) == address(d.verdicts), "settlement.VERDICTS");
+        require(address(s.VERDICTS()) == address(_verdictsArg(c, d)), "settlement.VERDICTS");
         require(s.stakeVault() == address(d.stakeVault), "settlement not wired");
         require(s.FEE_BPS_LIMIT() == c.feeBpsLimit && s.feeBps() == c.feeBps, "settlement fee");
         require(s.RESERVE_FEE_SHARE_BPS() == c.reserveFeeShareBps, "settlement reserve share");
@@ -282,7 +276,8 @@ contract DeployCardStack is Script {
         require(address(v.ROUTER()) == c.router, "stake vault ROUTER");
         require(address(v.HOLDS()) == address(d.holds), "stake vault HOLDS");
         require(address(v.ATTESTORS()) == address(d.attestors), "stake vault ATTESTORS");
-        require(address(v.VERDICTS()) == address(d.verdicts), "stake vault VERDICTS");
+        require(address(v.VERDICTS()) == address(_verdictsArg(c, d)), "stake vault VERDICTS");
+        require(v.LOCK_BUFFER_BPS() == c.lockBufferBps && v.WITHDRAW_HOLD() == c.withdrawHold, "stake vault buffer / hold");
         require(address(v.SETTLEMENT()) == address(d.settlement), "stake vault SETTLEMENT");
         require(v.WITHDRAW_DELAY() == c.withdrawDelay && v.MIN_LOCK() == c.minLock, "stake vault delay / min lock");
         require(v.maxReservePerCover() == c.maxReservePerCover, "stake vault maxReservePerCover");
@@ -311,20 +306,42 @@ contract DeployCardStack is Script {
         }
     }
 
-    function _deployStakeVault(Config memory c, Deployed memory d, address owner) private returns (StakeVaultV2) {
+    /// @dev The registry is always deployed and recorded; the vaults only use it when verdicts are required.
+    function _verdictsArg(Config memory c, Deployed memory d) private pure returns (VerdictRegistry) {
+        return c.verdictsRequired ? d.verdicts : VerdictRegistry(address(0));
+    }
+
+    function _deploySettlement(Config memory c, Deployed memory d, address owner) private returns (SettlementVault) {
+        return new SettlementVault(
+            RepaymentRouter(c.router),
+            d.attestors,
+            _verdictsArg(c, d),
+            c.feeBpsLimit,
+            c.reserveFeeShareBps,
+            c.settlementCapLimit,
+            c.feeBps,
+            c.maxPerSettle,
+            c.maxOutstanding,
+            owner,
+            c.guardian
+        );
+    }
+
+    function _deployStakeVault(Config memory c, Deployed memory d) private returns (StakeVaultV2) {
         return new StakeVaultV2(
             RepaymentRouter(c.router),
             d.holds,
             d.attestors,
-            d.verdicts,
+            _verdictsArg(c, d),
             d.settlement,
             c.withdrawDelay,
             c.minLock,
+            StakeVaultV2.Hold({ lockBufferBps: c.lockBufferBps, withdrawHold: c.withdrawHold }),
             c.maxReservePerCover,
             c.maxDebtPerOperator,
             c.reserveCapLimit,
             c.controller,
-            owner,
+            address(d.timelock),
             c.guardian
         );
     }
@@ -357,10 +374,25 @@ contract DeployCardStack is Script {
         vm.serializeAddress(r, "treasury", c.treasury);
         r = vm.serializeAddress(r, "customerRelay", c.customerRelay);
 
-        string memory p = "cardStackParameters";
+        string memory p = _parametersJson(c);
+
+        string memory j = "cardStack";
+        vm.serializeUint(j, "chainId", block.chainid);
+        vm.serializeString(j, "addresses", a);
+        vm.serializeString(j, "roles", r);
+        vm.serializeString(j, "parameters", p);
+        vm.serializeAddress(j, "deployer", deployer);
+        return vm.serializeUint(j, "deployedBlock", block.number);
+    }
+
+    function _parametersJson(Config memory c) private returns (string memory p) {
+        p = "cardStackParameters";
         vm.serializeUint(p, "timelockDelay", c.timelockDelay);
         vm.serializeUint(p, "withdrawDelay", c.withdrawDelay);
         vm.serializeUint(p, "minLock", c.minLock);
+        vm.serializeUint(p, "lockBufferBps", c.lockBufferBps);
+        vm.serializeUint(p, "withdrawHold", c.withdrawHold);
+        vm.serializeBool(p, "verdictsRequired", c.verdictsRequired);
         vm.serializeUint(p, "maxReservePerCover", c.maxReservePerCover);
         vm.serializeUint(p, "maxDebtPerOperator", c.maxDebtPerOperator);
         vm.serializeUint(p, "reserveCapLimit", c.reserveCapLimit);
@@ -378,14 +410,6 @@ contract DeployCardStack is Script {
         vm.serializeUint(p, "maxPerSettle", c.maxPerSettle);
         vm.serializeUint(p, "maxOutstanding", c.maxOutstanding);
         p = vm.serializeUint(p, "settlementCapLimit", c.settlementCapLimit);
-
-        string memory j = "cardStack";
-        vm.serializeUint(j, "chainId", block.chainid);
-        vm.serializeString(j, "addresses", a);
-        vm.serializeString(j, "roles", r);
-        vm.serializeString(j, "parameters", p);
-        vm.serializeAddress(j, "deployer", deployer);
-        return vm.serializeUint(j, "deployedBlock", block.number);
     }
 
     function _u8(uint256 v) private pure returns (uint8) {

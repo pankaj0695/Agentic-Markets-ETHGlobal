@@ -285,6 +285,9 @@ contract DeployCardStackTest is CreditFacilityBase, CardSigners {
         assertEq(c.customerRelay, customerRelay);
         assertEq(c.withdrawDelay, 7 days);
         assertEq(c.minLock, 1_000_000);
+        assertEq(c.lockBufferBps, 500);
+        assertEq(c.withdrawHold, 600);
+        assertFalse(c.verdictsRequired);
         assertEq(c.maxReservePerCover, 20_000_000);
         assertEq(c.maxDebtPerOperator, 20_000_000);
         assertEq(c.reserveCapLimit, 100_000_000);
@@ -323,6 +326,9 @@ contract DeployCardStackTest is CreditFacilityBase, CardSigners {
         c.customerRelay = customerRelay;
         c.withdrawDelay = 7 days;
         c.minLock = 1_000_000;
+        c.lockBufferBps = 500;
+        c.withdrawHold = 600;
+        c.verdictsRequired = true;
         c.maxReservePerCover = 20_000_000;
         c.maxDebtPerOperator = 20_000_000;
         c.reserveCapLimit = 100_000_000;

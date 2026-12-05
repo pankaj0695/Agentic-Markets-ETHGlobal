@@ -108,6 +108,9 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     address public stakeVault;
     mapping(bytes32 => bool) public settled;
     mapping(bytes32 => bool) public chargeUsed;
+    /// @notice When the card behind receivable `id` was captured (zero: not yet noted); set by `noteCapture` or
+    ///         `settle`. The stake vault treats a captured receivable like a passed one.
+    mapping(bytes32 => uint64) public capturedAt;
 
     event FeeBpsSet(uint256 previous, uint256 feeBps);
     event MaxPerSettleSet(uint256 previous, uint256 max);
@@ -130,6 +133,9 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         uint256 lenderTip,
         uint256 reserveIn
     );
+
+    /// @notice Capture `chargeHash` of receivable `id` was recorded without moving money.
+    event CaptureNoted(bytes32 indexed id, bytes32 chargeHash, uint256 priceUsdc, uint256 tipUsdc);
 
     error ZERO_ADDRESS();
     error ZERO_AMOUNT();
@@ -155,7 +161,7 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
 
     /// @param router_ The live `RepaymentRouter`; USDC, the facility and the registry are read from it.
     /// @param attestors_ The attestor set whose quorum signs captures.
-    /// @param verdicts_ The verdict registry a job must have passed in.
+    /// @param verdicts_ The verdict registry a job must have passed in; zero for none (no verdict or dispute check).
     /// @param feeBpsLimit_ Highest platform fee the owner may set, at most 2_000 bps.
     /// @param reserveFeeShareBps_ Share of the kept fee sent to the loss reserve, at most 10_000 bps.
     /// @param capLimit_ Hard ceiling for both caps, now and after any owner change.
@@ -177,7 +183,7 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         address owner_,
         address guardian_
     ) Guarded(owner_, guardian_) EIP712("CardSettlement", "1") {
-        if (address(router_) == address(0) || address(attestors_) == address(0) || address(verdicts_) == address(0)) {
+        if (address(router_) == address(0) || address(attestors_) == address(0)) {
             revert ZERO_ADDRESS();
         }
         if (feeBpsLimit_ > _MAX_FEE_BPS_LIMIT) revert BAD_BPS(feeBpsLimit_);
@@ -269,6 +275,7 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
 
         settled[c.id] = true;
         chargeUsed[c.chargeHash] = true;
+        if (capturedAt[c.id] == 0) capturedAt[c.id] = c.capturedAt;
         outstanding += c.priceUsdc + c.tipUsdc;
         revenue += s.feeKept - s.feeShare + (s.toReserve ? 0 : s.reserveIn);
         emit Settled(
@@ -294,6 +301,20 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         }
     }
 
+    /// @notice Records that the card of receivable `id` was captured, without moving money: the same attestor
+    ///         quorum, freshness, state, price and tip checks as `settle`, none of its float checks. Sets
+    ///         `capturedAt[id]`, which shields the operator's stake from a cover. Idempotent (a second call does
+    ///         nothing); anyone may submit; never paused.
+    function noteCapture(Capture calldata c, bytes[] calldata sigs) external {
+        if (capturedAt[c.id] != 0) return;
+        if (c.vault != address(this)) revert WRONG_VAULT();
+        _checkTiming(c);
+        _checkReceivable(c);
+        if (!ATTESTORS.isQuorum(hashCapture(c), sigs)) revert QUORUM_NOT_MET();
+        capturedAt[c.id] = c.capturedAt;
+        emit CaptureNoted(c.id, c.chargeHash, c.priceUsdc, c.tipUsdc);
+    }
+
     // ------------------------------------------------------------------ views
 
     /// @return The vault's USDC balance.
@@ -316,12 +337,25 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         if (chargeUsed[c.chargeHash]) revert CHARGE_USED();
         address sv = stakeVault;
         if (sv != address(0) && IStakeReserve(sv).wasCovered(c.id)) revert ALREADY_COVERED();
+        _checkTiming(c);
+        if (address(VERDICTS) != address(0) && (VERDICTS.outcomeOf(c.id) != VERDICTS.PASS() || VERDICTS.isDisputed(c.id))) {
+            revert NOT_PASSED();
+        }
+        _checkReceivable(c);
+        uint256 total = c.priceUsdc + c.tipUsdc;
+        if (total > maxPerSettle) revert ABOVE_SETTLE_CAP();
+        if (outstanding + total > maxOutstanding) revert ABOVE_OUTSTANDING_CAP();
+    }
+
+    function _checkTiming(Capture calldata c) private view {
         // Six hours dwarf any timestamp drift.
         // forge-lint: disable-next-line(block-timestamp)
         if (c.capturedAt > block.timestamp + MAX_CAPTURE_SKEW || c.capturedAt + MAX_CAPTURE_AGE < block.timestamp) {
             revert STALE_CAPTURE();
         }
-        if (VERDICTS.outcomeOf(c.id) != VERDICTS.PASS() || VERDICTS.isDisputed(c.id)) revert NOT_PASSED();
+    }
+
+    function _checkReceivable(Capture calldata c) private view {
         IReceivableRegistry.State st = REGISTRY.state(c.id);
         if (
             st != IReceivableRegistry.State.Financed && st != IReceivableRegistry.State.Overdue
@@ -329,9 +363,6 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         ) revert NOT_FINANCED();
         if (c.priceUsdc != REGISTRY.get(c.id).amount) revert PRICE_MISMATCH();
         if (c.tipUsdc > c.priceUsdc * TIP_LIMIT_BPS / _BPS) revert TIP_TOO_HIGH();
-        uint256 total = c.priceUsdc + c.tipUsdc;
-        if (total > maxPerSettle) revert ABOVE_SETTLE_CAP();
-        if (outstanding + total > maxOutstanding) revert ABOVE_OUTSTANDING_CAP();
     }
 
     /// @dev `repayAmount = min(price, max(due, price - fee))`: the fee only shrinks when the lenders would
