@@ -133,7 +133,11 @@ export class CardDb {
       this.sql.exec("COMMIT");
       return out;
     } catch (err) {
-      this.sql.exec("ROLLBACK");
+      try {
+        this.sql.exec("ROLLBACK");
+      } catch {
+        // A failed COMMIT (an I/O error) may already have rolled back: the original error is the one to report.
+      }
       throw err;
     } finally {
       this.depth = 0;

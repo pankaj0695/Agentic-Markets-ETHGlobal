@@ -73,6 +73,18 @@ describe("CardDb", () => {
     expect(db.meta("b")).toBeUndefined();
   });
 
+  it("reports the original error when the transaction was already rolled back", () => {
+    const db = CardDb.open();
+    expect(() =>
+      db.tx(() => {
+        db.sql.exec("ROLLBACK"); // as a failed COMMIT can leave it
+        throw new Error("the real failure");
+      }),
+    ).toThrow("the real failure");
+    db.tx(() => db.setMeta("after", "1"));
+    expect(db.meta("after")).toBe("1");
+  });
+
   it("reopens an existing database without importing again", () => {
     const dir = tempDir();
     const file = join(dir, "card.db");
