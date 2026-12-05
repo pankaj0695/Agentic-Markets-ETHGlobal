@@ -465,27 +465,85 @@ describe("hold_placed", () => {
     });
   });
 
-  it("financing still unconfirmed past the deadline: released with FINANCE_UNCONFIRMED and audited for reconciliation", async () => {
-    const h = setup();
-    h.credit.financeErrors = 99;
-    const { jobId, pi } = await hire(h);
-    h.clock.advance(1_800);
-    await h.service.sweep();
-    expect(job(h, jobId).state).toBe("held");
-    h.clock.advance(1_801); // past the deadline
-    await h.service.sweep();
-    const j = job(h, jobId);
-    expect(j).toMatchObject({ state: "released", failure: "FINANCE_UNCONFIRMED" });
-    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "error", "financingFailed", "released"]);
-    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
-    expect(h.audits.filter((a) => a.type === "finance_unconfirmed")).toEqual([
-      { type: "finance_unconfirmed", jobId, at: T0 + 3_601, fields: { paymentIntentId: pi } },
-    ]);
-    expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(2);
-    expect(h.worker.started).toEqual([]);
-    await h.service.sweep();
-    expect(job(h, jobId).state).toBe("released");
-    expect(h.audits.filter((a) => a.type === "finance_unconfirmed")).toHaveLength(1);
+  describe("a held job with an unconfirmed finance attempt past its deadline", () => {
+    const deadlineAudits = (h: H) => h.audits.filter((a) => a.type === "finance_unconfirmed" || a.type === "finance_recovered");
+
+    it("never funded: looked up, nothing found, released with FINANCE_UNCONFIRMED, no cover and no audit", async () => {
+      const h = setup();
+      h.credit.financeErrors = 99;
+      const { jobId, pi } = await hire(h);
+      h.clock.advance(1_800);
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("held");
+      h.clock.advance(1_801); // past the deadline
+      await h.service.sweep();
+      const j = job(h, jobId);
+      expect(j).toMatchObject({ state: "released", failure: "FINANCE_UNCONFIRMED" });
+      expect(j.receivableId).toBeUndefined();
+      expect(j.cover).toBeUndefined();
+      expect(j.financeUnconfirmed).toBeUndefined();
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "error", "financingFailed", "released"]);
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(h.credit.calls.map((c) => c.method)).toEqual(["finance", "lookup", "finance", "lookup"]);
+      expect(deadlineAudits(h)).toEqual([]);
+      expect(h.reserve.stakeOf(seller)).toBe(3_000_000n);
+      expect(h.worker.started).toEqual([]);
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("released");
+      expect(deadlineAudits(h)).toEqual([]);
+    });
+
+    it("funded with the response lost: the receivable is adopted and the lenders covered, finance once", async () => {
+      const h = setup();
+      h.credit.financeErrors = 1;
+      h.credit.financeErrorAfterFunding = true;
+      const { jobId, pi } = await hire(h);
+      const r = [...h.credit.receivables.values()][0]!;
+      h.clock.advance(3_601); // the first sweep runs past the deadline
+      await h.service.sweep();
+      const j = job(h, jobId);
+      expect(j).toMatchObject({
+        state: "covered",
+        failure: "FINANCE_UNCONFIRMED",
+        receivableId: r.receivableId,
+        fundedUsdc: "8000000",
+        financeTx: r.txHash,
+        cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "5000000", lenderLoss: "0" },
+      });
+      expect(j.financeUnconfirmed).toBeUndefined();
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "finance_recovered", "financingFailed", "released", "covered"]);
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(1);
+      expect(deadlineAudits(h)).toEqual([
+        { type: "finance_recovered", jobId, at: T0 + 3_601, fields: { receivableId: r.receivableId, fundedUsdc: "8000000", txHash: r.txHash } },
+      ]);
+      expect(h.reserve.stakeOf(seller)).toBe(0n);
+      expect(h.reserve.reserve()).toBe(45_000_000n);
+      expect(h.worker.started).toEqual([]);
+    });
+
+    it("the lookup throws: released with FINANCE_UNCONFIRMED, the error recorded, one finance_unconfirmed audit and the marker kept", async () => {
+      const h = setup();
+      h.credit.financeErrors = 1;
+      h.credit.financeErrorAfterFunding = true;
+      h.credit.lookupErrors = 1;
+      const { jobId, pi } = await hire(h);
+      h.clock.advance(3_601);
+      await h.service.sweep();
+      const j = job(h, jobId);
+      expect(j).toMatchObject({ state: "released", failure: "FINANCE_UNCONFIRMED", financeUnconfirmed: true });
+      expect(j.receivableId).toBeUndefined();
+      expect(j.cover).toBeUndefined();
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "error", "financingFailed", "released"]);
+      expect(j.history[3]!.detail).toContain("lookup: read failed");
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(deadlineAudits(h)).toEqual([{ type: "finance_unconfirmed", jobId, at: T0 + 3_601, fields: { paymentIntentId: pi } }]);
+      expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(1);
+      expect(h.reserve.stakeOf(seller)).toBe(3_000_000n);
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("released");
+      expect(deadlineAudits(h)).toHaveLength(1);
+    });
   });
 
   it("a worker that fails to start is logged and recorded, not thrown", async () => {

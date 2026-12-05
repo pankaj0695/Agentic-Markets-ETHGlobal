@@ -505,8 +505,10 @@ export class JobService {
     switch (job.state) {
       case "held":
         if (this.d.now() <= job.deadline!) return this.retryFinance(job);
-        // Still unconfirmed at the deadline: give up and leave a trail for reconciling the receivable on chain.
-        this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+        // Still unconfirmed at the deadline: give up. After a failed attempt the receivable is looked up (a funded one is
+        // covered); with no attempt on record, leave a trail for reconciling it on chain.
+        if (job.financeUnconfirmed) await this.reconcileFinance(job);
+        else this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
         await this.fail(job, "financingFailed", "FINANCE_UNCONFIRMED");
         return;
       case "financed":
