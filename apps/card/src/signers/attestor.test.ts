@@ -185,6 +185,13 @@ describe("POST /attest/hold", () => {
     expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 + 300 })).status).toBe(200);
   });
 
+  it("refuses a payment intent id with a secret part, and an answer from Stripe for another id (PAYMENT_INTENT_MISMATCH)", async () => {
+    const h = setup();
+    expect((await h.post("/attest/hold", { paymentIntentId: `${PI}_secret_abc`, operator: OPERATOR, amountUsdc: "20000000" })).status).toBe(400);
+    h.stripe.intents.set(PI, held({ id: "pi_someoneElse" }));
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).body.error).toBe("PAYMENT_INTENT_MISMATCH");
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
@@ -310,6 +317,19 @@ describe("POST /attest/capture", () => {
     expect((await h.post("/attest/capture", { paymentIntentId: PI, issuedAt: T0 - 200 })).status).toBe(400);
     h.advance(119);
     expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.capture.capturedAt).toBe(String(T0 + 60));
+  });
+
+  it("refuses a receivable that is not financed, overdue or defaulted (NOT_FINANCED)", async () => {
+    const h = setupCapture();
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));
+    for (const state of [1, 3, 6]) {
+      h.chain.receivables.set(ID.toLowerCase() as Hex, { ...receivable, state });
+      expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("NOT_FINANCED");
+    }
+    for (const state of [2, 4, 5]) {
+      h.chain.receivables.set(ID.toLowerCase() as Hex, { ...receivable, state });
+      expect((await h.post("/attest/capture", { paymentIntentId: PI })).status).toBe(200);
+    }
   });
 
   it("refuses an intent not captured, a missing receivable, and less received than the price", async () => {

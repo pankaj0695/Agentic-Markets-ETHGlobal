@@ -33,6 +33,8 @@ import type { PaymentIntentFacts, StripeReader } from "./stripeReader.js";
 const CENT_USDC = 10_000n;
 /** A hold must stay capturable at least this long after it is attested. */
 export const MIN_HOLD_LEFT_SEC = 3_600;
+/** Receivable states a capture can settle: Financed, Overdue, Defaulted (as `SettlementVault.settle` requires). */
+const SETTLEABLE_STATES: ReadonlySet<number> = new Set([2, 4, 5]);
 /** The latest a hold may expire, counted from the attestation (HoldAttestor refuses more: `HOLD_TOO_LONG`). */
 export const MAX_HOLD_SEC = 31 * 86_400;
 /** How long a `Hold` attestation may wait to be submitted. */
@@ -67,7 +69,7 @@ export function chargebackStatus(stripeStatus: string, charge: Pick<PaymentInten
   return 1;
 }
 
-const paymentIntentId = z.string().regex(/^pi_[A-Za-z0-9_]{1,250}$/, "must be a Stripe payment intent id");
+const paymentIntentId = z.string().regex(/^pi_[A-Za-z0-9]{1,250}$/, "must be a Stripe payment intent id");
 const address = z
   .string()
   .refine((v) => isAddress(v, { strict: false }), "must be an EVM address")
@@ -98,6 +100,8 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       throw new Unavailable("STRIPE_UNAVAILABLE", "the payment intent cannot be read from Stripe now");
     }
     if (!pi) throw new Refusal("UNKNOWN_PAYMENT_INTENT", "Stripe has no such payment intent");
+    // One hold, one hold hash: the id that was hashed must be the intent's own id.
+    if (pi.id !== id) throw new Refusal("PAYMENT_INTENT_MISMATCH", "Stripe answered for another payment intent id");
     return pi;
   }
 
@@ -182,6 +186,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     if (pi.dispute && chargebackStatus(pi.dispute.status, pi) !== 2) throw new Refusal("CHARGE_DISPUTED", "the charge has an open or lost dispute");
     const r = await receivable(id);
     if (r.state === RECEIVABLE_NONE) throw new Refusal("NO_RECEIVABLE", "no receivable exists for this hold");
+    if (!SETTLEABLE_STATES.has(r.state)) throw new Refusal("NOT_FINANCED", "the receivable is not financed, overdue or defaulted");
     // The capture rides on the attested hold, so it is covered by the hold's checks and caps.
     let h;
     try {

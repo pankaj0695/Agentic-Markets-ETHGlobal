@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import type { PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
-import { liveReceivables, liveVerdicts } from "./chain.js";
+import { liveHolds, liveReceivables, liveVerdicts } from "./chain.js";
 import { liveStripeReader } from "./stripeReader.js";
 
 const intent = (over: Record<string, unknown> = {}) => ({
@@ -103,5 +103,13 @@ describe("live chain readers", () => {
       disputed: true,
     });
     expect(readContract).toHaveBeenCalledWith(expect.objectContaining({ address: "0x5555555555555555555555555555555555555555", functionName: "isDisputed", args: [id] }));
+  });
+});
+
+describe("liveHolds", () => {
+  it("maps HoldAttestor.holdOf's seven values, void_ last", async () => {
+    const readContract = async () => ["0x1111111111111111111111111111111111111111", `0x${"01".repeat(32)}`, `0x${"02".repeat(32)}`, 5n, 9n, false, true];
+    const out = await liveHolds({ readContract } as unknown as PublicClient, "0x6000000000000000000000000000000000000006").hold(`0x${"cd".repeat(32)}`);
+    expect(out).toEqual({ operator: "0x1111111111111111111111111111111111111111", cardHash: `0x${"01".repeat(32)}`, holdHash: `0x${"02".repeat(32)}`, amount: 5n, holdExpiry: 9n, open: false, void_: true });
   });
 });
