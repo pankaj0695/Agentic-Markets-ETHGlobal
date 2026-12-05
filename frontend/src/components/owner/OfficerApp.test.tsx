@@ -60,6 +60,14 @@ describe("OfficerApp", () => {
     expect(await screen.findByText(/has not made any decisions yet/)).toBeInTheDocument();
     expect(await screen.findByText(/HTTP 502/)).toBeInTheDocument();
   });
+
+  it("does not report empty or loading data when the initial requests fail", async () => {
+    render(<OfficerApp deps={{ decisions: async () => { throw new Error("offline"); }, holds: async () => { throw new Error("offline"); }, intervalMs: 60_000 }} />);
+    expect(await screen.findByText(/Could not load everything/)).toBeInTheDocument();
+    expect(screen.queryByText("No facility is paused.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+  });
 });
 
 describe("describeAction", () => {

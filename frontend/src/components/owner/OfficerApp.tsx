@@ -151,13 +151,15 @@ function DecisionCard({ d }: { d: Decision }) {
 
 export function OfficerApp({ deps = defaultDeps }: { deps?: OfficerDeps }) {
   const [decisions, setDecisions] = useState<Decision[] | undefined>();
-  const [holds, setHolds] = useState<Hold[]>([]);
+  const [holds, setHolds] = useState<Hold[] | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [failed, setFailed] = useState({ decisions: false, holds: false });
 
   const load = useCallback(async () => {
     const [d, h] = await Promise.allSettled([deps.decisions(), deps.holds()]);
     if (d.status === "fulfilled") setDecisions(d.value);
     if (h.status === "fulfilled") setHolds(h.value);
+    setFailed({ decisions: d.status === "rejected", holds: h.status === "rejected" });
     const failed = [d, h].find((r): r is PromiseRejectedResult => r.status === "rejected");
     setError(failed ? message(failed.reason) : undefined);
   }, [deps]);
@@ -186,7 +188,9 @@ export function OfficerApp({ deps = defaultDeps }: { deps?: OfficerDeps }) {
 
       <section className={styles.card} aria-label="Paused facilities">
         <h2 className={styles.cardTitle}>Paused facilities</h2>
-        {holds.length === 0 ? (
+        {holds === undefined ? (
+          <p className={styles.muted}>{failed.holds ? "Unavailable" : "Loading…"}</p>
+        ) : holds.length === 0 ? (
           <p className={styles.muted}>No facility is paused.</p>
         ) : (
           <ul className={styles.list}>
@@ -219,7 +223,7 @@ export function OfficerApp({ deps = defaultDeps }: { deps?: OfficerDeps }) {
       <section className={styles.card} aria-label="Decisions">
         <h2 className={styles.cardTitle}>Decisions</h2>
         {decisions === undefined ? (
-          <p className={styles.muted}>Loading…</p>
+          <p className={styles.muted}>{failed.decisions ? "Unavailable" : "Loading…"}</p>
         ) : decisions.length === 0 ? (
           <p className={styles.muted}>Your Credit Officer has not made any decisions yet.</p>
         ) : (

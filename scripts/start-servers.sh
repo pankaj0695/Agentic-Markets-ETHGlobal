@@ -19,7 +19,7 @@ for port in 4020 4030; do
 done
 
 echo "building…"
-pnpm -s -r build
+pnpm -r build
 
 pids=()
 stop() {
@@ -47,14 +47,14 @@ wait_for() {
   done
 }
 
-run auth 36 env AUTH_DEMO_GRANT=true pnpm -s -F @casheth/auth start
+run auth 36 env AUTH_DEMO_GRANT=true pnpm -F @casheth/auth start
 wait_for http://127.0.0.1:4020/health "auth server"
 
 run mcp 35 env \
   AGENT_KEYS_IN_PROCESS=true \
   CASHETH_LLM_PROVIDER="${CASHETH_LLM_PROVIDER:-heuristic}" \
   MERCHANT_ORIGINS="${MERCHANT_ORIGINS:-$PAID_API_PAYEE=$PAID_API_ORIGIN}" \
-  pnpm -s -F @casheth/mcp start
+  pnpm -F @casheth/mcp start
 wait_for http://127.0.0.1:4030/health "MCP server"
 
 echo
