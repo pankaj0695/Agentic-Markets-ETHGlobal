@@ -55,6 +55,14 @@ export type PublicJob = {
   holdVoided?: { tx?: string };
 };
 
+/** `GET /audit/jobs/:id`: the public view, with no brief, deliverable or token. Governed fields are as in `PublicJob`. */
+export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "evaluation" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover"> & {
+  txs?: Record<string, string>;
+};
+
+/** `GET /audit/stack`: the governed card stack's contract addresses. */
+export type CardStack = { chainId: number } & Record<string, string | number>;
+
 export type CreatedJob = { jobId: string; token: string; checkoutUrl: string };
 
 /** A non-2xx answer: `code` is the server's `error`, `message` its `message`. */
@@ -68,6 +76,28 @@ export class CardApiError extends Error {
     this.name = "CardApiError";
   }
 }
+
+export type DisputeErrorKind = "already_disputed" | "window_closed" | "unavailable" | "not_governed" | "other";
+
+/** A failed `POST /jobs/:id/dispute`: `kind` says why, `message` is worded for the customer. */
+export class DisputeError extends CardApiError {
+  constructor(
+    readonly kind: DisputeErrorKind,
+    code: string,
+    message: string,
+    status: number,
+  ) {
+    super(code, message, status);
+    this.name = "DisputeError";
+  }
+}
+
+const DISPUTE_WORDS: Record<string, [DisputeErrorKind, string]> = {
+  ALREADY_DISPUTED: ["already_disputed", "This result has already been disputed. The arbiters are looking at it, so there is nothing more to do."],
+  DISPUTE_WINDOW_CLOSED: ["window_closed", "The dispute window has closed, so the result can no longer be disputed."],
+  DISPUTE_UNAVAILABLE: ["unavailable", "Disputes cannot be filed right now. Please try again in a minute."],
+  NOT_GOVERNED: ["not_governed", "Disputes are not available for this job."],
+};
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${CARD_URL}${path}`, { cache: "no-store", ...init });
@@ -100,3 +130,27 @@ export const getJob = (id: string, token: string): Promise<PublicJob> =>
 
 export const acceptJob = (id: string, token: string, rating: number | null): Promise<PublicJob> =>
   call<PublicJob>(`/jobs/${encodeURIComponent(id)}/accept`, { method: "POST", headers: { ...jsonHeaders, ...auth(token) }, body: JSON.stringify({ rating }) });
+
+/** Disputes a passed job's verdict while its dispute window is open. */
+export async function disputeJob(id: string, token: string): Promise<PublicJob> {
+  try {
+    return await call<PublicJob>(`/jobs/${encodeURIComponent(id)}/dispute`, { method: "POST", headers: auth(token) });
+  } catch (e) {
+    if (!(e instanceof CardApiError) || e instanceof DisputeError) throw e;
+    const words = DISPUTE_WORDS[e.code];
+    throw new DisputeError(words?.[0] ?? "other", e.code, words?.[1] ?? e.message, e.status);
+  }
+}
+
+/** The public record of a job; needs no token. */
+export const getAudit = (id: string): Promise<AuditJob> => call<AuditJob>(`/audit/jobs/${encodeURIComponent(id)}`);
+
+/** The card stack's contract addresses, or null when the service is not in governed mode (404). */
+export async function getStack(): Promise<CardStack | null> {
+  try {
+    return await call<CardStack>("/audit/stack");
+  } catch (e) {
+    if (e instanceof CardApiError && e.status === 404) return null;
+    throw e;
+  }
+}

@@ -33,6 +33,30 @@ export function stateLabel(state: JobState): string {
   return LABELS[state] ?? "Working on it";
 }
 
+/** USDC base units (6 decimals, a string) as dollars with 2 to 6 decimals: "4023671" becomes "$4.023671". */
+export function usdc(base: string): string {
+  if (!/^\d+$/.test(base)) return base;
+  const n = BigInt(base);
+  const million = BigInt(1000000);
+  const whole = (n / million).toLocaleString("en-US");
+  const frac = (n % million).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `$${whole}.${frac}`;
+}
+
+export const hashscanTx = (hash: string): string => `https://hashscan.io/testnet/transaction/${hash}`;
+export const hashscanContract = (address: string): string => `https://hashscan.io/testnet/contract/${address}`;
+
+/** Time from now to until (both unix seconds) in two units at most, or null once it has passed. */
+export function timeLeft(until: number, now: number): string | null {
+  const s = Math.floor(until - now);
+  if (s <= 0) return null;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h} h ${m} min`;
+  if (m > 0) return `${m} min ${s % 60} s`;
+  return `${s} s`;
+}
+
 /** Tip choices: none, then 10%, 20% and 30% of the price, in whole cents. */
 export function tipOptions(priceCents: number): number[] {
   return [0, 10, 20, 30].map((pct) => Math.floor((priceCents * pct) / 100));
