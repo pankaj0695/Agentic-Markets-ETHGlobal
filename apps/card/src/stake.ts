@@ -153,7 +153,7 @@ export function stakeRefusal(p: StakePosition, minLock: bigint, allowanceNeeded?
 export function promisedRefusal(
   p: StakePosition,
   minLock: bigint,
-  o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint; pendingFreezes?: bigint[]; requiredFree?: bigint },
+  o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint; pendingFreezes?: bigint[]; requiredFree?: bigint; lockBufferBps?: bigint },
 ): StakeRefusal | undefined {
   let free = p.free;
   const take = (x: bigint) => {
@@ -162,7 +162,9 @@ export function promisedRefusal(
   if (p.withdrawRequest) take(p.withdrawRequest.amount);
   // A chargeback recorded but not yet opened on chain will freeze up to its claim.
   for (const claim of o.pendingFreezes ?? []) take(claim);
-  for (const funded of o.pendingLocks) take(funded < free ? funded : free);
+  // Financing-only mode: the vault locks each coming advance with its buffer.
+  const buffered = (x: bigint) => (o.lockBufferBps !== undefined ? x + (x * o.lockBufferBps) / 10_000n : x);
+  for (const funded of o.pendingLocks) take(buffered(funded) < free ? buffered(funded) : free);
   const refusal = stakeRefusal({ ...p, free, locks: p.locks + o.pendingLocks.length }, minLock, o.openAdvances + o.advance);
   if (refusal === "OPERATOR_HAS_DEBT" || refusal === "OPERATOR_RECAPTURE_NOT_APPROVED") return refusal;
   // Financing-only mode: the operator's free stake must back the largest advance plus the vault's lock buffer.

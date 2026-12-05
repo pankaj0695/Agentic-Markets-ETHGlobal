@@ -159,6 +159,8 @@ export type Job = {
   rejected?: { at: number };
   /** Financing-only mode: the attested capture noted on the SettlementVault while the float could not settle it (shields the stake). */
   captureNoted?: { tx?: Hex };
+  /** Financing-only mode: failed `noteCapture` attempts (it stops after `CAPTURE_NOTE_ATTEMPTS`). */
+  captureNoteFailures?: number;
   /** The SettlementVault settlement of the captured charge and its `Settled` split (USDC base units), or `covered` when a cover had paid the lenders first. */
   settlement?: { tx?: Hex; split?: Record<"priceUsdc" | "tipUsdc" | "toLenders" | "feeKept" | "lenderTip" | "reserveIn", string>; covered?: boolean };
   /** Write-ahead: the signed settle transaction, stored before it is broadcast. */

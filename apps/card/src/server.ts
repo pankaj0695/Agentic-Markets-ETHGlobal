@@ -127,6 +127,8 @@ export function createCardApp(d: CardAppDeps): express.Express {
   const operatorJobsLimit = rateLimit(new TokenBucket(OPERATOR_JOBS_RATE_PER_MIN, now));
   // Its own bucket: each call reads the chain, and wrong tokens spend it too.
   const disputeLimit = rateLimit(new TokenBucket(DISPUTE_RATE_PER_MIN, now));
+  // Financing-only mode's reject: its own bucket, as the dispute route has (each one reads and may write the chain).
+  const rejectLimit = rateLimit(new TokenBucket(DISPUTE_RATE_PER_MIN, now));
   const createKeyDigests = d.config.createKeys?.map(sha256);
   const adminDigest = d.config.adminToken ? sha256(d.config.adminToken) : undefined;
 
@@ -303,6 +305,7 @@ export function createCardApp(d: CardAppDeps): express.Express {
   // Financing-only mode: the customer rejects a passed job (the hold is cancelled and the operator's stake covers).
   app.post(
     "/jobs/:id/reject",
+    rejectLimit,
     customer,
     wrap(async (req, res) => {
       res.json(await d.service.reject(String(req.params.id)));

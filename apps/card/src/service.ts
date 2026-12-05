@@ -13,6 +13,7 @@ import {
   isJobTerminal,
   nextJobState,
   splitTip,
+  MAX_ADVANCE_BPS,
   type JobEvent,
   type JobState,
 } from "@casheth/engine";
@@ -333,6 +334,8 @@ export class JobService {
   private readonly sellerHeldBy = new Map<string, string>();
   /** The job the sweep is running now: its steps never wait for a seller's turn (see `withSeller`). */
   private sweeping: string | undefined;
+  /** Counts job creations, so each creation's seller turn has its own holder id (`withSeller` re-entry is by id). */
+  private creations = 0;
   /** How many sweeps in a row left each job for its seller's busy turn (in memory). */
   private readonly sellerSkips = new Map<string, number>();
 
@@ -386,16 +389,6 @@ export class JobService {
       }
       if (refusal) throw new JobError(refusal, 409, `the agent's operator cannot take a job now: ${refusal}`);
     }
-    if (this.gov?.financingOnly) {
-      let under: StakeRefusal | undefined;
-      try {
-        under = await this.gov.underStaked(seller, centsToUsdc(BigInt(agent.priceCents)));
-      } catch (err) {
-        this.d.log?.("card job: stake position read failed", { agentId: agent.id, error: errorMessage(err) });
-        throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
-      }
-      if (under) throw new JobError(under, 409, "the agent's operator has too little free stake to back this job's advance");
-    }
     if (this.gov) {
       try {
         await this.gov.requireOpen();
@@ -406,7 +399,38 @@ export class JobService {
       }
     }
 
-    // No await from here until the job is stored: the unpaid count sees every other creation.
+    const gov = this.gov;
+    // Financing-only mode: the stake check and the job's first write run in the seller's turn, so a job created at the
+    // same moment counts this one's coming lock.
+    const job = gov?.financingOnly
+      ? await this.withSeller({ id: `create:${++this.creations}`, seller } as Job, async () => {
+          let under: StakeRefusal | undefined;
+          try {
+            under = await gov.underStaked(seller, centsToUsdc(BigInt(agent.priceCents)));
+          } catch (err) {
+            this.d.log?.("card job: stake position read failed", { agentId: agent.id, error: errorMessage(err) });
+            throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
+          }
+          if (under) throw new JobError(under, 409, "the agent's operator has too little free stake to back this job's advance");
+          return this.storeNewJob(agent, seller, brief, i);
+        })
+      : this.storeNewJob(agent, seller, brief, i);
+    const base = this.d.config.publicUrl.replace(/\/+$/, "");
+    const checkout = await this.d.stripe.createCheckout({
+      jobId: job.id,
+      amountCents: agent.priceCents + i.maxTipCents,
+      description: `${agent.name} job ${job.id}`,
+      successUrl: `${base}/hire/${job.id}?token=${job.token}`,
+      cancelUrl: `${base}/hire?cancelled=${job.id}`,
+    });
+    const stored = this.d.store.get(job.id)!;
+    stored.checkoutSessionId = checkout.sessionId;
+    this.d.store.put(stored);
+    return { jobId: job.id, token: job.token, checkoutUrl: checkout.url };
+  }
+
+  /** A new job's first write (no await, so the unpaid count sees every other creation); returns its id and the customer token. */
+  private storeNewJob(agent: AgentOffer, seller: Address, brief: string, i: { maxTipCents: number; client?: string }): { id: string; token: string } {
     const clientRef = i.client ? sha256(i.client).toString("hex") : undefined;
     if (clientRef && this.d.store.countRequestedByClient(clientRef) >= this.d.config.maxUnpaidPerClient) {
       throw new JobError("TOO_MANY_UNPAID", 429, `at most ${this.d.config.maxUnpaidPerClient} unpaid jobs per client; pay or wait for one to expire`);
@@ -432,17 +456,7 @@ export class JobService {
       history: [{ at: now, event: "created" }],
     };
     this.d.store.put(job);
-    const base = this.d.config.publicUrl.replace(/\/+$/, "");
-    const checkout = await this.d.stripe.createCheckout({
-      jobId: id,
-      amountCents: agent.priceCents + i.maxTipCents,
-      description: `${agent.name} job ${id}`,
-      successUrl: `${base}/hire/${id}?token=${token}`,
-      cancelUrl: `${base}/hire?cancelled=${id}`,
-    });
-    job.checkoutSessionId = checkout.sessionId;
-    this.d.store.put(job);
-    return { jobId: id, token, checkoutUrl: checkout.url };
+    return { id, token };
   }
 
   /**
@@ -772,7 +786,9 @@ export class JobService {
     if (!this.gov?.financingOnly) throw new JobError("VERDICTS_ON", 404, "rejection exists in financing-only mode only; this stack judges deliveries");
     await this.serial(jobId, async () => {
       const job = this.load(jobId);
+      if (job.failure === "CUSTOMER_REJECTED") return; // a repeated reject: the job's view, as for the first
       if (job.state !== "passed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
+      if (job.acceptBy !== undefined && this.d.now() > job.acceptBy) throw new JobError("ACCEPT_WINDOW_CLOSED", 409, "the accept window has closed: the job counts as accepted");
       this.advance(job, "customerRejected", { failure: "CUSTOMER_REJECTED", rejected: { at: this.d.now() } });
       await this.failurePath(job);
     });
@@ -1971,6 +1987,11 @@ export class JobService {
       if (j.chargebackDue && !j.chargeback) pendingFreezes.push(BigInt(j.capturedCents ?? j.priceCents + j.maxTipCents) * 10_000n);
       if (j.state === "settled" || j.state === "covered" || j.state === "cancelled") continue;
       if (!j.receivableId) {
+        // Financing-only mode: a job not financed yet will take up to the largest advance.
+        if (!j.financeUnconfirmed && this.gov?.financingOnly && (j.state === "requested" || j.state === "held")) {
+          pendingLocks.push((centsToUsdc(BigInt(j.priceCents)) * BigInt(MAX_ADVANCE_BPS)) / 10_000n);
+          continue;
+        }
         if (!j.financeUnconfirmed) continue;
         const price = centsToUsdc(BigInt(j.priceCents));
         openAdvances += price;

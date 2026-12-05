@@ -67,6 +67,8 @@ export const CLOCK_MARGIN_SEC = 30;
 export const SIGNER_TIME_REUSE_SEC = 240;
 /** An open chargeback (its close may be missed) or an inquiry (it may escalate) is looked at again this often. */
 export const CHARGEBACK_RECHECK_SEC = 12 * 3_600;
+/** Financing-only mode: `noteCapture` is tried at most this many times per job. */
+export const CAPTURE_NOTE_ATTEMPTS = 5;
 /** An inquiry is no longer looked at this long after its job was created (card networks allow disputes for about 120 days). */
 export const CHARGEBACK_HORIZON_SEC = 120 * 86_400;
 /** The attestors disagreeing with the service's stable read of a dispute this long stops the per-sweep retries. */
@@ -279,9 +281,9 @@ export class GovernedFlow {
   }
 
   /** Financing-only mode: the free stake a job of this price needs (the largest advance plus the lock buffer). */
-  private stakeNeed(priceUsdc: bigint): { requiredFree?: bigint } {
+  private stakeNeed(priceUsdc: bigint): { requiredFree?: bigint; lockBufferBps?: bigint } {
     const f = this.g.financingOnly;
-    return f ? { requiredFree: requiredStake(priceUsdc, BigInt(MAX_ADVANCE_BPS), f.lockBufferBps) } : {};
+    return f ? { requiredFree: requiredStake(priceUsdc, BigInt(MAX_ADVANCE_BPS), f.lockBufferBps), lockBufferBps: f.lockBufferBps } : {};
   }
 
   /** Financing-only mode, at creation: `OPERATOR_UNDER_STAKED` when the seller's free stake, after what its other jobs need, cannot back this price. */
@@ -623,13 +625,17 @@ export class GovernedFlow {
    */
   private async noteCapture(job: Job, capture: Capture, sigs: readonly Hex[]): Promise<void> {
     const port = this.g.settlement;
-    if (!this.g.financingOnly || job.captureNoted || !port.noteCapture) return;
+    if (!this.g.financingOnly || job.captureNoted || !port.noteCapture || (job.captureNoteFailures ?? 0) >= CAPTURE_NOTE_ATTEMPTS) return;
     try {
       const { txHash } = await port.noteCapture(capture, sigs);
       job.captureNoted = txHash ? { tx: txHash } : {};
       this.note(job, "capture_noted", { receivableId: job.receivableId, ...(txHash ? { txHash } : {}) }, txHash ? undefined : "found on chain");
     } catch (err) {
-      this.h.log("card job: noting the capture on the SettlementVault failed; tried again with the next settlement attempt", { jobId: job.id, error: err instanceof Error ? err.message : String(err) });
+      job.captureNoteFailures = (job.captureNoteFailures ?? 0) + 1;
+      this.h.put(job);
+      this.h.log("card job: noting the capture on the SettlementVault failed", { jobId: job.id, attempt: job.captureNoteFailures, error: err instanceof Error ? err.message : String(err) });
+      // After the last attempt: one audit line, and the settlement alone is retried from then on.
+      if (job.captureNoteFailures === CAPTURE_NOTE_ATTEMPTS) this.h.audit("capture_note_failed", job, { receivableId: job.receivableId, attempts: CAPTURE_NOTE_ATTEMPTS, reason: refusalName(err) ?? "unknown" });
     }
   }
 

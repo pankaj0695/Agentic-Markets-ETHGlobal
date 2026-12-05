@@ -121,3 +121,57 @@ describe("financing-only mode: the captured shield", () => {
     expect(res.body).toMatchObject({ verdictsRequired: false, lockBufferBps: "1000", withdrawHoldSec: 7 * DAY });
   });
 });
+
+describe("financing-only mode: review fixes (RB I1, I2, M1, M3, M4, M5)", () => {
+  it("two jobs created together for stake that backs one: the second is refused at creation (I1)", async () => {
+    const h = fin({ stake: 20_000_000n }); // backs one 17.6 USDC job
+    const results = await Promise.allSettled([
+      h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }),
+      h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: "OPERATOR_UNDER_STAKED", status: 409 });
+  });
+
+  it("an unfinanced job's coming lock counts with the lock buffer (M1)", async () => {
+    // 35 USDC: one job needs 17.6; a second is refused because the first's lock (16 x 1.1) leaves 17.4
+    const h = fin({ stake: 35_000_000n });
+    await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 });
+    await expectJobError(h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }), "OPERATOR_UNDER_STAKED", 409);
+  });
+
+  it("after acceptBy a reject is refused (ACCEPT_WINDOW_CLOSED): silence was already acceptance (I2)", async () => {
+    const h = fin();
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    h.clock.advance(3_600 + DAY + 1);
+    await expectJobError(h.service.reject(jobId), "ACCEPT_WINDOW_CLOSED", 409);
+  });
+
+  it("a repeated reject answers the job's view (idempotent), and the route is rate-limited (M3, M4)", async () => {
+    const h = fin();
+    const { jobId, token } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    const app = appOf(h);
+    expect((await request(app).post(`/jobs/${jobId}/reject`).set(bearer(token)).send({})).status).toBe(200);
+    const again = await request(app).post(`/jobs/${jobId}/reject`).set(bearer(token)).send({});
+    expect(again.status).toBe(200);
+    expect(again.body.failure).toBe("CUSTOMER_REJECTED");
+    for (let i = 0; i < 8; i++) await request(app).post(`/jobs/${jobId}/reject`).set(bearer(token)).send({});
+    expect((await request(app).post(`/jobs/${jobId}/reject`).set(bearer(token)).send({})).status).toBe(429);
+  });
+
+  it("noteCapture stops after 5 failures with one audit line (M5)", async () => {
+    const h = fin();
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    h.gov.refuse["SettlementVault.settle"] = { reason: "FLOAT_TOO_LOW", times: 99 };
+    h.gov.refuse["SettlementVault.noteCapture"] = { reason: "QUORUM_NOT_MET", times: 99 };
+    await h.service.accept(jobId, 5);
+    for (let i = 0; i < 7; i++) await h.service.sweep();
+    expect(h.gov.writes.filter((w) => w === "SettlementVault.noteCapture")).toHaveLength(5);
+    expect(audited(h, "capture_note_failed")).toHaveLength(1);
+    expect(job(h, jobId).state).toBe("captured");
+  });
+});
