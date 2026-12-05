@@ -36,7 +36,11 @@ export interface StripePort {
   }): Promise<{ sessionId: string; url: string }>;
   /** Throws `HoldNotCapturable` for a payment intent that is not `requires_capture`. */
   getHold(paymentIntentId: string): Promise<HoldDetails>;
-  /** A capture that already succeeded (its idempotency key may have expired after 24 h) returns the amount it captured. */
+  /**
+   * A capture that already succeeded (its idempotency key may have expired after 24 h) returns the amount it captured.
+   * A capture that fails because the hold is gone (cancelled, or expired, which Stripe records as cancelled) throws
+   * `HoldNotCapturable`.
+   */
   capture(paymentIntentId: string, amountCents: number, idempotencyKey: string): Promise<{ capturedCents: number }>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   /** Throws on a bad signature. */
@@ -114,6 +118,7 @@ export function liveStripe(o: { secretKey: string; webhookSecret: string; client
       } catch (err) {
         const pi = await stripe.paymentIntents.retrieve(paymentIntentId).catch(() => undefined);
         if (pi?.status === "succeeded") return { capturedCents: pi.amount_received };
+        if (pi?.status === "canceled") throw new HoldNotCapturable(paymentIntentId, pi.status);
         throw err;
       }
     },

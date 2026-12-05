@@ -942,6 +942,43 @@ describe("deliver, accept and the capture path", () => {
     ]);
   });
 
+  it("a capture that finds the hold cancelled or expired fails the accepted job as a lost hold and covers the lenders", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    h.stripe.holds.get(pi)!.status = "canceled"; // expired: Stripe cancelled the authorisation
+    const capture = vi.spyOn(h.stripe, "capture");
+    const j = await h.service.accept(jobId, 5);
+    expect(j).toMatchObject({ state: "covered", failure: "HOLD_LOST", rating: 5, cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "5000000" } });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "delivered", "evaluatedPass", "accepted", "holdLost", "released", "covered"]);
+    expect(j.capturedCents).toBeUndefined();
+    await h.service.sweep();
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(job(h, jobId).state).toBe("covered");
+  });
+
+  it("a capture left accepted by an outage takes the lost-hold path on the sweep once the hold is gone", async () => {
+    const h = setup();
+    vi.spyOn(h.stripe, "capture").mockRejectedValueOnce(new Error("stripe 500"));
+    const { jobId, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    expect((await h.service.accept(jobId, 5)).state).toBe("accepted");
+    h.stripe.holds.get(pi)!.status = "canceled";
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST" });
+  });
+
+  it("hold_canceled for an accepted job whose capture failed is a lost hold", async () => {
+    const h = setup();
+    vi.spyOn(h.stripe, "capture").mockRejectedValueOnce(new Error("stripe 500"));
+    const { jobId, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 5);
+    h.stripe.holds.get(pi)!.status = "canceled";
+    await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST" });
+  });
+
   it("two concurrent accept calls capture once", async () => {
     const h = setup();
     const capture = vi.spyOn(h.stripe, "capture");
@@ -1549,6 +1586,16 @@ describe("vault mode (a StakePort is wired)", () => {
       expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", count: 3 });
       expect(h.audits.filter((a) => a.type === "cover_unconfirmed")).toEqual([{ type: "cover_unconfirmed", jobId, at: T0, fields: { receivableId } }]);
     });
+  });
+
+  it("a capture that finds the hold lost is covered through the vault", async () => {
+    const h = setup({ vault: {} });
+    const { jobId, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    h.stripe.holds.get(pi)!.status = "canceled";
+    const j = await h.service.accept(jobId, 5);
+    expect(j).toMatchObject({ state: "covered", failure: "HOLD_LOST", cover: { owedUsdc: "8000000", fromStake: "8000000", lenderLoss: "0" } });
+    expect(h.stake.calls.some((c) => c.method === "cover")).toBe(true);
   });
 
   describe("settling releases the lock", () => {

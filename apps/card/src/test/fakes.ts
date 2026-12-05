@@ -66,6 +66,7 @@ export class FakeStripe implements StripePort {
     if (prior) return prior;
     const h = this.holds.get(paymentIntentId);
     if (!h) throw new Error(`no such payment intent ${paymentIntentId}`);
+    if (h.status === "canceled") throw new HoldNotCapturable(paymentIntentId, h.status);
     if (h.status !== "requires_capture") throw new Error(`payment intent ${paymentIntentId} is ${h.status}, not capturable`);
     if (amountCents > h.amountCents) throw new Error(`cannot capture ${amountCents} from a hold of ${h.amountCents}`);
     h.status = "captured";

@@ -134,6 +134,15 @@ describe("liveStripe", () => {
     await expect(stripe.capture("pi_1", 650, "k")).rejects.toThrow("card_declined");
   });
 
+  it("a capture that fails on a cancelled hold (cancelled, or expired and cancelled by Stripe) throws HoldNotCapturable", async () => {
+    const { client, stripe } = stubClient();
+    client.paymentIntents.capture.mockRejectedValue(new Error("This PaymentIntent could not be captured because it has a status of canceled"));
+    client.paymentIntents.retrieve.mockResolvedValue({ id: "pi_1", status: "canceled", amount_received: 0 });
+    const err = await stripe.capture("pi_1", 650, "k").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HoldNotCapturable);
+    expect(err).toMatchObject({ paymentIntentId: "pi_1", status: "canceled" });
+  });
+
   it("captures a partial amount with the idempotency key", async () => {
     const { client, stripe } = stubClient();
     client.paymentIntents.capture.mockResolvedValue({ amount_received: 650 });

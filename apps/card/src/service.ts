@@ -89,7 +89,7 @@ export type PublicJob = {
 };
 
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
-const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed"]);
+const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed", "accepted"]);
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 /** When a pending cover can no longer be mined (see `COVER_TX_EXPIRY_SEC`). */
@@ -621,7 +621,10 @@ export class JobService {
 
   // --- money paths (resumable; a failure is recorded in history and left for sweep) ---
 
-  /** accepted -> capture (idempotency key) -> captured -> repay the price, once -> settled -> tip. */
+  /**
+   * accepted -> capture (idempotency key) -> captured -> repay the price, once -> settled -> tip. A capture that finds
+   * the hold cancelled or expired fails the job as a lost hold, so the lenders are covered instead of retrying forever.
+   */
   private async capturePath(job: Job): Promise<void> {
     try {
       if (job.state === "accepted") {
@@ -631,8 +634,15 @@ export class JobService {
           verdict: job.evaluation!.verdict,
           rating: job.rating ?? null,
         });
-        const { capturedCents } = await this.d.stripe.capture(job.paymentIntentId!, Number(amount), `capture:${job.id}`);
-        this.advance(job, "captured", { capturedCents });
+        let captured: { capturedCents: number };
+        try {
+          captured = await this.d.stripe.capture(job.paymentIntentId!, Number(amount), `capture:${job.id}`);
+        } catch (err) {
+          if (!(err instanceof HoldNotCapturable)) throw err;
+          await this.fail(job, "holdLost", "HOLD_LOST", errorMessage(err));
+          return;
+        }
+        this.advance(job, "captured", { capturedCents: captured.capturedCents });
       }
       if (job.state === "captured" && !this.d.stake) {
         const { txHash } = await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1");
