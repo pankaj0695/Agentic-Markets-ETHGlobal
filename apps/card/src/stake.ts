@@ -148,12 +148,14 @@ export function stakeRefusal(p: StakePosition, minLock: bigint, allowanceNeeded?
  * `min(free, funded)`); those locks count against the lock limit; the allowance must cover the operator's open
  * advances (`openAdvances`, every funded job not yet settled or covered) plus this one (`advance`).
  */
-export function promisedRefusal(p: StakePosition, minLock: bigint, o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint }): StakeRefusal | undefined {
+export function promisedRefusal(p: StakePosition, minLock: bigint, o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint; pendingFreezes?: bigint[] }): StakeRefusal | undefined {
   let free = p.free;
   const take = (x: bigint) => {
     free = free > x ? free - x : 0n;
   };
   if (p.withdrawRequest) take(p.withdrawRequest.amount);
+  // A chargeback recorded but not yet opened on chain will freeze up to its claim.
+  for (const claim of o.pendingFreezes ?? []) take(claim);
   for (const funded of o.pendingLocks) take(funded < free ? funded : free);
   return stakeRefusal({ ...p, free, locks: p.locks + o.pendingLocks.length }, minLock, o.openAdvances + o.advance);
 }

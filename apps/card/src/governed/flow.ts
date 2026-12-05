@@ -116,7 +116,7 @@ export type FlowHost = {
    * What the job's seller's other jobs already need: the advances of its funded jobs still waiting for their first
    * lock (`pendingLocks`) and the sum of its open advances (funded, not yet settled or covered).
    */
-  promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint };
+  promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint; pendingFreezes: bigint[] };
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

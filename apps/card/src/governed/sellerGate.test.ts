@@ -88,6 +88,67 @@ describe("the guarantor's check, one job per seller at a time (S2 re-review N-1)
   });
 });
 
+describe("what the seller has already promised (S3 review M-1)", () => {
+  it("a sibling whose finance outcome is unknown is counted as needing a lock of its price", async () => {
+    const h = setup({ stake: 10_000_000n, allowance: 60_000_000n });
+    h.credit.financeErrors = 1; // the first job's finance answer is lost: it may be funded
+    const first = await hire(h);
+    expect(job(h, first.jobId)).toMatchObject({ state: "held", financeUnconfirmed: true });
+    const second = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 });
+    await h.service.onCardEvent(h.stripe.placeHold(second.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * 86_400, fingerprint: "fp_b" }));
+    await h.service.idle();
+    expect(job(h, second.jobId).receivableId).toBeUndefined();
+    expect(job(h, second.jobId).history.at(-1)!.detail).toMatch(/OPERATOR_NO_FREE_STAKE/);
+  });
+
+  it("a sibling's chargeback not yet frozen on chain is counted against free stake", async () => {
+    const h = setup({ stake: 10_000_000n, allowance: 60_000_000n });
+    const first = await hire(h);
+    await h.service.deliver(first.jobId, "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.");
+    await h.service.accept(first.jobId, 5);
+    h.stripe.holds.get(first.pi)!.dispute = { id: "dp_1", status: "needs_response", amountCents: 2_600 };
+    h.gov.quorumFails["/attest/chargeback"] = 99;
+    await h.service.onCardEvent({ id: "evt_dp", type: "dispute_opened", paymentIntentId: first.pi });
+    expect(job(h, first.jobId).chargebackDue).toBe(true);
+    const second = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 });
+    await h.service.onCardEvent(h.stripe.placeHold(second.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * 86_400, fingerprint: "fp_b" }));
+    await h.service.idle();
+    expect(job(h, second.jobId).receivableId).toBeUndefined();
+    expect(job(h, second.jobId).history.at(-1)!.detail).toMatch(/OPERATOR_NO_FREE_STAKE/);
+  });
+
+  it("the sweep does not wait on a seller whose turn is held by another path (S3 review M-2)", async () => {
+    const h = setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const position = h.stake.position.bind(h.stake);
+    let calls = 0;
+    let hang = false;
+    let reached!: () => void;
+    const stuck = new Promise<void>((r) => (reached = r));
+    h.stake.position = async (op) => {
+      // The webhook's own read passes; the guarantor's check in the background financing hangs.
+      if (hang && ++calls === 2) {
+        reached();
+        await gate;
+      }
+      return position(op);
+    };
+    const created = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 600 });
+    hang = true;
+    await h.service.onCardEvent(h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * 86_400, fingerprint: "fp_card_1" }));
+    await stuck;
+    // The background financing now holds the seller's turn, stuck in the guarantor's check.
+    let swept = false;
+    await Promise.race([h.service.sweep().then(() => (swept = true)), new Promise((r) => setTimeout(r, 200))]);
+    expect(swept).toBe(true);
+    hang = false;
+    release();
+    await h.service.idle();
+    expect(job(h, created.jobId).state).toBe("financed");
+  });
+});
+
 describe("an unwind after funding suspends the operator unless nothing it did explains it (N-1 step 4, N-2, N-3)", () => {
   it("stake lost after funding (no free stake for the lock) is unwound at the deadline and suspends the operator, naming the refusal", async () => {
     const h = setup({ stake: 10_000_000n });
@@ -102,17 +163,68 @@ describe("an unwind after funding suspends the operator unless nothing it did ex
     await expectJobError(h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }), "OPERATOR_SUSPENDED", 409);
   });
 
-  it("a refusal the operator has since fixed does not suspend it: the position is read again before suspending (N-2)", async () => {
+  it("a refusal the operator has since fixed: the last lock attempt at the deadline locks, and the vault covers from its stake (no unwind, no suspension)", async () => {
     const h = setup();
     h.credit.afterFund = () => h.stake.allowances.set(seller.toLowerCase(), 0n);
     const { jobId } = await hire(h);
     expect(job(h, jobId).lockRefusal).toBe("OPERATOR_RECAPTURE_NOT_APPROVED");
     h.clock.advance(3_601);
-    h.stake.allowances.set(seller.toLowerCase(), 20_000_000n); // restored after the last attempt
+    h.stake.allowances.set(seller.toLowerCase(), 20_000_000n); // restored before the deadline's attempt
     await h.service.sweep();
-    expect(job(h, jobId).state).toBe("covered");
-    expect(audited(h, "stake_unwound")).toHaveLength(1);
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", failure: "DEADLINE_PASSED", stakeLock: expect.any(Object) });
+    expect(j.cover?.fromGuarantor).toBeUndefined();
+    expect(audited(h, "stake_unwound")).toEqual([]);
     expect(audited(h, "operator_suspended")).toEqual([]);
+  });
+
+  it("restoring the allowance after the deadline's refused attempt does not dodge the suspension (S3 review I-1)", async () => {
+    const h = setup();
+    h.credit.afterFund = () => h.stake.allowances.set(seller.toLowerCase(), 0n);
+    const { jobId } = await hire(h);
+    h.clock.advance(3_601);
+    // The unwind's first pass fails after the deadline's decision (reading what is owed), so the operator can act.
+    const owed = h.credit.owed.bind(h.credit);
+    let failOnce = true;
+    h.credit.owed = async (id) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("router read failed");
+      }
+      return owed(id);
+    };
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    h.stake.allowances.set(seller.toLowerCase(), 20_000_000n);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromGuarantor: "8000000" } });
+    expect(audited(h, "operator_suspended")[0]!.fields).toMatchObject({ reason: "OPERATOR_RECAPTURE_NOT_APPROVED" });
+  });
+
+  it("one stale refusal, then only transport errors to the deadline: no suspension; refusals seen repeatedly: suspended", async () => {
+    const once = setup();
+    once.credit.afterFund = () => once.stake.allowances.set(seller.toLowerCase(), 0n);
+    const a = await hire(once);
+    once.stake.errors.lockOf = 99; // every later attempt fails before it reads the position
+    once.clock.advance(3_601);
+    await once.service.sweep();
+    expect(job(once, a.jobId).state).not.toBe("held");
+    once.stake.errors.lockOf = 0;
+    await once.service.sweep();
+    expect(job(once, a.jobId).state).toBe("covered");
+    expect(audited(once, "operator_suspended")).toEqual([]);
+
+    const twice = setup();
+    twice.credit.afterFund = () => twice.stake.allowances.set(seller.toLowerCase(), 0n);
+    const b = await hire(twice);
+    await twice.service.sweep(); // refused again
+    twice.stake.errors.lockOf = 99;
+    twice.clock.advance(3_601);
+    await twice.service.sweep();
+    twice.stake.errors.lockOf = 0;
+    await twice.service.sweep();
+    expect(job(twice, b.jobId).state).toBe("covered");
+    expect(audited(twice, "operator_suspended")[0]!.fields).toMatchObject({ reason: "OPERATOR_RECAPTURE_NOT_APPROVED" });
   });
 
   it("an attempt that failed for a transport error clears the earlier refusal (N-2)", async () => {

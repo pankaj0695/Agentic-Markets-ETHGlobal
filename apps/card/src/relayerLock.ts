@@ -6,9 +6,14 @@
  * transaction reached consensus, so the turn is held until the receipt.
  */
 /** A set of keyed turns: for each key, one `fn` at a time, in arrival order; a throw releases the turn. */
-export function keyedTurns(): <T>(key: string, fn: () => Promise<T>) => Promise<T> {
+export type KeyedTurns = (<T>(key: string, fn: () => Promise<T>) => Promise<T>) & {
+  /** Whether a turn for `key` is running or queued now. */
+  busy(key: string): boolean;
+};
+
+export function keyedTurns(): KeyedTurns {
   const tails = new Map<string, Promise<void>>();
-  return async <T,>(rawKey: string, fn: () => Promise<T>): Promise<T> => {
+  const turn = async <T,>(rawKey: string, fn: () => Promise<T>): Promise<T> => {
     const key = rawKey.toLowerCase();
     const before = tails.get(key) ?? Promise.resolve();
     let release!: () => void;
@@ -25,6 +30,7 @@ export function keyedTurns(): <T>(key: string, fn: () => Promise<T>) => Promise<
       if (tails.get(key) === tail) tails.delete(key);
     }
   };
+  return Object.assign(turn, { busy: (key: string) => tails.has(key.toLowerCase()) });
 }
 
 const signerTurn = keyedTurns();

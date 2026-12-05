@@ -267,6 +267,11 @@ describe("promisedRefusal (the guarantor's check, counting what the seller's oth
     expect(promisedRefusal(p, 1_000_000n, { ...none, pendingLocks: [5_000_000n, 4_500_000n] })).toBe("OPERATOR_NO_FREE_STAKE");
   });
 
+  it("a chargeback not yet frozen on chain is taken out of free stake up to its claim", () => {
+    expect(promisedRefusal(p, 1_000_000n, { ...none, pendingFreezes: [9_500_000n] })).toBe("OPERATOR_NO_FREE_STAKE");
+    expect(promisedRefusal(p, 1_000_000n, { ...none, pendingFreezes: [2_000_000n] })).toBeUndefined();
+  });
+
   it("a withdrawal request, pending or matured, is not free stake", () => {
     expect(promisedRefusal({ ...p, withdrawRequest: { amount: 9_500_000n, availableAt: 1n } }, 1_000_000n, none)).toBe("OPERATOR_NO_FREE_STAKE");
     expect(promisedRefusal({ ...p, withdrawRequest: { amount: 5_000_000n, availableAt: 1n } }, 1_000_000n, none)).toBeUndefined();

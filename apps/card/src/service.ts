@@ -254,11 +254,25 @@ export const WORKER_MAX_ATTEMPTS = 3;
 export const WORKER_RETRY_AFTER_SEC = 60;
 /**
  * Governed mode: lock refusals no operator causes (a guardian pause, a relay or mirror read that lags the funding).
- * An advance unwound after any other refusal suspends the operator, once a fresh read of its position still refuses
- * the lock: with the guarantor's check run one job per seller and counting what its other jobs need, an honest
- * operator no longer reaches a stake, lock-count or allowance refusal by concurrency alone.
+ * An advance unwound after any other refusal suspends the operator when the last lock attempt at the deadline was
+ * refused for it, or it was seen at least twice in the retry window: with the guarantor's check run one job per seller
+ * and counting what its other jobs need, an honest operator no longer reaches a stake, lock-count or allowance refusal
+ * by concurrency alone, and a single stale refusal (N-2) alone suspends nobody.
  */
 const UNWIND_EXEMPT_REFUSALS: ReadonlySet<string> = new Set(["EnforcedPause", "NOT_FINANCED", "NOT_ATTESTED", "LOCK_EXISTS"]);
+/** A non-exempt lock refusal seen this many times in the retry window suspends the operator at the unwind. */
+const REPEATED_REFUSALS = 2;
+/** The sweep publishes at most this many ledger entries to HCS per run, so a backfill never holds it for long. */
+export const LEDGER_PUBLISH_PER_SWEEP = 10;
+/** Job states whose sweep step may take the seller's turn (financing and locking, the failure path's cover). */
+const SELLER_TURN_STATES: ReadonlySet<JobState> = new Set(["held", "failed", "released"]);
+
+/** The refusal reason a failed lock carries (the service's read, or the vault's custom error), or undefined (transport). */
+function lockRefusalOf(err: unknown): string | undefined {
+  const reason = err instanceof StakeRefused ? err.code : err instanceof VaultRefused || err instanceof VaultReverted ? err.reason : undefined;
+  return reason?.replace(/\(.*$/, "");
+}
+
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -282,6 +296,8 @@ export class JobService {
    * job's check reads the position after the previous lock (in-process: nothing is held across a restart).
    */
   private readonly sellerTurn = keyedTurns();
+  /** Which job holds each seller's turn now, so that job's own nested steps (a failure path after a decline) run inside it. */
+  private readonly sellerHeldBy = new Map<string, string>();
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
@@ -457,6 +473,10 @@ export class JobService {
       const tipPending = !this.gov && listed.state === "settled" && !listed.tip;
       const governedPending = this.gov?.pending(listed) ?? false;
       if (!tipPending && !governedPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
+      // A job being worked on by another path (a webhook, a request), or whose step needs a seller turn held elsewhere,
+      // is left to that path and the next sweep: the sweep never waits on it.
+      if (this.queues.has(listed.id)) continue;
+      if (this.gov && this.sellerTurn.busy(listed.seller) && (SELLER_TURN_STATES.has(listed.state) || listed.chargebackDue)) continue;
       try {
         await this.serial(listed.id, () => this.resume(listed.id));
         await this.startWorker(listed.id);
@@ -546,7 +566,7 @@ export class JobService {
     }
     const hcs = this.d.hcs;
     if (!hcs) return;
-    for (const { entry, digest } of this.ledger.unpublished()) {
+    for (const { entry, digest } of this.ledger.unpublished().slice(0, LEDGER_PUBLISH_PER_SWEEP)) {
       try {
         this.ledger.markPublished(entry.entryId, await hcs.publish(ledgerHcsMessage(entry, digest, new Date(this.d.now() * 1000).toISOString())));
       } catch (err) {
@@ -813,7 +833,8 @@ export class JobService {
   /** Governed mode: records the job's chargeback on StakeVaultV2; a failure is recorded and retried by the sweep. */
   private async governedChargeback(job: Job): Promise<void> {
     try {
-      await this.gov!.chargeback(job);
+      // In the seller's turn: a frozen stake must never land between another job's guarantor check and its lock.
+      await this.withSeller(job, () => this.gov!.chargeback(job));
     } catch (err) {
       this.recordError(job, "chargeback", err);
     }
@@ -985,7 +1006,7 @@ export class JobService {
         return;
       }
     }
-    if (this.gov) return this.sellerTurn(job.seller, () => this.financeAndLock(job));
+    if (this.gov) return this.withSeller(job, () => this.financeAndLock(job));
     return this.financeAndLock(job);
   }
 
@@ -1070,12 +1091,63 @@ export class JobService {
     } catch {
       // read below as not found: the sweep tries again
     }
-    const reason = err instanceof StakeRefused ? err.code : err instanceof VaultRefused || err instanceof VaultReverted ? err.reason : undefined;
+    const reason = lockRefusalOf(err);
     // An attempt that failed for any other reason (a transport error) clears the last refusal: it may be stale.
-    if (reason) job.lockRefusal = reason.replace(/\(.*$/, "");
-    else delete job.lockRefusal;
+    if (reason) {
+      job.lockRefusal = reason;
+      if (!UNWIND_EXEMPT_REFUSALS.has(reason)) job.lockRefusals = { ...job.lockRefusals, [reason]: (job.lockRefusals?.[reason] ?? 0) + 1 };
+    } else delete job.lockRefusal;
     this.recordError(job, "stake lock", err);
     return false;
+  }
+
+  /**
+   * Governed mode, a funded job still `held` at its deadline: one last lock attempt while the hold is still open.
+   * Locked: true (the job becomes `financed`, then fails as financed and the vault covers from the stake). Refused:
+   * false, and the suspension the unwind will apply is decided now, on this attempt's refusal or a refusal seen
+   * repeatedly in the window, not on a read taken after the hold is gone (which the operator could time).
+   */
+  private async finalLock(job: Job): Promise<boolean> {
+    try {
+      await this.lockStake(job);
+    } catch (err) {
+      if (await this.lockFoundAfter(job, err)) {
+        this.advance(job, "financed");
+        return true;
+      }
+      const last = lockRefusalOf(err);
+      const suspendFor = last && !UNWIND_EXEMPT_REFUSALS.has(last) ? last : this.repeatedRefusal(job);
+      if (suspendFor) {
+        job.unwindSuspendFor = suspendFor;
+        this.d.store.put(job);
+      }
+      return false;
+    }
+    this.advance(job, "financed");
+    return true;
+  }
+
+  /** A non-exempt lock refusal seen at least `REPEATED_REFUSALS` times in the job's retry window, if any. */
+  private repeatedRefusal(job: Job): string | undefined {
+    return Object.entries(job.lockRefusals ?? {}).find(([, n]) => n >= REPEATED_REFUSALS)?.[0];
+  }
+
+  /**
+   * Runs `fn` in the job's seller's turn (governed mode): the guarantor's check, the funding and the first lock, the
+   * failure path's cover and the chargeback writes, one job per seller at a time. The job holding the turn runs its
+   * own nested steps inside it.
+   */
+  private withSeller<T>(job: Job, fn: () => Promise<T>): Promise<T> {
+    const key = job.seller.toLowerCase();
+    if (this.sellerHeldBy.get(key) === job.id) return fn();
+    return this.sellerTurn(key, async () => {
+      this.sellerHeldBy.set(key, job.id);
+      try {
+        return await fn();
+      } finally {
+        this.sellerHeldBy.delete(key);
+      }
+    });
   }
 
   /** Locks `min(free stake, funded)` (at least the vault's `minLock`) for the job's receivable; a lock already on chain is adopted. */
@@ -1379,7 +1451,8 @@ export class JobService {
       }
       if (job.state !== "released" || !job.receivableId) return;
       if (this.d.stake) {
-        if (await this.vaultCover(job)) this.advance(job, "covered");
+        // Governed mode: in the seller's turn, so a cover's effect on its stake never lands inside another job's check.
+        if (await (this.gov ? this.withSeller(job, () => this.vaultCover(job)) : this.vaultCover(job))) this.advance(job, "covered");
         if (voidError !== undefined) this.recordError(job, "hold void", voidError);
         return;
       }
@@ -1440,7 +1513,8 @@ export class JobService {
       } else {
         const owedUsdc = (await this.d.credit.owed(receivableId)).toString();
         const lockRefusal = job.lockRefusal;
-        const suspendFor = this.gov && lockRefusal && !UNWIND_EXEMPT_REFUSALS.has(lockRefusal) ? await this.unwindRefusal(job) : undefined;
+        // Decided at the deadline's last lock attempt (`finalLock`); on other paths (a lost hold), a refusal seen repeatedly.
+        const suspendFor = this.gov ? (job.unwindSuspendFor ?? this.repeatedRefusal(job)) : undefined;
         // Write-ahead: the unwind's audit line and suspension are kept with the cover, so a crash cannot lose them.
         job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: "0", fromGuarantor: owedUsdc };
         job.unwindPending = { ...(lockRefusal ? { lockRefusal } : {}), ...(suspendFor ? { suspendFor } : {}) };
@@ -1645,6 +1719,10 @@ export class JobService {
         // Vault mode: funded, but the stake lock never confirmed. Unwound like a refused lock (or covered through a
         // lock found on chain after all).
         if (this.d.stake && job.receivableId) {
+          if (this.gov && !job.stakeLock && (await this.withSeller(job, () => this.finalLock(job)))) {
+            await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
+            return;
+          }
           await this.fail(job, "financingFailed", "STAKE_LOCK_UNCONFIRMED");
           return;
         }
@@ -1699,17 +1777,6 @@ export class JobService {
 
   // --- governed mode ---
 
-  /**
-   * Governed mode: why the operator's position refuses a lock now (read fresh at the unwind, so a refusal it has since
-   * fixed does not suspend it), or undefined; a paused vault is nobody's doing. The allowance is held against the
-   * operator's open advances, this job's included.
-   */
-  private async unwindRefusal(job: Job): Promise<StakeRefusal | undefined> {
-    const stake = this.d.stake!;
-    if (await stake.paused?.()) return undefined;
-    return stakeRefusal(await stake.position(job.seller), stake.minLock, this.promised(job).openAdvances + BigInt(job.fundedUsdc ?? "0"));
-  }
-
   /** The unwind's `stake_unwound` audit line and, when due, the suspension (`unwindPending`, written with the cover). */
   private finishUnwind(job: Job): void {
     const pending = job.unwindPending!;
@@ -1736,19 +1803,29 @@ export class JobService {
 
   /**
    * What the seller's other jobs already need (`FlowHost.promised`): the advances of its funded jobs still `held`
-   * without a lock, and the sum of its open advances (funded, not settled, covered or cancelled).
+   * without a lock (and the price of a job whose finance outcome is unknown: it may be funded), the sum of its open
+   * advances (funded, not settled, covered or cancelled), and the claims of its chargebacks not yet frozen on chain.
    */
-  private promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint } {
+  private promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint; pendingFreezes: bigint[] } {
     const pendingLocks: bigint[] = [];
+    const pendingFreezes: bigint[] = [];
     let openAdvances = 0n;
     for (const j of this.d.store.list()) {
-      if (j.id === job.id || !j.receivableId || !sameAddress(j.seller, job.seller)) continue;
+      if (j.id === job.id || !sameAddress(j.seller, job.seller)) continue;
+      if (j.chargebackDue && !j.chargeback) pendingFreezes.push(BigInt(j.capturedCents ?? j.priceCents + j.maxTipCents) * 10_000n);
       if (j.state === "settled" || j.state === "covered" || j.state === "cancelled") continue;
+      if (!j.receivableId) {
+        if (!j.financeUnconfirmed) continue;
+        const price = centsToUsdc(BigInt(j.priceCents));
+        openAdvances += price;
+        pendingLocks.push(price);
+        continue;
+      }
       const funded = BigInt(j.fundedUsdc ?? "0");
       openAdvances += funded;
       if (j.state === "held" && !j.stakeLock) pendingLocks.push(funded);
     }
-    return { pendingLocks, openAdvances };
+    return { pendingLocks, openAdvances, pendingFreezes };
   }
 
   /**

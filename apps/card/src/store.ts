@@ -126,6 +126,10 @@ export type Job = {
    * (`suspendFor`, the refusal a fresh read confirmed) still to be written; cleared once both are.
    */
   unwindPending?: { lockRefusal?: string; suspendFor?: string };
+  /** Governed mode: how many times each non-exempt lock refusal was seen in the retry window. */
+  lockRefusals?: Record<string, number>;
+  /** Governed mode: the suspension the unwind applies, decided at the deadline's last lock attempt. */
+  unwindSuspendFor?: string;
   /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends (absent while unknown). */
   verdict?: { outcome: number; tx?: Hex; signers: Address[]; issuedAt: number; submittedAt: number; finalAt: number };
   /** The one `verdict_stale` audit line was written. */
