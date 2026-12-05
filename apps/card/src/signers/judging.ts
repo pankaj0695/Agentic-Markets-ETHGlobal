@@ -92,7 +92,8 @@ export type JudgedAnswer = { outcome: number; body: Record<string, unknown>; cod
 export type StoredAnswer = { outcome: number; body: Record<string, unknown> };
 
 /**
- * One decision per question (`key`): a stored decision with the same `terms` is answered again (`REPEATED`), through `resign` when given (the
+ * One decision per question (`key`), taken alone per key in this process (concurrent first requests share one judging
+ * run): a stored decision with the same `terms` is answered again (`REPEATED`), through `resign` when given (the
  * evaluator re-signs the stored outcome for the requested `issuedAt`), else as it was first sent; one with other terms
  * is `ALREADY_DECIDED`; with none, `decide` runs and its outcome and answer are stored. Refusals are not stored, so a
  * corrected request is decided afresh.
@@ -105,7 +106,7 @@ export function decideOnce(
   decide: () => Promise<StoredAnswer>,
   resign?: (stored: StoredAnswer) => Promise<StoredAnswer>,
 ): Promise<JudgedAnswer> {
-  return (async () => {
+  return store.exclusive(key, async () => {
     const already = () => new Refusal("ALREADY_DECIDED", "this signer already decided this question on another deliverable or spec");
     const answerOf = (r: Record<string, unknown>) => r as StoredAnswer;
     const stored = store.get(key);
@@ -119,7 +120,7 @@ export function decideOnce(
     if (kept.terms !== terms) throw already();
     const answer = answerOf(kept.response);
     return { ...answer, code: JSON.stringify(answer) === JSON.stringify(fresh) ? ("SIGNED" as const) : ("REPEATED" as const) };
-  })();
+  });
 }
 
 /** A decision's key, scoped to the chain and verifying contract it was signed for (a redeployed stack starts afresh). */

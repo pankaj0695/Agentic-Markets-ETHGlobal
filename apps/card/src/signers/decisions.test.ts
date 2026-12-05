@@ -28,4 +28,21 @@ describe("DecisionStore", () => {
     a.close();
     expect(DecisionStore.open(file).get("verdict:1")).toEqual({ terms: "t", response: { outcome: 2 }, at: 5 });
   });
+
+  it("runs requests for one key one after another, and other keys in parallel", async () => {
+    const s = DecisionStore.open(":memory:");
+    const trace: string[] = [];
+    const step = (name: string, ms: number) => async () => {
+      trace.push(`${name} start`);
+      await new Promise((r) => setTimeout(r, ms));
+      trace.push(`${name} end`);
+      return name;
+    };
+    const out = await Promise.all([s.exclusive("a", step("a1", 20)), s.exclusive("a", step("a2", 1)), s.exclusive("b", step("b1", 1))]);
+    expect(out).toEqual(["a1", "a2", "b1"]);
+    expect(trace.indexOf("a2 start")).toBeGreaterThan(trace.indexOf("a1 end"));
+    expect(trace.indexOf("b1 start")).toBeLessThan(trace.indexOf("a1 end"));
+    await expect(s.exclusive("a", async () => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
+    expect(await s.exclusive("a", async () => "after a failure")).toBe("after a failure");
+  });
 });

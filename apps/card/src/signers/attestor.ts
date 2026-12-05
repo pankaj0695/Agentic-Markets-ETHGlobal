@@ -147,38 +147,43 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
           const body = parseBody(schema, req.body);
           const holdHash = holdRef((body as { paymentIntentId: string }).paymentIntentId);
           const ids = { id: computeReceivableId(d.guarantor, holdHash), holdHash };
-          try {
-            const td = await decide(body, ids);
-            const message = td.message as Record<string, unknown>;
-            const key = path === "chargeback" ? `${path}:${ids.id}:${String(message.status)}` : `${path}:${ids.id}`;
-            const terms = termsOf(td, o.timeField);
-            const at = unixNow(now);
-            const stored = d.decisions.get(key);
-            if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
-            if (stored && at < stored.at + o.freshSec) {
-              log("attestor decision", { route: path, ...ids, code: "REPEATED" });
-              res.json(stored.response);
-              return;
-            }
-            const answer = { [name]: json(td.message), ...(await signCard(d.account, td)) };
-            if (stored) d.decisions.refresh(key, terms, answer, at);
-            else {
-              const kept = d.decisions.putIfAbsent(key, terms, answer, at);
-              if (kept.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
-              if (kept.at !== at || JSON.stringify(kept.response) !== JSON.stringify(answer)) {
-                log("attestor decision", { route: path, ...ids, code: "REPEATED" });
-                res.json(kept.response);
-                return;
-              }
-            }
-            log("attestor decision", { route: path, ...ids, code: "SIGNED" });
-            res.json(answer);
-          } catch (err) {
-            log("attestor decision", { route: path, ...ids, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
-            throw err;
-          }
+          // One request at a time per route and receivable in this process: the first decides, the others find it.
+          await d.decisions.exclusive(`${path}:${ids.id}`, () => handle(body, ids, res));
         }),
       );
+
+    async function handle(body: B, ids: { id: Hex; holdHash: Hex }, res: express.Response): Promise<void> {
+      try {
+        const td = await decide(body, ids);
+        const message = td.message as Record<string, unknown>;
+        const key = path === "chargeback" ? `${path}:${ids.id}:${String(message.status)}` : `${path}:${ids.id}`;
+        const terms = termsOf(td, o.timeField);
+        const at = unixNow(now);
+        const stored = d.decisions.get(key);
+        if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+        if (stored && at < stored.at + o.freshSec) {
+          log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+          res.json(stored.response);
+          return;
+        }
+        const answer = { [name]: json(td.message), ...(await signCard(d.account, td)) };
+        if (stored) d.decisions.refresh(key, terms, answer, at);
+        else {
+          const kept = d.decisions.putIfAbsent(key, terms, answer, at);
+          if (kept.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+          if (kept.at !== at || JSON.stringify(kept.response) !== JSON.stringify(answer)) {
+            log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+            res.json(kept.response);
+            return;
+          }
+        }
+        log("attestor decision", { route: path, ...ids, code: "SIGNED" });
+        res.json(answer);
+      } catch (err) {
+        log("attestor decision", { route: path, ...ids, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
+        throw err;
+      }
+    }
   }
 
   const hold = route("hold", "hold", HoldBody, { timeField: "deadline", freshSec: HOLD_DEADLINE_SEC - 60 }, async (b, { id, holdHash }) => {

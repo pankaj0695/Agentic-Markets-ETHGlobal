@@ -208,6 +208,14 @@ describe("POST /attest/hold", () => {
     expect(fresh.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 600 + 600) });
   });
 
+  it("concurrent requests for one hold are taken one at a time: every answer is the one stored", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const answers = await Promise.all(Array.from({ length: 5 }, () => h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })));
+    expect(new Set(answers.map((a) => JSON.stringify(a.body))).size).toBe(1);
+    expect(h.logs.filter((l) => l.fields?.code === "SIGNED")).toHaveLength(1);
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());

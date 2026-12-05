@@ -162,6 +162,21 @@ describe("POST /evaluate", () => {
     expect((await h.post("/evaluate", body({ issuedAt: T0 + 400 }))).body.verdict).toMatchObject({ outcome: 1, issuedAt: String(T0 + 400) });
   });
 
+  it("concurrent first requests for one receivable share one judging run", async () => {
+    let calls = 0;
+    const judge: JudgePort = {
+      judge: async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 20));
+        return { pass: calls % 2 === 1, score: 50, reason: "x" };
+      },
+    };
+    const h = setup("evaluator", judge);
+    const answers = await Promise.all(Array.from({ length: 6 }, () => h.post("/evaluate", body())));
+    expect(calls).toBe(1);
+    expect(new Set(answers.map((a) => JSON.stringify(a.body))).size).toBe(1);
+  });
+
   it("keeps its decisions across a restart (the same data file)", async () => {
     const decisions = DecisionStore.open(":memory:");
     const first = await setup("evaluator", undefined, decisions).post("/evaluate", body());

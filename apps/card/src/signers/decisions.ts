@@ -14,7 +14,25 @@ export type Decision = { terms: string; response: Record<string, unknown>; at: n
 type Row = { terms: string; response: string; at: number };
 
 export class DecisionStore {
+  /** The tail of each key's queue: requests for one question in this process run one after another. */
+  private readonly queues = new Map<string, Promise<unknown>>();
+
   private constructor(private readonly db: DatabaseSync) {}
+
+  /**
+   * Runs `fn` alone for `key` in this process: concurrent requests for one question wait for the one in front, so the
+   * first decides (one judging run) and the others find its decision stored.
+   */
+  exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.queues.set(key, tail);
+    void tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key);
+    });
+    return run;
+  }
 
   /** Opens (creating it and its directory when missing) the decision file; `:memory:` only for tests. */
   static open(file: string): DecisionStore {
