@@ -1,0 +1,124 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
+import { createPublicClient, getAddress, type Address } from "viem";
+import { describe, expect, it } from "vitest";
+import { rpcNode, testChain } from "../test/rpcNode.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack } from "./startup.js";
+
+const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
+const ROUTER = A(1), USDC = A(2), REGISTRY = A(3), RELAYER = A(4);
+const stack = { chainId: 296, attestors: A(10), evaluators: A(11), arbiters: A(12), holdAttestor: A(13), verdictRegistry: A(14), settlementVault: A(15), stakeVaultV2: A(16) };
+const members = [A(100), A(101), A(102)];
+
+function write(json: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), "card-stack-"));
+  const file = join(dir, "card-stack.json");
+  writeFileSync(file, typeof json === "string" ? json : JSON.stringify(json));
+  return file;
+}
+
+describe("loadGovernedStack", () => {
+  it("reads the deploy script's nested record (signer sets as attestorSet, ...)", () => {
+    const file = write({
+      chainId: 296,
+      addresses: { council: A(20), timelock: A(21), attestorSet: A(10), evaluatorSet: A(11), arbiterSet: A(12), holdAttestor: A(13), verdictRegistry: A(14), settlementVault: A(15), stakeVaultV2: A(16), repaymentRouter: ROUTER },
+      roles: { attestors: members, attestorThreshold: 2 },
+      parameters: { disputeWindow: 86_400 },
+      deployer: A(30),
+      deployedBlock: 7,
+    });
+    expect(loadGovernedStack(file)).toEqual({ ...stack, council: A(20), timelock: A(21) });
+  });
+
+  it("also reads the flat shape", () => {
+    expect(loadGovernedStack(write(stack))).toEqual(stack);
+  });
+
+  it("refuses a missing file, bad JSON and the {} placeholder", () => {
+    expect(() => loadGovernedStack("/no/such/card-stack.json")).toThrow(/does not exist/);
+    expect(() => loadGovernedStack(write("{"))).toThrow(/not valid JSON/);
+    expect(() => loadGovernedStack(write({}))).toThrow(/not a card stack record/);
+  });
+});
+
+function wiredNode(over: Partial<Record<string, Address | bigint>> = {}) {
+  const { node, transport } = rpcNode();
+  const v = (k: string, d: Address | bigint) => () => over[k] ?? d;
+  node.add(ROUTER, { abi: RepaymentRouterAbi, view: { USDC: v("routerUsdc", USDC), REGISTRY: v("routerRegistry", REGISTRY) } });
+  node.add(stack.holdAttestor, { abi: HoldAttestorAbi, view: { ATTESTORS: v("hAtt", stack.attestors), REGISTRY: v("hReg", REGISTRY) } });
+  node.add(stack.verdictRegistry, {
+    abi: VerdictRegistryAbi,
+    view: { EVALUATORS: v("vEval", stack.evaluators), ARBITERS: v("vArb", stack.arbiters), REGISTRY: v("vReg", REGISTRY), USDC: v("vUsdc", USDC), CUSTOMER_RELAY: v("vRelay", RELAYER), DISPUTE_BOND: v("bond", 1_000_000n) },
+  });
+  node.add(stack.settlementVault, { abi: SettlementVaultAbi, view: { ROUTER: v("sRouter", ROUTER), ATTESTORS: v("sAtt", stack.attestors), VERDICTS: v("sVer", stack.verdictRegistry), stakeVault: v("sStake", stack.stakeVaultV2) } });
+  node.add(stack.stakeVaultV2, {
+    abi: StakeVaultV2Abi,
+    view: {
+      ROUTER: v("kRouter", ROUTER),
+      HOLDS: v("kHolds", stack.holdAttestor),
+      ATTESTORS: v("kAtt", stack.attestors),
+      VERDICTS: v("kVer", stack.verdictRegistry),
+      SETTLEMENT: v("kSet", stack.settlementVault),
+      USDC: v("kUsdc", USDC),
+      controller: v("kController", RELAYER),
+      MIN_LOCK: v("minLock", 1_000_000n),
+    },
+  });
+  for (const set of [stack.attestors, stack.evaluators, stack.arbiters]) node.add(set, { abi: SignerSetAbi, view: { signers: () => members, threshold: () => (set === stack.arbiters ? 3 : 2) } });
+  return createPublicClient({ chain: testChain, transport });
+}
+
+describe("checkGovernedWiring", () => {
+  const expected = { router: ROUTER, usdc: USDC, relayer: RELAYER };
+
+  it("passes a stack wired to the live router, USDC, registry and the relayer, returning the sets, the minimum lock and the bond", async () => {
+    const out = await checkGovernedWiring(wiredNode(), stack, expected);
+    expect(out).toEqual({
+      sets: { attestors: { members, threshold: 2 }, evaluators: { members, threshold: 2 }, arbiters: { members, threshold: 3 } },
+      minLock: 1_000_000n,
+      disputeBond: 1_000_000n,
+      usdc: USDC,
+    });
+  });
+
+  it("refuses, naming every wrong cross-reference", async () => {
+    const err = await checkGovernedWiring(wiredNode({ kController: A(99), vRelay: A(98), sStake: A(97), hReg: A(96) }), stack, expected).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    const m = (err as Error).message;
+    expect(m).toMatch(/StakeVaultV2 controller\(\) .* is 0x0+63, expected 0x0+4/);
+    expect(m).toMatch(/VerdictRegistry CUSTOMER_RELAY\(\)/);
+    expect(m).toMatch(/SettlementVault stakeVault\(\)/);
+    expect(m).toMatch(/HoldAttestor REGISTRY\(\)/);
+  });
+
+  it("refuses a router on another USDC and a zero minimum lock", async () => {
+    await expect(checkGovernedWiring(wiredNode({ routerUsdc: A(77) }), stack, expected)).rejects.toThrow(/RepaymentRouter USDC\(\)/);
+    await expect(checkGovernedWiring(wiredNode({ minLock: 0n }), stack, expected)).rejects.toThrow(/MIN_LOCK\(\) is 0/);
+  });
+});
+
+describe("checkSigners", () => {
+  const sets = { attestors: { members, threshold: 2 }, evaluators: { members, threshold: 1 }, arbiters: { members, threshold: 1 } };
+  const ep = (url: string) => ({ url, token: "t".repeat(24) });
+  const health = (byUrl: Record<string, Address | "down">): typeof fetch =>
+    (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input).replace(/\/health$/, "");
+      expect((init?.headers as Record<string, string>).authorization).toBe(`Bearer ${"t".repeat(24)}`);
+      const s = byUrl[url];
+      if (s === "down" || s === undefined) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ ok: true, signer: s }));
+    }) as typeof fetch;
+
+  it("passes members, warns about a signer that is down and about too few answering for the threshold", async () => {
+    const out = await checkSigners({ attestors: [ep("http://a1"), ep("http://a2")], evaluators: [ep("http://e1")], arbiters: [ep("http://r1")] }, sets, health({ "http://a1": members[0]!, "http://a2": "down", "http://e1": members[1]!, "http://r1": members[2]! }));
+    expect(out.warnings).toEqual([expect.stringMatching(/attestors signer http:\/\/a2 does not answer/), expect.stringMatching(/only 1 attestors answer now for a threshold of 2/)]);
+  });
+
+  it("stops the start for a signer that is not a member", async () => {
+    await expect(checkSigners({ attestors: [ep("http://a1")], evaluators: [ep("http://e1")], arbiters: [ep("http://r1")] }, sets, health({ "http://a1": A(55), "http://e1": members[1]!, "http://r1": members[2]! }))).rejects.toThrow(
+      /attestors signer http:\/\/a1 signs as 0x0+37, which is not a member/,
+    );
+  });
+});

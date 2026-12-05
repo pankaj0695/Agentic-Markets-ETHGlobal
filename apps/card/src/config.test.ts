@@ -226,3 +226,57 @@ describe("loadCardConfig", () => {
     expect(loadCardConfig({ STRIPE_SECRET_KEY: "sk_live_abc", CARD_ALLOW_LIVE: "true" }).stripeSecretKey).toBe("sk_live_abc");
   });
 });
+
+describe("governed mode settings (CARD_STACK_FILE)", () => {
+  const tokenA = "a".repeat(24);
+  const tokenB = "b".repeat(30);
+  const full = {
+    CARD_STACK_FILE: "deployments/testnet/card-stack.json",
+    CARD_STAKE_CONTROLLER: "COORDINATOR",
+    CARD_ATTESTOR_URLS: `http://127.0.0.1:4061|${tokenA}, http://127.0.0.1:4071|${tokenB}`,
+    CARD_EVALUATOR_URLS: `http://127.0.0.1:4062|${tokenA}`,
+    CARD_ARBITER_URLS: `https://arb.example/|${tokenB}`,
+  };
+
+  it("reads the stack file and each set's url|token pairs", () => {
+    expect(loadCardConfig(full).governed).toEqual({
+      stackFile: "deployments/testnet/card-stack.json",
+      signers: {
+        attestors: [
+          { url: "http://127.0.0.1:4061", token: tokenA },
+          { url: "http://127.0.0.1:4071", token: tokenB },
+        ],
+        evaluators: [{ url: "http://127.0.0.1:4062", token: tokenA }],
+        arbiters: [{ url: "https://arb.example/", token: tokenB }],
+      },
+    });
+  });
+
+  it("is off without CARD_STACK_FILE", () => {
+    expect(loadCardConfig({}).governed).toBeUndefined();
+  });
+
+  it("refuses CARD_STACK_FILE with STAKE_VAULT_ADDRESS, and without the relayer", () => {
+    expect(() => loadCardConfig({ ...full, STAKE_VAULT_ADDRESS: seller })).toThrow(/CARD_STACK_FILE: .*STAKE_VAULT_ADDRESS/);
+    const { CARD_STAKE_CONTROLLER: _c, ...noRelayer } = full;
+    expect(() => loadCardConfig(noRelayer)).toThrow(/CARD_STAKE_CONTROLLER: is required/);
+  });
+
+  it("refuses a missing set, a malformed pair, a short token and a repeated URL, never echoing a token", () => {
+    const { CARD_ARBITER_URLS: _a, ...noArbiters } = full;
+    expect(() => loadCardConfig(noArbiters)).toThrow(/CARD_ARBITER_URLS: is required/);
+    expect(() => loadCardConfig({ ...full, CARD_EVALUATOR_URLS: "http://x" })).toThrow(/entry 1 is not url\|token/);
+    expect(() => loadCardConfig({ ...full, CARD_EVALUATOR_URLS: "ftp://x|" + tokenA })).toThrow(/http\(s\) URL/);
+    const short = "short-token";
+    const err = (() => {
+      try {
+        loadCardConfig({ ...full, CARD_EVALUATOR_URLS: `http://x|${short}` });
+      } catch (e) {
+        return e as Error;
+      }
+    })();
+    expect(err?.message).toMatch(/token is shorter than 24/);
+    expect(err?.message).not.toContain(short);
+    expect(() => loadCardConfig({ ...full, CARD_ATTESTOR_URLS: `http://x/|${tokenA},http://x|${tokenB}` })).toThrow(/names one URL twice/);
+  });
+});

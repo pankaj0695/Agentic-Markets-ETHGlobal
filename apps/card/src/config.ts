@@ -59,6 +59,11 @@ export type CardConfig = {
   operators: OperatorConfig[];
   /** `STAKE_VAULT_ADDRESS`: when set, operator stake, job locks and the loss cover are the on-chain `StakeVault`. */
   stakeVaultAddress?: Address;
+  /**
+   * Governed mode (`CARD_STACK_FILE`): the card stack record and the signer services of each set, as `url|token` pairs
+   * (`CARD_ATTESTOR_URLS`, `CARD_EVALUATOR_URLS`, `CARD_ARBITER_URLS`). Supersedes vault mode.
+   */
+  governed?: { stackFile: string; signers: Record<"attestors" | "evaluators" | "arbiters", { url: string; token: string }[]> };
   /** `CARD_CREATE_RATE_PER_MIN`: `POST /jobs` requests per client per minute (token bucket). */
   createRatePerMin: number;
   /** `CARD_MAX_UNPAID_PER_CLIENT`: jobs a client may have in `requested` (created, not paid) at once. */
@@ -188,6 +193,27 @@ function corsOrigins(raw: string): string[] {
   return origins;
 }
 
+/** `url|token,url|token`: each signer's base URL and its own bearer token (at least 24 characters, never echoed). */
+function signerList(env: Source, name: string): { url: string; token: string }[] {
+  const raw = opt(env, name);
+  if (!raw) return fail(name, "is required when CARD_STACK_FILE is set (a comma-separated list of url|token pairs)");
+  const out = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((pair, i) => {
+      const bar = pair.indexOf("|");
+      if (bar < 0) return fail(name, `entry ${i + 1} is not url|token`);
+      const url = pair.slice(0, bar).trim();
+      const token = pair.slice(bar + 1).trim();
+      if (!/^https?:\/\/[^\s|]+$/.test(url)) return fail(name, `entry ${i + 1} does not start with an http(s) URL`);
+      if (token.length < 24) return fail(name, `entry ${i + 1}'s token is shorter than 24 characters`);
+      return { url, token };
+    });
+  if (new Set(out.map((e) => e.url.replace(/\/+$/, ""))).size !== out.length) fail(name, "names one URL twice");
+  return out;
+}
+
 function positiveInt(env: Source, name: string, fallback: number): number {
   const raw = opt(env, name);
   if (raw === undefined) return fallback;
@@ -222,6 +248,12 @@ export function loadCardConfig(env: Source): CardConfig {
   }
   const stakeVaultAddress = opt(env, "STAKE_VAULT_ADDRESS");
   if (stakeVaultAddress && !/^0x[0-9a-fA-F]{40}$/.test(stakeVaultAddress)) fail("STAKE_VAULT_ADDRESS", "must be a 0x-prefixed 20-byte address");
+  const stackFile = opt(env, "CARD_STACK_FILE");
+  if (stackFile && stakeVaultAddress) fail("CARD_STACK_FILE", "and STAKE_VAULT_ADDRESS are both set: governed mode uses the stack's StakeVaultV2; unset STAKE_VAULT_ADDRESS");
+  if (stackFile && !opt(env, "CARD_STAKE_CONTROLLER")) fail("CARD_STAKE_CONTROLLER", "is required when CARD_STACK_FILE is set (the relayer account that signs every governed-mode transaction)");
+  const governed = stackFile
+    ? { stackFile, signers: { attestors: signerList(env, "CARD_ATTESTOR_URLS"), evaluators: signerList(env, "CARD_EVALUATOR_URLS"), arbiters: signerList(env, "CARD_ARBITER_URLS") } }
+    : undefined;
   const keys = createKeys(opt(env, "CARD_CREATE_KEYS"));
   const adminToken = opt(env, "CARD_ADMIN_TOKEN");
   if (adminToken !== undefined && adminToken.length < 32) fail("CARD_ADMIN_TOKEN", "must be at least 32 characters");
@@ -239,6 +271,7 @@ export function loadCardConfig(env: Source): CardConfig {
     agents: parseAgents(opt(env, "CARD_AGENTS"), operators, explicitOperators !== undefined, (opt(env, "CARD_WORKER") ?? "WORKER_RESEARCH").toUpperCase()),
     operators,
     ...(stakeVaultAddress ? { stakeVaultAddress: stakeVaultAddress as Address } : {}),
+    ...(governed ? { governed } : {}),
     createRatePerMin: positiveInt(env, "CARD_CREATE_RATE_PER_MIN", 6),
     maxUnpaidPerClient: positiveInt(env, "CARD_MAX_UNPAID_PER_CLIENT", 5),
     trustProxy: opt(env, "CARD_TRUST_PROXY") === "true",
