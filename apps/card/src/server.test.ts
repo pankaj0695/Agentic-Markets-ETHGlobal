@@ -499,6 +499,13 @@ describe("POST /jobs abuse limits", () => {
     expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "203.0.113.1").send(body)).status).toBe(429);
   });
 
+  it("with CARD_TRUST_PROXY trusts one hop only: a client-written left-most X-Forwarded-For entry is ignored", async () => {
+    const proxied = setup({ createRatePerMin: 1, trustProxy: true });
+    // The proxy appends the address it saw (203.0.113.1); the entries before it are the client's own and change freely.
+    expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "198.51.100.9, 203.0.113.1").send(body)).status).toBe(201);
+    expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "198.51.100.77, 203.0.113.1").send(body)).status).toBe(429);
+  });
+
   it("with CARD_CREATE_KEYS requires one of the keys as a bearer token", async () => {
     const keys = ["create-key-one-0123456789abcdef", "create-key-two-0123456789abcdef"];
     const h = setup({ createKeys: keys });
