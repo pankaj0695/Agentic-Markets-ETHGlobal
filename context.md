@@ -252,3 +252,4 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
 - 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
 - 2026-12-06: Lender strategy with a larger per-buyer cap shipped; accepted and rejected jobs run end to end on the financing-only stack; card events published to the Hedera audit topic; financing-only review fixes landed (779 service tests).
+- 2026-12-06: Run guide for other laptops (`docs/CARD_RUN.md`), portable helper scripts (`scripts/card-demo/`: attestors, card service, command-line job, status) and usage instructions in `CLAUDE.md`.
