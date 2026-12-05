@@ -17,7 +17,8 @@ import { HederaResponseCodes } from "../hedera/HederaResponseCodes.sol";
 ///         Operators (the receivables' sellers) bond USDC. The controller registers a card-backed job by locking
 ///         part of the seller's stake against its financed receivable; withdrawals wait `WITHDRAW_DELAY`. When a
 ///         job fails, `cover` pays the lenders through the `RepaymentRouter`: the seller's whole stake first, then
-///         the reserve up to `maxReservePerCover` per receivable, and whatever is left is the lenders' loss.
+///         the reserve up to `maxReservePerCover` per receivable and up to `maxDebtPerOperator` of unpaid debt per
+///         operator, and whatever is left is the lenders' loss.
 ///         What the reserve pays becomes the seller's debt: until a bond repays it, the seller can neither
 ///         withdraw nor take a new job.
 /// @dev Only registered jobs can be covered: a receivable the controller never locked cannot touch the reserve,
@@ -42,6 +43,8 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
     uint256 public immutable WITHDRAW_DELAY;
     /// @notice Smallest lock, in USDC base units.
     uint256 public immutable MIN_LOCK;
+    /// @notice Hard ceiling, fixed at deployment, for both `maxReservePerCover` and `maxDebtPerOperator`.
+    uint256 public immutable RESERVE_CAP_LIMIT;
 
     /// @notice A pending withdrawal: `amount` may be withdrawn from `availableAt` (zero when there is none).
     struct WithdrawRequest {
@@ -61,6 +64,9 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
     address public controller;
     /// @notice The most the reserve pays towards any one receivable, over all its covers.
     uint256 public maxReservePerCover;
+    /// @notice The most one operator may owe the reserve: a cover draws the reserve only up to the headroom
+    ///         `maxDebtPerOperator - debtOf(operator)`, whatever the number of the operator's registered jobs.
+    uint256 public maxDebtPerOperator;
 
     /// @notice USDC bonded for each operator, locked or not.
     mapping(address => uint256) public stakeOf;
@@ -83,6 +89,7 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
 
     event ControllerSet(address indexed previous, address indexed controller);
     event MaxReservePerCoverSet(uint256 previous, uint256 max);
+    event MaxDebtPerOperatorSet(uint256 previous, uint256 max);
     /// @notice `amount` of `payer`'s bond went to `operator`'s stake (after any debt was repaid).
     event Bonded(address indexed operator, address indexed payer, uint256 amount);
     event WithdrawRequested(address indexed operator, uint256 amount, uint256 availableAt);
@@ -134,6 +141,7 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
     error NOT_OVERDUE();
     error NOTHING_OWED();
     error NOTHING_TO_PAY();
+    error ABOVE_CAP_LIMIT(uint256 value, uint256 limit);
 
     modifier onlyController() {
         if (msg.sender != controller) revert NOT_CONTROLLER();
@@ -145,11 +153,15 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
     /// @param withdrawDelay_ Seconds between a withdrawal request and the withdrawal, within 1 to 30 days.
     /// @param minLock_ Smallest lock, in USDC base units.
     /// @param maxReservePerCover_ Initial cap on what the reserve pays towards one receivable.
+    /// @param maxDebtPerOperator_ Initial cap on what one operator may owe the reserve.
+    /// @param reserveCapLimit_ Hard ceiling for both caps, now and after any owner change.
     constructor(
         RepaymentRouter router_,
         uint256 withdrawDelay_,
         uint256 minLock_,
         uint256 maxReservePerCover_,
+        uint256 maxDebtPerOperator_,
+        uint256 reserveCapLimit_,
         address owner_
     ) Ownable(owner_) {
         if (address(router_) == address(0)) revert ZERO_ADDRESS();
@@ -162,7 +174,11 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
         REGISTRY = router_.REGISTRY();
         WITHDRAW_DELAY = withdrawDelay_;
         MIN_LOCK = minLock_;
+        RESERVE_CAP_LIMIT = reserveCapLimit_;
+        _checkCapLimit(maxReservePerCover_);
+        _checkCapLimit(maxDebtPerOperator_);
         maxReservePerCover = maxReservePerCover_;
+        maxDebtPerOperator = maxDebtPerOperator_;
 
         uint256 rc = IHRC719(address(USDC)).associate();
         // SUCCESS is the positive constant 22, so both casts are lossless (as in RepaymentRouter).
@@ -181,11 +197,22 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
         controller = controller_;
     }
 
-    /// @notice Sets the cap on what the reserve pays towards one receivable (zero: the reserve pays nothing).
+    /// @notice Sets the cap on what the reserve pays towards one receivable (zero: the reserve pays nothing), at
+    ///         most `RESERVE_CAP_LIMIT`.
     function setMaxReservePerCover(uint256 max) external onlyOwner {
+        _checkCapLimit(max);
         uint256 previous = maxReservePerCover;
         maxReservePerCover = max;
         emit MaxReservePerCoverSet(previous, max);
+    }
+
+    /// @notice Sets the cap on what one operator may owe the reserve (zero: the reserve pays nothing), at most
+    ///         `RESERVE_CAP_LIMIT`. Lowering it below an operator's debt only removes that operator's headroom.
+    function setMaxDebtPerOperator(uint256 max) external onlyOwner {
+        _checkCapLimit(max);
+        uint256 previous = maxDebtPerOperator;
+        maxDebtPerOperator = max;
+        emit MaxDebtPerOperatorSet(previous, max);
     }
 
     /// @notice Disabled: without an owner no controller could be appointed again, and stake locked on a
@@ -359,8 +386,9 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
 
     /// @return owed What the lenders of `id` are owed now (`ROUTER.lenderDue`).
     /// @return fromStake `min(owed, stakeOf(operator))`, zero when no job is registered for `id`.
-    /// @return fromReserve `min(owed - fromStake, reserve, maxReservePerCover - reserveUsedOf(id))`, zero when no
-    ///         job is registered for `id`.
+    /// @return fromReserve `min(owed - fromStake, reserve, maxReservePerCover - reserveUsedOf(id),
+    ///         maxDebtPerOperator - debtOf(operator))` (each difference saturating at zero), zero when no job is
+    ///         registered for `id`.
     /// @return lenderLoss `owed - fromStake - fromReserve`.
     function previewCover(bytes32 id)
         external
@@ -376,8 +404,8 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
     }
 
     /// @dev `lossWaterfall` in `packages/engine/src/jobPolicy.ts`, except that the reserve's part is also capped
-    ///      by what is left of `maxReservePerCover` for `id`; when that cap binds, the lenders' loss is larger
-    ///      than the engine's. `fromStake + fromReserve + lenderLoss == owed` always.
+    ///      by what is left of `maxReservePerCover` for `id` and of `maxDebtPerOperator` for the operator; when a
+    ///      cap binds, the lenders' loss is larger than the engine's. `fromStake + fromReserve + lenderLoss == owed` always.
     function _waterfall(bytes32 id, address operator)
         private
         view
@@ -387,10 +415,11 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
         uint256 stake = stakeOf[operator];
         fromStake = owed < stake ? owed : stake;
         uint256 rest = owed - fromStake;
-        uint256 used = reserveUsedOf[id];
-        uint256 capLeft = maxReservePerCover > used ? maxReservePerCover - used : 0;
         fromReserve = rest < reserve ? rest : reserve;
+        uint256 capLeft = _headroom(maxReservePerCover, reserveUsedOf[id]);
         if (capLeft < fromReserve) fromReserve = capLeft;
+        uint256 debtLeft = _headroom(maxDebtPerOperator, debtOf[operator]);
+        if (debtLeft < fromReserve) fromReserve = debtLeft;
         lenderLoss = rest - fromReserve;
     }
 
@@ -443,6 +472,17 @@ contract StakeVault is Ownable2Step, ReentrancyGuardTransient {
         delete _lockSlot[id];
     }
 
+    /// @dev `cap - used`, or zero once `used` reached `cap`.
+    function _headroom(uint256 cap, uint256 used) private pure returns (uint256) {
+        return cap > used ? cap - used : 0;
+    }
+
+    function _checkCapLimit(uint256 value) private view {
+        if (value > RESERVE_CAP_LIMIT) revert ABOVE_CAP_LIMIT(value, RESERVE_CAP_LIMIT);
+    }
+
+    /// @dev Defence in depth: a debtor has no stake (a bond repays the reserve first), so the free-stake and
+    ///      request checks would already refuse it; this names the reason.
     function _noDebt(address operator) private view {
         uint256 debt = debtOf[operator];
         if (debt != 0) revert HAS_DEBT(debt);

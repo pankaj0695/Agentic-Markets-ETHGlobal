@@ -18,6 +18,8 @@ abstract contract StakeVaultBase is CreditFacilityBase {
     uint256 internal constant DELAY = 7 days;
     uint256 internal constant MIN_LOCK = 100_000;
     uint256 internal constant MAX_RESERVE = 5_000_000;
+    uint256 internal constant MAX_DEBT = 10_000_000;
+    uint256 internal constant CAP_LIMIT = 100_000_000;
     uint256 internal constant DUE_A = 4_023_013;
     uint256 internal constant DUE_B = 2_013_972;
     uint256 internal constant LENDERS_DUE = 6_036_985;
@@ -51,7 +53,7 @@ abstract contract StakeVaultBase is CreditFacilityBase {
     // ------------------------------------------------------------------ helpers
 
     function _newVault(RepaymentRouter r, uint256 delay) internal returns (StakeVault) {
-        return new StakeVault(r, delay, MIN_LOCK, MAX_RESERVE, vaultOwner);
+        return new StakeVault(r, delay, MIN_LOCK, MAX_RESERVE, MAX_DEBT, CAP_LIMIT, vaultOwner);
     }
 
     function _fund(bytes32 rid) internal {
@@ -86,6 +88,11 @@ abstract contract StakeVaultBase is CreditFacilityBase {
     function _lock(bytes32 rid, address operator, uint256 amount) internal {
         vm.prank(controller);
         vault.lock(rid, operator, amount);
+    }
+
+    function _setMaxDebt(uint256 max) internal {
+        vm.prank(vaultOwner);
+        vault.setMaxDebtPerOperator(max);
     }
 
     function _setMaxReserve(uint256 max) internal {
@@ -128,6 +135,8 @@ contract StakeVaultTest is StakeVaultBase {
         assertEq(vault.MIN_LOCK(), MIN_LOCK);
         assertEq(vault.MAX_LOCKS_PER_OPERATOR(), 32);
         assertEq(vault.maxReservePerCover(), MAX_RESERVE);
+        assertEq(vault.maxDebtPerOperator(), MAX_DEBT);
+        assertEq(vault.RESERVE_CAP_LIMIT(), CAP_LIMIT);
         assertEq(vault.owner(), vaultOwner);
         assertEq(vault.controller(), controller);
 
@@ -156,9 +165,9 @@ contract StakeVaultTest is StakeVaultBase {
 
     function test_constructor_revertsZeroAddresses() public {
         vm.expectRevert(StakeVault.ZERO_ADDRESS.selector);
-        new StakeVault(RepaymentRouter(address(0)), DELAY, MIN_LOCK, MAX_RESERVE, vaultOwner);
+        new StakeVault(RepaymentRouter(address(0)), DELAY, MIN_LOCK, MAX_RESERVE, MAX_DEBT, CAP_LIMIT, vaultOwner);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0)));
-        new StakeVault(router, DELAY, MIN_LOCK, MAX_RESERVE, address(0));
+        new StakeVault(router, DELAY, MIN_LOCK, MAX_RESERVE, MAX_DEBT, CAP_LIMIT, address(0));
     }
 
     function test_setController_ownerOnly_emits_rejectsZero() public {
@@ -215,6 +224,36 @@ contract StakeVaultTest is StakeVaultBase {
         emit StakeVault.MaxReservePerCoverSet(MAX_RESERVE, 1_000_000);
         _setMaxReserve(1_000_000);
         assertEq(vault.maxReservePerCover(), 1_000_000);
+    }
+
+    function test_setMaxDebtPerOperator_ownerOnly_emits() public {
+        vm.prank(controller);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, controller));
+        vault.setMaxDebtPerOperator(1);
+
+        vm.expectEmit(false, false, false, true, address(vault));
+        emit StakeVault.MaxDebtPerOperatorSet(MAX_DEBT, 3_000_000);
+        _setMaxDebt(3_000_000);
+        assertEq(vault.maxDebtPerOperator(), 3_000_000);
+    }
+
+    /// @dev N4: neither cap can be raised past the immutable `RESERVE_CAP_LIMIT`, at deployment or later.
+    function test_reserveCaps_neverAboveTheHardLimit() public {
+        vm.startPrank(vaultOwner);
+        vault.setMaxReservePerCover(CAP_LIMIT);
+        vault.setMaxDebtPerOperator(CAP_LIMIT);
+        vm.expectRevert(abi.encodeWithSelector(StakeVault.ABOVE_CAP_LIMIT.selector, CAP_LIMIT + 1, CAP_LIMIT));
+        vault.setMaxReservePerCover(CAP_LIMIT + 1);
+        vm.expectRevert(abi.encodeWithSelector(StakeVault.ABOVE_CAP_LIMIT.selector, CAP_LIMIT + 1, CAP_LIMIT));
+        vault.setMaxDebtPerOperator(CAP_LIMIT + 1);
+        vm.stopPrank();
+        assertEq(vault.maxReservePerCover(), CAP_LIMIT);
+        assertEq(vault.maxDebtPerOperator(), CAP_LIMIT);
+
+        vm.expectRevert(abi.encodeWithSelector(StakeVault.ABOVE_CAP_LIMIT.selector, CAP_LIMIT + 1, CAP_LIMIT));
+        new StakeVault(router, DELAY, MIN_LOCK, CAP_LIMIT + 1, MAX_DEBT, CAP_LIMIT, vaultOwner);
+        vm.expectRevert(abi.encodeWithSelector(StakeVault.ABOVE_CAP_LIMIT.selector, CAP_LIMIT + 1, CAP_LIMIT));
+        new StakeVault(router, DELAY, MIN_LOCK, MAX_RESERVE, CAP_LIMIT + 1, CAP_LIMIT, vaultOwner);
     }
 
     // ------------------------------------------------------------------ stake: bond and withdraw
@@ -826,21 +865,35 @@ contract StakeVaultTest is StakeVaultBase {
         assertEq(facility.facilityInfo(id).status, STATUS_CLOSED);
     }
 
-    /// @dev A disputed facility is Frozen but the receivable stays Financed: only the controller can cover it.
-    function test_cover_disputedFacility_controllerOnly() public {
+    /// @dev A dispute freezes the facility but leaves the receivable Financed, so the public path stays closed
+    ///      until the receivable is marked Overdue, which a Frozen facility still allows. The controller may cover a
+    ///      disputed receivable at any time. A seller cannot block the public backstop by flagging a dispute.
+    function test_cover_disputedFacility_controllerAnytime_publicOnceOverdue() public {
         _fund(id);
+        bytes32 id2 = _job(keccak256("PO-1002"));
         _bond(payer, seller, 20_000_000);
         _lock(id, seller, 1_000_000);
-        vm.prank(seller);
+        _lock(id2, seller, 1_000_000);
+        vm.startPrank(seller);
         facility.flagDispute(id);
+        facility.flagDispute(id2);
+        vm.stopPrank();
         assertEq(facility.facilityInfo(id).status, STATUS_FROZEN);
 
-        vm.warp(uint256(dueDate) + 8 days);
+        vm.warp(uint256(dueDate) + 7 days - 1);
         vm.prank(stranger);
         vm.expectRevert(StakeVault.NOT_OVERDUE.selector);
         vault.cover(id);
 
         vm.prank(controller);
+        vault.cover(id2);
+        assertEq(uint8(registry.state(id2)), uint8(IReceivableRegistry.State.Repaid));
+        assertEq(facility.facilityInfo(id2).status, STATUS_CLOSED);
+
+        vm.warp(uint256(dueDate) + 7 days);
+        facility.markOverdue(id);
+        assertEq(uint8(registry.state(id)), uint8(IReceivableRegistry.State.Overdue));
+        vm.prank(stranger);
         vault.cover(id);
         assertEq(uint8(registry.state(id)), uint8(IReceivableRegistry.State.Repaid));
         assertEq(facility.facilityInfo(id).status, STATUS_CLOSED);
@@ -1014,15 +1067,123 @@ contract StakeVaultTest is StakeVaultBase {
         assertLt(used, 3_000_000, "cover gas at the lock cap");
     }
 
+    // ------------------------------------------------------------------ cover: per-operator reserve ceiling (N1)
+
+    /// @dev Re-review PoC 1: a seller already in debt draws the reserve again on its other registered jobs. With a
+    ///      per-receivable cap of 5 USDC and three jobs, the reserve used to pay 15 USDC against 0.3 USDC of stake;
+    ///      the per-operator ceiling (8 USDC here) now stops it at 8.
+    function test_poc_debtorDrawsReserveOnOtherJobs_stopsAtCeiling() public {
+        _fund(id);
+        bytes32 id2 = _job(keccak256("PO-1002"));
+        bytes32 id3 = _job(keccak256("PO-1003"));
+        _bond(payer, seller, 3 * MIN_LOCK);
+        _lock(id, seller, MIN_LOCK);
+        _lock(id2, seller, MIN_LOCK);
+        _lock(id3, seller, MIN_LOCK);
+        _fundReserve(50_000_000);
+        _setMaxDebt(8_000_000);
+
+        vm.warp(uint256(dueDate) + 7 days);
+        facility.markOverdue(id);
+        facility.markOverdue(id2);
+        facility.markOverdue(id3);
+
+        vm.prank(stranger);
+        vault.cover(id);
+        assertEq(vault.debtOf(seller), MAX_RESERVE, "first job: the per-receivable cap binds");
+
+        (,, uint256 fromReserve,) = vault.previewCover(id2);
+        assertEq(fromReserve, 8_000_000 - MAX_RESERVE, "second job: only the ceiling's headroom");
+        vm.prank(stranger);
+        vault.cover(id2);
+        assertEq(vault.debtOf(seller), 8_000_000);
+
+        vm.prank(stranger);
+        vm.expectRevert(StakeVault.NOTHING_TO_PAY.selector);
+        vault.cover(id3);
+
+        assertEq(vault.reserve(), 50_000_000 - 8_000_000, "the reserve paid exactly the ceiling for this seller");
+        _assertVaultSolvent(_ops(seller));
+    }
+
+    /// @dev Re-review PoC 2: zero-amount registrations do not count toward `MAX_LOCKS_PER_OPERATOR`, so a seller
+    ///      can hold 40 coverable jobs. Whatever their number, the reserve pays at most the ceiling for it.
+    function test_poc_manyZeroAmountRegistrations_reserveBoundedByCeiling() public {
+        bytes32[] memory jobs = new bytes32[](40);
+        for (uint256 i; i < jobs.length; ++i) {
+            jobs[i] = _job(bytes32(i + 1));
+        }
+        // 32 jobs at the lock cap; a stake-only cover (empty reserve: no debt) wipes the stake and empties them.
+        _bond(payer, seller, 32 * MIN_LOCK);
+        for (uint256 i; i < 32; ++i) {
+            _lock(jobs[i], seller, MIN_LOCK);
+        }
+        vm.prank(controller);
+        vault.cover(jobs[0]);
+        assertEq(vault.debtOf(seller), 0);
+        assertEq(vault.lockCountOf(seller), 0);
+        // Re-bond and register 8 more: 40 registrations in all.
+        _bond(payer, seller, 8 * MIN_LOCK);
+        for (uint256 i = 32; i < 40; ++i) {
+            _lock(jobs[i], seller, MIN_LOCK);
+        }
+
+        _fundReserve(100_000_000);
+        _setMaxDebt(12_000_000);
+        vm.warp(uint256(dueDate) + 7 days);
+        uint256 paidByReserve;
+        for (uint256 i; i < jobs.length; ++i) {
+            facility.markOverdue(jobs[i]);
+            (, uint256 fromStake, uint256 fromReserve,) = vault.previewCover(jobs[i]);
+            if (fromStake + fromReserve == 0) continue;
+            vm.prank(stranger);
+            vault.cover(jobs[i]);
+            paidByReserve += fromReserve;
+        }
+        assertEq(paidByReserve, 12_000_000, "the reserve paid the ceiling and no more");
+        assertEq(vault.debtOf(seller), 12_000_000);
+        assertEq(vault.reserve(), 100_000_000 - 12_000_000);
+        _assertVaultSolvent(_ops(seller));
+    }
+
+    function test_debtCeiling_repaidDebtRestoresHeadroom() public {
+        _fund(id);
+        bytes32 id2 = _job(keccak256("PO-1002"));
+        _bond(payer, seller, 2 * MIN_LOCK);
+        _lock(id, seller, MIN_LOCK);
+        _lock(id2, seller, MIN_LOCK);
+        _fundReserve(20_000_000);
+        _setMaxDebt(MAX_RESERVE);
+
+        vm.prank(controller);
+        vault.cover(id);
+        assertEq(vault.debtOf(seller), MAX_RESERVE);
+        vm.prank(controller);
+        vm.expectRevert(StakeVault.NOTHING_TO_PAY.selector);
+        vault.cover(id2);
+
+        // A bond repays 3 USDC of the debt into the reserve: 3 USDC of headroom comes back.
+        _bond(payer, seller, 3_000_000);
+        assertEq(vault.debtOf(seller), MAX_RESERVE - 3_000_000);
+        (, uint256 fromStake, uint256 fromReserve,) = vault.previewCover(id2);
+        assertEq(fromStake, 0);
+        assertEq(fromReserve, 3_000_000);
+        vm.prank(controller);
+        vault.cover(id2);
+        assertEq(vault.debtOf(seller), MAX_RESERVE);
+        _assertVaultSolvent(_ops(seller));
+    }
+
     // ------------------------------------------------------------------ fuzz
 
-    /// @dev Any stake, reserve, reserve cap, funding split and time: the waterfall adds up to what is owed, matches
-    ///      `lossWaterfall` with the reserve capped, the lenders grow by exactly what the vault paid, and the
+    /// @dev Any stake, reserve, reserve cap, debt ceiling, funding split and time: the waterfall adds up to what is owed, matches
+    ///      `lossWaterfall` with the reserve capped (per receivable and per operator), the lenders grow by exactly what the vault paid, and the
     ///      reserve's part becomes the seller's debt.
     function testFuzz_cover_waterfallAddsUp(
         uint256 stake,
         uint256 reserveAmt,
         uint256 cap,
+        uint256 debtCap,
         uint256 fillA,
         uint256 fillB,
         uint256 elapsed
@@ -1030,6 +1191,7 @@ contract StakeVaultTest is StakeVaultBase {
         stake = bound(stake, MIN_LOCK, 20_000_000);
         reserveAmt = bound(reserveAmt, 0, 20_000_000);
         cap = bound(cap, 0, 20_000_000);
+        debtCap = bound(debtCap, 0, 20_000_000);
         fillA = bound(fillA, 1, 4_000_000);
         fillB = bound(fillB, 1, LIMIT - 4_000_000);
         elapsed = bound(elapsed, 0, 90 days);
@@ -1044,6 +1206,7 @@ contract StakeVaultTest is StakeVaultBase {
         _lock(id, seller, MIN_LOCK);
         if (reserveAmt != 0) _fundReserve(reserveAmt);
         _setMaxReserve(cap);
+        _setMaxDebt(debtCap);
         vm.warp(_now() + elapsed);
 
         uint256 owed = router.lenderDue(id);
@@ -1051,10 +1214,11 @@ contract StakeVaultTest is StakeVaultBase {
         uint256 expReserve = owed - expStake;
         if (reserveAmt < expReserve) expReserve = reserveAmt;
         if (cap < expReserve) expReserve = cap;
+        if (debtCap < expReserve) expReserve = debtCap;
         (uint256 pOwed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
         assertEq(pOwed, owed);
         assertEq(fromStake, expStake, "fromStake = min(owed, stake)");
-        assertEq(fromReserve, expReserve, "fromReserve = min(owed - fromStake, reserve, cap)");
+        assertEq(fromReserve, expReserve, "fromReserve = min(owed - fromStake, reserve, cap, debt ceiling)");
         assertEq(fromStake + fromReserve + loss, owed, "waterfall adds up");
 
         uint256 lendersBefore = usdc.balanceOf(makerA) + usdc.balanceOf(makerB);
