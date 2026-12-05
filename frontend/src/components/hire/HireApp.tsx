@@ -24,6 +24,18 @@ const defaultDeps: HireDeps = {
 
 export const BRIEF_MIN = 10;
 export const BRIEF_MAX = 2000;
+/** https only; http is accepted for a local checkout (localhost / 127.0.0.1). Returns the URL or undefined. */
+function safeCheckoutUrl(raw: string): string | undefined {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "https:") return raw;
+    if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return raw;
+  } catch {
+    /* malformed */
+  }
+  return undefined;
+}
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Header shared by the customer pages. */
@@ -80,9 +92,11 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
 
   const agent = agents?.find((a) => a.id === agentId);
   const tips = agent ? tipOptions(agent.priceCents) : [0];
-  const trimmed = brief.trim().length;
-  const briefError = brief.length === 0 ? undefined : trimmed < BRIEF_MIN ? `Write at least ${BRIEF_MIN} characters (${trimmed} so far).` : brief.length > BRIEF_MAX ? `Keep it to at most ${BRIEF_MAX} characters (${brief.length} now).` : undefined;
-  const valid = !!agent && trimmed >= BRIEF_MIN && brief.length <= BRIEF_MAX;
+  // The same trimmed text is validated and submitted.
+  const trimmedBrief = brief.trim();
+  const trimmed = trimmedBrief.length;
+  const briefError = brief.length === 0 ? undefined : trimmed < BRIEF_MIN ? `Write at least ${BRIEF_MIN} characters (${trimmed} so far).` : trimmed > BRIEF_MAX ? `Keep it to at most ${BRIEF_MAX} characters (${trimmed} now).` : undefined;
+  const valid = !!agent && trimmed >= BRIEF_MIN && trimmed <= BRIEF_MAX;
   const maxHold = agent ? agent.priceCents + tip : 0;
 
   function pickAgent(id: string) {
@@ -96,9 +110,15 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
     setBusy(true);
     setError(undefined);
     try {
-      const created = await deps.create({ agentId: agent.id, brief: brief.trim(), maxTipCents: tip });
-      sessionStorage.setItem(`hire:${created.jobId}`, JSON.stringify({ jobId: created.jobId, token: created.token }));
-      deps.navigate(created.checkoutUrl);
+      const created = await deps.create({ agentId: agent.id, brief: trimmedBrief, maxTipCents: tip });
+      const url = safeCheckoutUrl(created.checkoutUrl);
+      if (!url) throw new Error("The checkout address we received is not secure, so we did not open it. Please try again later.");
+      try {
+        sessionStorage.setItem(`hire:${created.jobId}`, JSON.stringify({ jobId: created.jobId, token: created.token }));
+      } catch {
+        // Not essential: the return URL from checkout carries the token.
+      }
+      deps.navigate(url);
     } catch (err) {
       setError(message(err));
       setBusy(false);
@@ -155,8 +175,8 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
           </div>
 
           <fieldset className={styles.fieldset}>
-            <legend className={styles.step}>3. Add a tip (optional)</legend>
-            <p className={styles.hint}>A tip is only paid if you accept the work.</p>
+            <legend className={styles.step}>3. Maximum tip (optional)</legend>
+            <p className={styles.hint}>You rate the work when it is delivered: full tip for 5 stars, half for 4 stars, none otherwise.</p>
             <div className={styles.tips}>
               {tips.map((cents, i) => (
                 <label key={cents} className={`${styles.tip} ${cents === tip ? styles.selected : ""}`}>
@@ -174,7 +194,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
               {agent && (
                 <span className={styles.muted}>
                   {" "}
-                  ({dollars(agent.priceCents)} price{tip > 0 ? ` + ${dollars(tip)} tip` : ""})
+                  ({dollars(agent.priceCents)} price{tip > 0 ? ` + up to ${dollars(tip)} tip` : ""})
                 </span>
               )}
             </p>

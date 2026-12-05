@@ -37,3 +37,12 @@ export function stateLabel(state: JobState): string {
 export function tipOptions(priceCents: number): number[] {
   return [0, 10, 20, 30].map((pct) => Math.floor((priceCents * pct) / 100));
 }
+
+/**
+ * What the card is charged on acceptance (mirrors the engine's `tipFor`): the full chosen tip for 5 stars, half
+ * (floored to a cent) for 4 stars, none for 1 to 3 stars or without a rating. Integer cents throughout.
+ */
+export function chargeFor(priceCents: number, maxTipCents: number, rating: number | null): { tipCents: number; totalCents: number } {
+  const tipCents = rating === 5 ? maxTipCents : rating === 4 ? Math.floor(maxTipCents / 2) : 0;
+  return { tipCents, totalCents: priceCents + tipCents };
+}

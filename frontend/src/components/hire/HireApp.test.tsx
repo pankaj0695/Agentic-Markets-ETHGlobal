@@ -43,6 +43,63 @@ describe("HireApp", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("$15.00");
   });
 
+  it("labels the tip as a maximum and states the rule", async () => {
+    render(<HireApp deps={deps()} />);
+    await screen.findByRole("radio", { name: /Copy Writer/ });
+    expect(screen.getByText(/maximum tip/i)).toBeInTheDocument();
+    expect(screen.getByText(/full tip for 5 stars, half for 4 stars, none otherwise/i)).toBeInTheDocument();
+  });
+
+  it("validates the brief on the trimmed text", async () => {
+    const user = userEvent.setup();
+    render(<HireApp deps={deps()} />);
+    await screen.findByRole("radio", { name: /Copy Writer/ });
+    await user.click(screen.getByLabelText(/what do you need/i));
+    await user.paste("   short     ");
+    expect(screen.getByRole("button", { name: /continue to card/i })).toBeDisabled();
+    await user.clear(screen.getByLabelText(/what do you need/i));
+    await user.paste("y".repeat(2000) + "   ");
+    expect(screen.getByRole("button", { name: /continue to card/i })).toBeEnabled();
+  });
+
+  it("refuses an insecure or malformed checkout URL", async () => {
+    for (const url of ["http://evil.example/pay", "javascript:alert(1)", "not a url"]) {
+      const user = userEvent.setup();
+      const d = deps({ create: vi.fn(async () => ({ jobId: "job_1", token: "t", checkoutUrl: url })) });
+      const { unmount } = render(<HireApp deps={d} />);
+      await screen.findByRole("radio", { name: /Copy Writer/ });
+      await user.type(screen.getByLabelText(/what do you need/i), BRIEF);
+      await user.click(screen.getByRole("button", { name: /continue to card/i }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/checkout/i);
+      expect(d.navigate).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it("allows http checkout only on localhost", async () => {
+    const user = userEvent.setup();
+    const d = deps({ create: vi.fn(async () => ({ jobId: "job_1", token: "t", checkoutUrl: "http://localhost:3000/pay" })) });
+    render(<HireApp deps={d} />);
+    await screen.findByRole("radio", { name: /Copy Writer/ });
+    await user.type(screen.getByLabelText(/what do you need/i), BRIEF);
+    await user.click(screen.getByRole("button", { name: /continue to card/i }));
+    expect(d.navigate).toHaveBeenCalledWith("http://localhost:3000/pay");
+  });
+
+  it("still navigates when sessionStorage fails", async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    const d = deps();
+    render(<HireApp deps={d} />);
+    await screen.findByRole("radio", { name: /Copy Writer/ });
+    await user.type(screen.getByLabelText(/what do you need/i), BRIEF);
+    await user.click(screen.getByRole("button", { name: /continue to card/i }));
+    spy.mockRestore();
+    expect(d.navigate).toHaveBeenCalledWith("https://checkout.example/pay");
+  });
+
   it("validates the brief inline and does not submit", async () => {
     const user = userEvent.setup();
     const d = deps();

@@ -6,9 +6,9 @@
  * The deliverable is agent-written text: it is rendered as plain text only.
  */
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { acceptJob, CardApiError, getJob, type PublicJob } from "@/lib/hire/api";
-import { dollars, isTerminal, stateLabel } from "@/lib/hire/format";
+import { chargeFor, dollars, isTerminal, stateLabel } from "@/lib/hire/format";
 import { HireChrome, PromiseBanner } from "./HireApp";
 import styles from "./Hire.module.css";
 
@@ -55,6 +55,8 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const [rating, setRating] = useState<number | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | undefined>();
+  // Bumped when an accept resolves, so a poll that began earlier cannot overwrite the newer job.
+  const generation = useRef(0);
 
   // sessionStorage is not available while rendering on the server, so the fallback is read after mount.
   useEffect(() => {
@@ -70,21 +72,28 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
     if (!token) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const base = deps.intervalMs ?? 3000;
+    let failures = 0;
     const tick = async () => {
       let again = true;
+      const started = generation.current;
       try {
         const j = await deps.get(jobId, token);
         if (stopped) return;
-        setJob(j);
-        setLoadError(undefined);
-        again = !isTerminal(j.state);
+        failures = 0;
+        if (started === generation.current) {
+          setJob(j);
+          setLoadError(undefined);
+          again = !isTerminal(j.state);
+        }
       } catch (e) {
         if (stopped) return;
         setLoadError(message(e));
+        failures += 1;
         // A wrong token or an unknown job will not fix itself; anything else may be a blip.
         again = !(e instanceof CardApiError && (e.status === 401 || e.status === 404));
       }
-      if (again && !stopped) timer = setTimeout(() => void tick(), deps.intervalMs ?? 3000);
+      if (again && !stopped) timer = setTimeout(() => void tick(), failures > 0 ? Math.min(base * 2 ** (failures - 1), Math.max(30_000, base)) : base);
     };
     timer = setTimeout(() => void tick(), 0);
     return () => {
@@ -98,7 +107,9 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
     setAccepting(true);
     setAcceptError(undefined);
     try {
-      setJob(await deps.accept(jobId, token, rating));
+      const updated = await deps.accept(jobId, token, rating);
+      generation.current += 1;
+      setJob(updated);
     } catch (e) {
       setAcceptError(message(e));
     } finally {
@@ -124,6 +135,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const stopped = !!job && NO_CHARGE.has(job.state);
   const currentIdx = stopped ? -1 : STEPS.findIndex((s) => !done.has(s.event));
   const tone = !job ? "" : job.state === "settled" ? styles.toneOk : NO_CHARGE.has(job.state) ? styles.toneMuted : styles.toneLive;
+  const charge = job ? chargeFor(job.priceCents, job.maxTipCents, rating) : undefined;
   const tip = job && job.capturedCents !== undefined ? Math.max(0, job.capturedCents - job.priceCents) : 0;
 
   return (
@@ -141,7 +153,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         <div aria-live="polite" className={styles.liveRegion}>
           {job ? <p className={styles.stateLabel}>{stateLabel(job.state)}</p> : !loadError && <p className={styles.stateLabel}>Loading…</p>}
           {job && job.state === "requested" && <p className={styles.muted}>Confirming your card with the bank. This usually takes a few seconds; this page updates by itself.</p>}
-          {job && job.state === "failed" && <p>The hold was released and nothing was charged.</p>}
+          {job && job.state === "failed" && <p>The hold is being released and nothing is charged.</p>}
           {job && (job.state === "released" || job.state === "covered" || job.state === "cancelled") && <p>The hold was released and nothing was charged.</p>}
           {job && job.state === "settled" && job.capturedCents !== undefined && (
             <p data-testid="charged">
@@ -194,12 +206,15 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
       {job?.state === "passed" && (
         <section className={styles.panel} aria-label="Accept">
           <h2 className={styles.panelTitle}>Happy with it?</h2>
-          <p className={styles.muted}>
-            Accepting charges <strong>{dollars(job.priceCents)}</strong>
-            {job.maxTipCents > 0 ? ` plus any tip you chose (up to ${dollars(job.maxTipCents)})` : ""} to your card.
-          </p>
+          {job.acceptBy !== undefined && (
+            <p className={styles.muted} data-testid="auto-accept">
+              If you do nothing by {new Date(job.acceptBy * 1000).toLocaleString()}, the work is accepted automatically and the price ({dollars(job.priceCents)}) is charged with no tip.
+            </p>
+          )}
           <fieldset className={styles.rating}>
-            <legend className={styles.hint}>Rate the work (optional)</legend>
+            <legend className={styles.hint}>
+              Your rating sets the tip{job.maxTipCents > 0 ? `: full (${dollars(job.maxTipCents)}) for 5 stars, half for 4 stars, none otherwise` : ""}. Rating is optional.
+            </legend>
             <div className={styles.stars}>
               {[1, 2, 3, 4, 5].map((n) => (
                 <label key={n} className={`${styles.star} ${rating !== null && n <= rating ? styles.starOn : ""}`}>
@@ -214,8 +229,12 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
               {acceptError}
             </p>
           )}
+          <p data-testid="charge" className={styles.summaryLine}>
+            Your card will be charged <strong className={styles.amount}>{dollars(charge!.totalCents)}</strong>
+            {charge!.tipCents > 0 ? ` (price ${dollars(job.priceCents)} + tip ${dollars(charge!.tipCents)})` : " (price only, no tip)"}.
+          </p>
           <button type="button" className={styles.cta} onClick={() => void accept()} disabled={accepting}>
-            {accepting ? "Accepting…" : "Accept and pay"}
+            {accepting ? "Accepting…" : `Accept and pay ${dollars(charge!.totalCents)}`}
           </button>
         </section>
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dollars, stateLabel, tipOptions, type JobState } from "./format";
+import { chargeFor, dollars, stateLabel, tipOptions, type JobState } from "./format";
 
 const ALL: JobState[] = ["requested", "held", "financed", "delivered", "passed", "accepted", "captured", "settled", "failed", "released", "covered", "cancelled"];
 
@@ -41,5 +41,24 @@ describe("tipOptions", () => {
   });
   it("rounds down to whole cents", () => {
     expect(tipOptions(999)).toEqual([0, 99, 199, 299]);
+  });
+});
+
+describe("chargeFor", () => {
+  it("charges the price only when there is no rating", () => {
+    expect(chargeFor(1250, 375, null)).toEqual({ tipCents: 0, totalCents: 1250 });
+  });
+  it("gives no tip for 1 to 3 stars", () => {
+    for (const r of [1, 2, 3]) expect(chargeFor(1250, 375, r)).toEqual({ tipCents: 0, totalCents: 1250 });
+  });
+  it("gives half the tip, floored to a cent, for 4 stars (odd max tip)", () => {
+    expect(chargeFor(1250, 375, 4)).toEqual({ tipCents: 187, totalCents: 1437 });
+    expect(chargeFor(1000, 200, 4)).toEqual({ tipCents: 100, totalCents: 1100 });
+  });
+  it("gives the full tip for 5 stars", () => {
+    expect(chargeFor(1250, 375, 5)).toEqual({ tipCents: 375, totalCents: 1625 });
+  });
+  it("with no tip chosen the total is always the price", () => {
+    expect(chargeFor(1000, 0, 5)).toEqual({ tipCents: 0, totalCents: 1000 });
   });
 });

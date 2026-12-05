@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PublicJob } from "@/lib/hire/api";
+import { CardApiError, type PublicJob } from "@/lib/hire/api";
 import { JobStatus, type JobStatusDeps } from "./JobStatus";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -81,10 +81,33 @@ describe("JobStatus", () => {
     expect(text.querySelector("b")).toBeNull();
     expect(screen.getByText(/120 words/)).toBeInTheDocument();
 
+    expect(screen.getByTestId("charge")).toHaveTextContent("$12.50");
     await user.click(screen.getByRole("radio", { name: "4 stars" }));
+    expect(screen.getByTestId("charge")).toHaveTextContent("$13.75");
+    expect(screen.getByRole("button", { name: /accept and pay \$13\.75/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /accept and pay/i }));
     expect(d.accept).toHaveBeenCalledWith("job_1", "tok", 4);
     expect(await screen.findByText("Finalising payment")).toBeInTheDocument();
+  });
+
+  it("says the rating sets the tip and updates the charge for 5 and 2 stars", async () => {
+    const user = userEvent.setup();
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(passed)} />);
+    await screen.findByTestId("deliverable");
+    expect(screen.getByText(/your rating sets the tip/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "5 stars" }));
+    expect(screen.getByTestId("charge")).toHaveTextContent("$15.00");
+    await user.click(screen.getByRole("radio", { name: "2 stars" }));
+    expect(screen.getByTestId("charge")).toHaveTextContent("$12.50");
+  });
+
+  it("shows the automatic acceptance deadline", async () => {
+    const acceptBy = 1_800_086_400;
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...passed, acceptBy })} />);
+    const note = await screen.findByTestId("auto-accept");
+    expect(note).toHaveTextContent(new Date(acceptBy * 1000).toLocaleString());
+    expect(note).toHaveTextContent(/accepted automatically/i);
+    expect(note).toHaveTextContent(/no tip/i);
   });
 
   it("lets the rating be set from the keyboard", async () => {
@@ -129,12 +152,13 @@ describe("JobStatus", () => {
     const failed: PublicJob = { ...base, state: "failed", failure: "deadline passed" };
     render(<JobStatus jobId="job_1" token="tok" deps={deps(failed)} />);
     expect(await screen.findByText("Work was not delivered")).toBeInTheDocument();
-    expect(screen.getByText(/hold was released and nothing was charged/i)).toBeInTheDocument();
+    expect(screen.getByText(/hold is being released and nothing is charged/i)).toBeInTheDocument();
+    expect(screen.queryByText(/was released/i)).not.toBeInTheDocument();
   });
 
-  it("says nothing was charged for released, covered and cancelled jobs", async () => {
-    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state: "covered" })} />);
-    expect(await screen.findByText(/nothing was charged/i)).toBeInTheDocument();
+  it.each(["released", "covered", "cancelled"] as const)("says nothing was charged for a %s job", async (state) => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state })} />);
+    expect(await screen.findByText(/hold was released and nothing was charged/i)).toBeInTheDocument();
   });
 
   it("reports a failed load in an alert", async () => {
@@ -156,5 +180,75 @@ describe("JobStatus", () => {
     expect(d.get).toHaveBeenCalledTimes(3);
     await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
     expect(d.get).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("JobStatus polling", () => {
+  it("stops polling after a 401", async () => {
+    vi.useFakeTimers();
+    const d = deps(base, { get: vi.fn(async () => { throw new CardApiError("UNAUTHORIZED", "bad token", 401); }) });
+    render(<JobStatus jobId="job_1" token="tok" deps={d} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(d.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops polling on unmount", async () => {
+    vi.useFakeTimers();
+    const d = deps(base);
+    const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={d} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(d.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off after errors (3s, 6s, 12s, capped at 30s) and resets after a success", async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const get = vi.fn(async () => {
+      if (fail) throw new Error("blip");
+      return base;
+    });
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(base, { get })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2999); });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5999); });
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(get).toHaveBeenCalledTimes(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
+    expect(get).toHaveBeenCalledTimes(5);
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
+    expect(get).toHaveBeenCalledTimes(5);
+    fail = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(get).toHaveBeenCalledTimes(6);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(get).toHaveBeenCalledTimes(7);
+  });
+
+  it("ignores a poll that started before the accept resolved", async () => {
+    const user = userEvent.setup();
+    let release!: (j: PublicJob) => void;
+    let calls = 0;
+    const get = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return passed;
+      return new Promise<PublicJob>((r) => { release = r; });
+    });
+    const d = deps(passed, { get, intervalMs: 5 });
+    render(<JobStatus jobId="job_1" token="tok" deps={d} />);
+    await user.click(await screen.findByRole("button", { name: /accept and pay/i }));
+    expect(await screen.findByText("Finalising payment")).toBeInTheDocument();
+    await act(async () => { release(passed); });
+    expect(screen.getByText("Finalising payment")).toBeInTheDocument();
+    expect(screen.queryByText("Ready for your review")).not.toBeInTheDocument();
   });
 });
