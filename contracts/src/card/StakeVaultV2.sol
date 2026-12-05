@@ -41,6 +41,8 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
     uint256 public constant MAX_LOCKS_PER_OPERATOR = 32;
     /// @notice After the due date plus this grace, any registered job may be covered.
     uint256 public constant COVER_GRACE = 1 days;
+    /// @notice How long after its `capturedAt` a captured card shields the operator's stake from a cover.
+    uint256 public constant CAPTURE_SHIELD = 7 days;
     /// @notice Oldest chargeback notice (by `issuedAt`) that may still be submitted.
     uint256 public constant MAX_NOTICE_AGE = 1 days;
     bytes32 public constant CHARGEBACK_TYPEHASH =
@@ -706,9 +708,12 @@ contract StakeVaultV2 is Guarded, EIP712, ReentrancyGuardTransient {
         }
     }
 
-    /// @dev The job's verdict is final and Pass, or its card was captured (the customer paid).
+    /// @dev The job's verdict is final and Pass, or its card was captured less than `CAPTURE_SHIELD` ago (the customer paid).
     function _passed(bytes32 id) private view returns (bool) {
-        if (SETTLEMENT.capturedAt(id) != 0) return true;
+        uint256 captured = SETTLEMENT.capturedAt(id);
+        // A week dwarfs any timestamp drift.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (captured != 0 && block.timestamp < captured + CAPTURE_SHIELD) return true;
         if (address(VERDICTS) == address(0)) return false;
         return VERDICTS.finalOutcome(id) == VERDICTS.PASS();
     }

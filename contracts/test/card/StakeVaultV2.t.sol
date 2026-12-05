@@ -2064,6 +2064,7 @@ contract StakeVaultV2OptionsTest is StakeVaultV2Base {
     }
 
     function _note(bytes32 rid) internal {
+        _verdict(rid, PASS); // the settlement vault's registry needs a Pass before it notes a capture
         SettlementVault.Capture memory c = SettlementVault.Capture({
             id: rid,
             chargeHash: keccak256(abi.encode("pi_", rid)),
@@ -2161,6 +2162,7 @@ contract StakeVaultV2OptionsTest is StakeVaultV2Base {
     }
 
     function test_cover_afterNoteCapture_reserveShort_paysNothing_emptiesLock() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
         _fund(id);
         _bond(payer, seller, 20_000_000);
         _lockNow(id, seller);
@@ -2271,5 +2273,25 @@ contract StakeVaultV2OptionsTest is StakeVaultV2Base {
         vm.prank(seller);
         vault.withdraw();
         assertEq(vault.stakeOf(seller), 0);
+    }
+
+    function test_captureShield_boundedInTime_thenStakeIsTaken() public {
+        _vaultWith(0, 0, VerdictRegistry(address(0)));
+        assertEq(vault.CAPTURE_SHIELD(), 7 days);
+        _fund(id);
+        _bond(payer, seller, 20_000_000);
+        _lockNow(id, seller);
+        _approveRecapture(seller, 0);
+        _note(id);
+        uint256 notedAt = settlement.capturedAt(id);
+        _coverable(id);
+        vm.warp(notedAt + 7 days - 1);
+        (, uint256 fromStake,,) = vault.previewCover(id);
+        assertEq(fromStake, 0, "shielded inside the window");
+        vm.warp(notedAt + 7 days);
+        (, fromStake,,) = vault.previewCover(id);
+        assertEq(fromStake, LENDERS_DUE, "stake pays after the window");
+        _cover(id);
+        assertEq(vault.stakeOf(seller), 20_000_000 - LENDERS_DUE);
     }
 }

@@ -302,13 +302,14 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
     }
 
     /// @notice Records that the card of receivable `id` was captured, without moving money: the same attestor
-    ///         quorum, freshness, state, price and tip checks as `settle`, none of its float checks. Sets
+    ///         quorum, freshness, verdict (Pass, undisputed, when a registry is set), state, price and tip checks as `settle`, none of its float checks. Sets
     ///         `capturedAt[id]`, which shields the operator's stake from a cover. Idempotent (a second call does
     ///         nothing); anyone may submit; never paused.
     function noteCapture(Capture calldata c, bytes[] calldata sigs) external {
         if (capturedAt[c.id] != 0) return;
         if (c.vault != address(this)) revert WRONG_VAULT();
         _checkTiming(c);
+        _checkVerdict(c.id);
         _checkReceivable(c);
         if (!ATTESTORS.isQuorum(hashCapture(c), sigs)) revert QUORUM_NOT_MET();
         capturedAt[c.id] = c.capturedAt;
@@ -338,13 +339,18 @@ contract SettlementVault is Guarded, EIP712, ReentrancyGuardTransient {
         address sv = stakeVault;
         if (sv != address(0) && IStakeReserve(sv).wasCovered(c.id)) revert ALREADY_COVERED();
         _checkTiming(c);
-        if (address(VERDICTS) != address(0) && (VERDICTS.outcomeOf(c.id) != VERDICTS.PASS() || VERDICTS.isDisputed(c.id))) {
-            revert NOT_PASSED();
-        }
+        _checkVerdict(c.id);
         _checkReceivable(c);
         uint256 total = c.priceUsdc + c.tipUsdc;
         if (total > maxPerSettle) revert ABOVE_SETTLE_CAP();
         if (outstanding + total > maxOutstanding) revert ABOVE_OUTSTANDING_CAP();
+    }
+
+    /// @dev With a verdict registry: the job must have a Pass and no open dispute. Without one: nothing.
+    function _checkVerdict(bytes32 id) private view {
+        if (address(VERDICTS) != address(0) && (VERDICTS.outcomeOf(id) != VERDICTS.PASS() || VERDICTS.isDisputed(id))) {
+            revert NOT_PASSED();
+        }
     }
 
     function _checkTiming(Capture calldata c) private view {

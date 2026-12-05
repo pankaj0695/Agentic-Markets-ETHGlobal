@@ -1033,6 +1033,7 @@ contract SettlementVaultOptionalTest is SettlementVaultBase {
     // ---- noteCapture
 
     function test_noteCapture_recordsEmits_movesNoMoney_noVerdictNeeded() public {
+        _noVerdictVault();
         _fund(id);
         _fundFloat(20_000_000);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 500_000);
@@ -1056,6 +1057,7 @@ contract SettlementVaultOptionalTest is SettlementVaultBase {
     }
 
     function test_noteCapture_idempotent_secondCallIsANoOp() public {
+        _noVerdictVault();
         _fund(id);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
         vault.noteCapture(c, _attestorSigs(c));
@@ -1068,6 +1070,7 @@ contract SettlementVaultOptionalTest is SettlementVaultBase {
     }
 
     function test_noteCapture_quorumRules() public {
+        _noVerdictVault();
         _fund(id);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
         bytes32 digest = vault.hashCapture(c);
@@ -1083,6 +1086,7 @@ contract SettlementVaultOptionalTest is SettlementVaultBase {
     }
 
     function test_noteCapture_sameChecksAsSettle() public {
+        _noVerdictVault();
         _fund(id);
         SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
         c.vault = address(0xBEEF);
@@ -1128,6 +1132,33 @@ contract SettlementVaultOptionalTest is SettlementVaultBase {
         vault.unpause();
         vault.settle(c, sigs);
         assertTrue(vault.settled(id));
+        assertEq(vault.capturedAt(id), c.capturedAt);
+    }
+
+    function test_noteCapture_nonZeroRegistry_needsPassAndNoDispute() public {
+        // the base vault has a registry: no verdict, a Fail and a dispute all block the note
+        _fund(id);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.NOT_PASSED.selector);
+        vault.noteCapture(c, sigs);
+        _verdict(id, FAIL);
+        vm.expectRevert(SettlementVault.NOT_PASSED.selector);
+        vault.noteCapture(c, sigs);
+        assertEq(vault.capturedAt(id), 0);
+    }
+
+    function test_noteCapture_nonZeroRegistry_disputedRevertsPassNotes() public {
+        _fund(id);
+        _verdict(id, PASS);
+        _sellerDisputes(id);
+        SettlementVault.Capture memory c = _capture(id, AMOUNT, 0);
+        bytes[] memory sigs = _attestorSigs(c);
+        vm.expectRevert(SettlementVault.NOT_PASSED.selector);
+        vault.noteCapture(c, sigs);
+        bytes[] memory ruling = _ruling(id, PASS);
+        verdicts.resolve(id, PASS, ruling);
+        vault.noteCapture(c, sigs);
         assertEq(vault.capturedAt(id), c.capturedAt);
     }
 }

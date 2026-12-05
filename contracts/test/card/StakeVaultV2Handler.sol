@@ -289,6 +289,8 @@ contract StakeVaultV2Handler is CardSigners {
         }
 
         Snap memory b = _snap(holder);
+        uint256 usedBefore = vault.reserveUsedOf(id);
+        uint256 capBefore = vault.maxReservePerCover();
         vm.prank(stranger);
         vault.cover(id);
         Snap memory a = _snap(holder);
@@ -319,7 +321,8 @@ contract StakeVaultV2Handler is CardSigners {
             ++coverMismatch;
         }
         if (fromStake > b.stake - b.frozen || a.frozen != b.frozen) ++coverMismatch;
-        if (vault.reserveUsedOf(id) > vault.maxReservePerCover()) ++coverMismatch;
+        // The cap may have been lowered after an earlier cover drew on it: only this cover's draw is bounded.
+        if (fromReserve > (capBefore > usedBefore ? capBefore - usedBefore : 0)) ++coverMismatch;
     }
 
     /// @dev A cover the preview says pays nothing: under the shield it only empties the lock (spec 6.5.6, 6.7.1)
