@@ -342,3 +342,111 @@ describe("governed mode: disputes", () => {
     await expectJobError(h.plain().disputeAsCustomer(jobId), "NOT_GOVERNED", 404);
   });
 });
+
+describe("governed mode: capture and settlement", () => {
+  it("accept captures, the attestors' Capture settles through the SettlementVault, the lock is released and the hold closed", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    h.clock.advance(120);
+    await h.service.accept(jobId, 5);
+    const j = job(h, jobId);
+    const id = rid(h, pi);
+    expect(j.state).toBe("settled");
+    expect(h.gov.asked.find((a) => a.path === "/attest/capture")!.body).toEqual({ paymentIntentId: pi, capturedAt: T0 + 120 });
+    expect(j.settlement).toEqual({
+      tx: expect.stringMatching(/^0x/),
+      split: { priceUsdc: "20000000", tipUsdc: "6000000", toLenders: "8000000", feeKept: "400000", lenderTip: "600000", reserveIn: "800000" },
+    });
+    expect(j.repayTx).toBe(j.settlement!.tx);
+    // The tip is the event's split, in cents: 10% to the lenders, 10% to the reserve, the rest to the operator.
+    expect(j.tip).toEqual({ operator: 480, lenders: 60, reserve: 60 });
+    expect(j.stakeLock).toMatchObject({ released: true });
+    expect(j.holdClosed).toEqual({ tx: expect.stringMatching(/^0x/) });
+    expect(events(h, jobId).slice(-5)).toEqual(["captured", "settled_on_chain", "stake_released", "repaid", "hold_closed"]);
+    expect(h.gov.holdRows.get(id.toLowerCase())!.open).toBe(false);
+    // Neither the guarantor's repayment, the off-chain tip ledger nor the payout port is used.
+    expect(h.credit.calls.filter((c) => c.method === "repay")).toEqual([]);
+    expect(h.reserve.balances().reserveUsdc).toBe("0");
+    expect(h.payout.transfers).toEqual([]);
+    expect(audited(h, "settled_on_chain")[0]!.fields).toMatchObject({ receivableId: id, toLenders: "8000000" });
+  });
+
+  it("a float or cap refusal leaves the job captured with one settle_blocked audit line; the sweep settles it later", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.refuse["SettlementVault.settle"] = { reason: "FLOAT_TOO_LOW", times: 2 };
+    await h.service.accept(jobId, null);
+    expect(job(h, jobId).state).toBe("captured");
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("captured");
+    expect(audited(h, "settle_blocked")).toEqual([expect.objectContaining({ fields: expect.objectContaining({ reason: "FLOAT_TOO_LOW" }) })]);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("settled");
+    expect(job(h, jobId).tip).toEqual({ operator: 0, lenders: 0, reserve: 0 });
+  });
+
+  it("attestors split across a minute boundary are asked once more in the same attempt", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.captureDisagree = 1;
+    await h.service.accept(jobId, 3);
+    expect(job(h, jobId).state).toBe("settled");
+    expect(h.gov.asked.filter((a) => a.path === "/attest/capture")).toHaveLength(2);
+  });
+
+  it("refuses a Capture priced other than the job and settles nothing", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.tamper = (path, s) => (path === "/attest/capture" ? { ...s, tipUsdc: 1n } : s);
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId).state).toBe("captured");
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/^settlement: the Capture the signers returned names tipUsdc 1/);
+    expect(h.gov.writes).not.toContain("SettlementVault.settle");
+  });
+
+  it("a settlement that landed with its response lost is found by its stored hash, never sent twice", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.loseSettleResponse = 1;
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId).state).toBe("captured");
+    expect(job(h, jobId).settlePending).toBeDefined();
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.state).toBe("settled");
+    expect(j.settlement?.split?.toLenders).toBe("8000000");
+    expect(h.gov.writes.filter((w) => w === "SettlementVault.settle")).toHaveLength(1);
+    expect(j.settlePending).toBeUndefined();
+  });
+
+  it("a failing close never blocks settled; the sweep closes the hold later", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.refuse["HoldAttestor.close"] = { reason: "NOT_CLOSABLE", times: 1 };
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId).state).toBe("settled");
+    expect(job(h, jobId).holdClosed).toBeUndefined();
+    await h.service.sweep();
+    expect(job(h, jobId).holdClosed).toBeDefined();
+  });
+
+  it("a settlement refused ALREADY_COVERED (a cover paid the lenders first) is recorded as such and ends the job without a release", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.gov.refuse["SettlementVault.settle"] = { reason: "ALREADY_COVERED", times: 1 };
+    await h.service.accept(jobId, 5);
+    const j = job(h, jobId);
+    expect(j.state).toBe("settled");
+    expect(j.settlement).toEqual({ covered: true });
+    expect(events(h, jobId)).toContain("settle_after_cover");
+    expect(h.stake.calls.filter((c) => c.method === "release")).toEqual([]);
+  });
+
+  it("the sweep accepts at acceptBy (no tip) when the verdict is Pass and no dispute is open", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.clock.advance(3_600 + DAY + 1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "settled", rating: null, capturedCents: 2_000 });
+  });
+});

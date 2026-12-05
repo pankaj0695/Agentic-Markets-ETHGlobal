@@ -60,6 +60,8 @@ export class FakeGoverned {
   /** Runs after each successful attestation (a test can change the hold on chain before financing). */
   afterAttest: ((id: Hex) => void) | undefined;
   refreshed: SignerRole[] = [];
+  /** The next this many settlements land on chain, but the response is lost (a transport error after the broadcast). */
+  loseSettleResponse = 0;
   readonly deliveries: { jobId: string; receivableId: Hex; deliverableHash: Hex }[] = [];
 
   constructor(
@@ -220,6 +222,10 @@ export class FakeGoverned {
       const lenderTip = (c.tipUsdc * 1_000n) / 10_000n;
       const split: SettledSplit = { priceUsdc: c.priceUsdc, tipUsdc: c.tipUsdc, toLenders: due < repay ? due : repay, feeKept: c.priceUsdc - repay, lenderTip, reserveIn: lenderTip + (c.priceUsdc - repay) / 2n };
       this.settledRows.set(c.id.toLowerCase(), { txHash, split });
+      if (this.loseSettleResponse > 0) {
+        this.loseSettleResponse--;
+        throw new Error("settle: response lost");
+      }
       return { txHash, split };
     },
     settledIn: async (txHash) => [...this.settledRows.values()].find((r) => r.txHash === txHash)?.split,
