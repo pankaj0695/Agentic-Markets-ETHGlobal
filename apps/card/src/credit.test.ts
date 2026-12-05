@@ -1,8 +1,8 @@
-import { AgentClient, createBuyerAgent, createSellerAgent, type SellerAgent } from "@casheth/agents";
+import { AgentClient, createBuyerAgent, createSellerAgent, signConfirmation, type SellerAgent, type ToolCaller } from "@casheth/agents";
 import { computeReceivableId, ROLES } from "@casheth/shared";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 // The agents' in-process stack: the real auth server and MCP app over the MCP server's fake orchestrator.
 import { ADDRS, kyaAgent, NOW, startStack, type Stack, type TestAgent } from "../../../agents/src/test/stack.js";
 import { CreditDeclined, holdRef, jobCommitment, mcpCredit } from "./credit.js";
@@ -77,14 +77,27 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     return { kya, agent: createSellerAgent(connect(kya, "seller")) };
   };
 
-  /** A fresh guarantor (a KYA level 3 buyer) and the credit port over it. */
-  const guarantorOf = (o: { send?: Parameters<typeof createBuyerAgent>[0]["send"]; seller?: SellerAgent } = {}) => {
+  /** Passes every call through to `client`, appending the tool's name to `tools`. */
+  const recorded = (client: ToolCaller, tools: string[]): ToolCaller => ({
+    call: <T>(tool: string, args: Record<string, unknown>) => {
+      tools.push(tool);
+      return client.call<T>(tool, args);
+    },
+  });
+
+  /** The shared seller identity behind a second client whose tool calls are recorded. */
+  const recordingSeller = (tools: string[]) => createSellerAgent(recorded(connect(sellerKya, "seller"), tools));
+
+  /** A fresh guarantor (a KYA level 3 buyer) and the credit port over it; `tools` records the guarantor's tool calls. */
+  const guarantorOf = (o: { send?: Parameters<typeof createBuyerAgent>[0]["send"]; seller?: SellerAgent; tools?: string[] } = {}) => {
     const kya = stack.registerAgent(ROLES.Buyer, 3);
     stack.orchestrator.chain.agents.set(kya.address.toLowerCase(), kyaAgent(3, ROLES.Buyer, "card-guarantor"));
-    const agent = createBuyerAgent({ client: connect(kya, "buyer"), account: privateKeyToAccount(kya.privateKey), send: o.send });
+    const client = connect(kya, "buyer");
+    const account = privateKeyToAccount(kya.privateKey);
+    const agent = createBuyerAgent({ client: o.tools ? recorded(client, o.tools) : client, account, send: o.send });
     const sellers = { "research-bot": o.seller ?? seller };
     const credit = mcpCredit({ guarantor: agent, guarantorAddress: kya.address, sellers, lenderDue: async (id) => dues.get(id) ?? 0n });
-    return { kya, credit };
+    return { kya, credit, client, account, agent };
   };
 
   const lender = getAddress("0x00000000000000000000000000000000000000d1");
@@ -102,14 +115,45 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     detailsCommitment: jobCommitment(spec),
   });
 
-  /** What `CreditFacility.openAndFund` does on the real chain; the fake chain leaves the receivable Confirmed. */
-  const markFinanced = (id: Hex) => {
-    stack.orchestrator.chain.receivables.get(id.toLowerCase())!.state = 2;
+  /** The invoice `finance` uploads for `input`, so a test can drive the first steps itself with the same idempotency key. */
+  const invoiceOf = (guarantor: Address, input: ReturnType<typeof financeInput>) => ({
+    buyer: guarantor,
+    amount: input.amountUsdc,
+    dueDate: input.dueDate,
+    buyerRef: input.buyerRef,
+    detailsCommitment: input.detailsCommitment,
+  });
+
+  /**
+   * What `CreditFacility.openAndFund` does on the real chain: the receivable becomes Financed and the facility records
+   * the funded principal. The fake chain leaves the receivable Confirmed with no facility.
+   */
+  const markFinanced = (id: Hex, funded: bigint) => {
+    const { chain } = stack.orchestrator;
+    const r = chain.receivables.get(id.toLowerCase())!;
+    r.state = 2;
+    chain.facilities.set(id.toLowerCase(), {
+      seller: r.seller,
+      buyer: r.buyer,
+      receivableAmount: r.amount,
+      dueDate: r.dueDate,
+      funded,
+      committed: 0n,
+      reserved: 0n,
+      status: 1,
+    });
   };
+
+  /** Registrations of `id`: the server records one `ReceivableConfirmed` per `ReceivableRegistry.register` it sends. */
+  const registrations = (id: Hex) =>
+    stack.orchestrator.events.byId(id).filter((e) => e.type === "ReceivableConfirmed").length;
 
   beforeAll(async () => {
     stack = await startStack();
     ({ kya: sellerKya, agent: seller } = sellerAgent());
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
   afterAll(async () => {
     await Promise.all(clients.map((c) => c.close()));
@@ -149,8 +193,8 @@ describe("mcpCredit through the real auth and MCP servers", () => {
   it("repays from the guarantor: the router transaction, and a retry of the same attempt replays it", async () => {
     const { kya, credit } = guarantorOf();
     fundWith(4_000_000n);
-    const { receivableId } = await credit.finance(financeInput("pi_repay_sent"));
-    markFinanced(receivableId);
+    const { receivableId, fundedUsdc } = await credit.finance(financeInput("pi_repay_sent"));
+    markFinanced(receivableId, fundedUsdc);
     const { chain } = stack.orchestrator;
     chain.held.add(kya.address.toLowerCase()); // the server holds the guarantor key and sends both transactions
 
@@ -168,8 +212,8 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     const sent: string[] = [];
     const { credit } = guarantorOf({ send: async (call) => (sent.push(call.description), keccak256(toHex(`wallet-${sent.length}`))) });
     fundWith(4_000_000n);
-    const { receivableId } = await credit.finance(financeInput("pi_repay_calldata"));
-    markFinanced(receivableId);
+    const { receivableId, fundedUsdc } = await credit.finance(financeInput("pi_repay_calldata"));
+    markFinanced(receivableId, fundedUsdc);
 
     expect(await credit.repay(receivableId, 2_500_000n, "cover")).toEqual({ txHash: keccak256(toHex("wallet-2")) });
     expect(sent).toHaveLength(2);
@@ -183,7 +227,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     const facilityCalls = () => stack.orchestrator.chain.sent.filter((s) => s.call.to === ADDRS.creditFacility).length;
     const before = facilityCalls();
 
-    const error = await credit.finance(financeInput("pi_declined")).catch((e: unknown) => e);
+    const error = await credit.finance({ ...financeInput("pi_declined"), seller: risky.kya.address }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CreditDeclined);
     expect((error as CreditDeclined).reasons).toEqual([expect.stringMatching(/^score \d+ below 500$/)]);
     expect(facilityCalls()).toBe(before);
@@ -202,6 +246,119 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     const before = stack.orchestrator.chain.sent.length;
     await expect(credit.finance({ ...financeInput("pi_unknown"), agentId: "nobody" })).rejects.toThrow(/nobody/);
     expect(stack.orchestrator.chain.sent.length).toBe(before);
+  });
+
+  it("refuses to confirm an upload whose seller is not the input seller: nothing registered", async () => {
+    const { kya, credit } = guarantorOf();
+    fundWith(4_000_000n);
+    const input = { ...financeInput("pi_other_seller"), seller: getAddress("0x00000000000000000000000000000000000000e1") };
+    await expect(credit.finance(input)).rejects.toThrow(/seller/);
+    expect(registrations(computeReceivableId(kya.address, input.buyerRef))).toBe(0);
+  });
+
+  describe("lookup", () => {
+    it("is none for a hold with no receivable, and only reads", async () => {
+      const tools: string[] = [];
+      const { credit } = guarantorOf({ seller: recordingSeller(tools) });
+      expect(await credit.lookup(holdRef("pi_lookup_none"))).toEqual({ state: "none" });
+      expect(tools).toEqual(["get_receivable_status"]);
+    });
+
+    it("is unfunded once uploaded and once confirmed, then funded with the principal and the opening transaction", async () => {
+      const { kya, credit, agent: guarantor } = guarantorOf();
+      fundWith(4_000_000n);
+      const input = financeInput("pi_lookup_states");
+      const receivableId = computeReceivableId(kya.address, input.buyerRef);
+
+      const upload = await seller.run({ invoice: invoiceOf(kya.address, input) });
+      expect(await credit.lookup(input.buyerRef)).toEqual({ state: "unfunded", receivableId });
+      await guarantor.confirm(upload);
+      expect(await credit.lookup(input.buyerRef)).toEqual({ state: "unfunded", receivableId });
+
+      const out = await credit.finance(input);
+      markFinanced(receivableId, out.fundedUsdc);
+      expect(await credit.lookup(input.buyerRef)).toEqual({ state: "funded", receivableId, fundedUsdc: 4_000_000n, txHash: out.txHash });
+    });
+
+    it("throws on any other read failure", async () => {
+      const { credit } = guarantorOf();
+      vi.spyOn(stack.orchestrator.chain, "receivable").mockRejectedValueOnce(new Error("relay down"));
+      await expect(credit.lookup(holdRef("pi_lookup_error"))).rejects.toThrow(/relay down/);
+    });
+  });
+
+  describe("finance called again for the same buyerRef", () => {
+    const setup = (paymentIntentId: string) => {
+      const sellerTools: string[] = [];
+      const guarantorTools: string[] = [];
+      const g = guarantorOf({ seller: recordingSeller(sellerTools), tools: guarantorTools });
+      fundWith(4_000_000n);
+      const input = financeInput(paymentIntentId);
+      const receivableId = computeReceivableId(g.kya.address, input.buyerRef);
+      const reset = () => {
+        sellerTools.length = 0;
+        guarantorTools.length = 0;
+      };
+      return { ...g, sellerTools, guarantorTools, input, receivableId, reset };
+    };
+
+    it("after a complete first call: returns the funded receivable and writes nothing", async () => {
+      const { credit, input, sellerTools, guarantorTools, reset } = setup("pi_again_funded");
+      const first = await credit.finance(input);
+      markFinanced(first.receivableId, first.fundedUsdc);
+      reset();
+      const sent = stack.orchestrator.chain.sent.length;
+
+      expect(await credit.finance(input)).toEqual(first);
+      expect(sellerTools).toEqual(["get_receivable_status"]);
+      expect(guarantorTools).toEqual([]);
+      expect(stack.orchestrator.chain.sent.length).toBe(sent);
+    });
+
+    it("after a first call that stopped after upload: replays that upload, confirms and opens; one receivable", async () => {
+      const { kya, credit, input, receivableId, sellerTools, guarantorTools, reset } = setup("pi_again_uploaded");
+      await recordingSeller([]).run({ invoice: invoiceOf(kya.address, input) });
+      reset();
+
+      const out = await credit.finance(input);
+      expect(out).toMatchObject({ receivableId, fundedUsdc: 4_000_000n });
+      expect(sellerTools).toEqual(["get_receivable_status", "upload_receivable", "open_facility"]);
+      expect(guarantorTools).toEqual(["confirm_receivable"]);
+      const uploads = stack.orchestrator.events.byId(receivableId).filter((e) => e.type === "ReceivableUploaded");
+      expect(uploads).toHaveLength(1);
+      expect(registrations(receivableId)).toBe(1);
+    });
+
+    it("after a first call whose confirmation landed but was never answered: opens the facility only", async () => {
+      const { kya, client, account, credit, input, receivableId, sellerTools, guarantorTools, reset } = setup("pi_again_confirmed");
+      const upload = await recordingSeller([]).run({ invoice: invoiceOf(kya.address, input) });
+      // The registration landed, but under another idempotency key than the adapter's (its result was never stored).
+      const signature = await signConfirmation(account, upload.confirmationRequest.typedData);
+      await client.call("confirm_receivable", { pendingId: upload.pendingId, signature, idempotencyKey: "confirm-first-attempt" });
+      reset();
+
+      const out = await credit.finance(input);
+      expect(out).toMatchObject({ receivableId, fundedUsdc: 4_000_000n });
+      expect(sellerTools).toEqual(["get_receivable_status", "open_facility"]);
+      expect(guarantorTools).toEqual([]);
+      expect(registrations(receivableId)).toBe(1);
+    });
+
+    it("after a confirmed receivable the decision declined: CreditDeclined with its reasons, no facility", async () => {
+      const risky = sellerAgent();
+      stack.orchestrator.chain.reps.set(risky.kya.address.toLowerCase(), { onTime: 0, late: 0, defaults: 3 });
+      const { kya, credit, agent: guarantor } = guarantorOf({ seller: risky.agent });
+      fundWith(4_000_000n);
+      const input = { ...financeInput("pi_again_declined"), seller: risky.kya.address };
+      await guarantor.confirm(await risky.agent.run({ invoice: invoiceOf(kya.address, input) }));
+      const facilityCalls = () => stack.orchestrator.chain.sent.filter((s) => s.call.to === ADDRS.creditFacility).length;
+      const before = facilityCalls();
+
+      const error = await credit.finance(input).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CreditDeclined);
+      expect((error as CreditDeclined).reasons).toEqual([expect.stringMatching(/^score \d+ below 500$/)]);
+      expect(facilityCalls()).toBe(before);
+    });
   });
 });
 
@@ -246,6 +403,20 @@ describe("FakeCredit", () => {
     credit.advanceBps = 0;
     await expect(credit.finance(input("pi_2"))).rejects.toMatchObject({ reasons: ["NO_LENDER_FUNDS"] });
     expect(credit.receivables.size).toBe(0);
+  });
+
+  it("lookup reads what finance left: none, then the funded receivable; lookupErrors makes it throw", async () => {
+    const credit = new FakeCredit();
+    expect(await credit.lookup(holdRef("pi_3"))).toEqual({ state: "none" });
+    credit.financeErrors = 1;
+    credit.financeErrorAfterFunding = true;
+    await expect(credit.finance(input("pi_3"))).rejects.toThrow(/response lost/);
+    const r = [...credit.receivables.values()][0]!;
+    expect(await credit.lookup(holdRef("pi_3"))).toEqual({ state: "funded", receivableId: r.receivableId, fundedUsdc: 4_000_000n, txHash: r.txHash });
+    credit.lookupErrors = 1;
+    await expect(credit.lookup(holdRef("pi_3"))).rejects.toThrow(/lookup/);
+    expect(await credit.lookup(holdRef("pi_3"))).toMatchObject({ state: "funded" });
+    expect(credit.calls.map((c) => c.method)).toEqual(["lookup", "finance", "lookup", "lookup", "lookup"]);
   });
 
   it("refuses to repay a receivable it never financed", async () => {

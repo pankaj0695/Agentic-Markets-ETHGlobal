@@ -18,7 +18,7 @@ import {
 } from "@casheth/engine";
 import { keccak256, toHex, type Address } from "viem";
 import type { AgentOffer, CardConfig } from "./config.js";
-import { CreditDeclined, holdRef, jobCommitment, type CreditPort } from "./credit.js";
+import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import type { ReserveLedger } from "./reserve.js";
 import type { Job, JobStore } from "./store.js";
@@ -293,7 +293,7 @@ export class JobService {
       funded = await this.d.credit.finance(this.financeInput(job));
     } catch (err) {
       if (!(err instanceof CreditDeclined)) {
-        // The receivable may have been funded with only the response lost: stay held, sweep replays the same finance.
+        // The receivable may have been funded with only the response lost: stay held; sweep looks it up before retrying.
         job.financeUnconfirmed = true;
         this.recordError(job, "finance", err);
         return;
@@ -304,24 +304,66 @@ export class JobService {
       return;
     }
     delete job.financeUnconfirmed;
-    this.advance(job, "financed", { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
+    this.advance(job, "financed", {
+      receivableId: funded.receivableId,
+      fundedUsdc: funded.fundedUsdc.toString(),
+      ...(funded.txHash ? { financeTx: funded.txHash } : {}),
+    });
+  }
+
+  /** A held job's retry: after an unconfirmed attempt, a receivable already funded is adopted instead of financing again. */
+  private async retryFinance(job: Job): Promise<void> {
+    if (job.financeUnconfirmed) {
+      const found = await this.lookupFinance(job);
+      if (!found) return; // recorded; the next sweep tries again
+      if (found.state === "funded") {
+        this.adopt(job, found);
+        this.advance(job, "financed");
+        return;
+      }
+    }
+    return this.finance(job);
+  }
+
+  /** What exists on chain for the job's hold; a read error is recorded and returned as undefined. */
+  private async lookupFinance(job: Job): Promise<ReceivableLookup | undefined> {
+    try {
+      return await this.d.credit.lookup(holdRef(job.paymentIntentId!));
+    } catch (err) {
+      this.recordError(job, "finance lookup", err);
+      return undefined;
+    }
+  }
+
+  /** Records a funded receivable that was found, not opened, now: its own history entry and `finance_recovered` audit. */
+  private adopt(job: Job, found: Extract<ReceivableLookup, { state: "funded" }>): void {
+    const at = this.d.now();
+    delete job.financeUnconfirmed;
+    job.receivableId = found.receivableId;
+    job.fundedUsdc = found.fundedUsdc.toString();
+    if (found.txHash) job.financeTx = found.txHash;
+    job.history.push({ at, event: "finance_recovered", detail: `receivable ${found.receivableId}` });
+    this.d.store.put(job);
+    const fields = { receivableId: job.receivableId, fundedUsdc: job.fundedUsdc, ...(found.txHash ? { txHash: found.txHash } : {}) };
+    this.d.audit?.({ type: "finance_recovered", jobId: job.id, at, fields });
   }
 
   /**
-   * A held job leaving `held` after an unconfirmed finance attempt may still own a funded receivable. One idempotent
-   * replay: on success the receivable is recorded (persisted by the caller's transition) so the failure path covers
-   * the lenders; otherwise one `finance_unconfirmed` audit for reconciling on chain, and the marker stays.
+   * A held job leaving `held` after an unconfirmed finance attempt may still own a funded receivable. It is looked up,
+   * never financed again (the hold is dead or the job failing, so a new loan would have nothing behind it): a funded
+   * one is adopted (persisted by the caller's transition) so the failure path covers the lenders; none or an unfunded
+   * one means there is no loan. A failed read leaves one `finance_unconfirmed` audit for reconciling on chain, and the
+   * marker stays.
    */
   private async reconcileFinance(job: Job): Promise<void> {
     if (!job.financeUnconfirmed || job.receivableId) return;
-    try {
-      const funded = await this.d.credit.finance(this.financeInput(job));
-      delete job.financeUnconfirmed;
-      Object.assign(job, { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
-    } catch (err) {
-      this.recordError(job, "finance replay", err);
+    const found = await this.lookupFinance(job);
+    if (!found) {
       this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+      return;
     }
+    if (found.state === "funded") this.adopt(job, found);
+    else delete job.financeUnconfirmed;
   }
 
   /**
@@ -462,7 +504,7 @@ export class JobService {
     if (!job) return;
     switch (job.state) {
       case "held":
-        if (this.d.now() <= job.deadline!) return this.finance(job);
+        if (this.d.now() <= job.deadline!) return this.retryFinance(job);
         // Still unconfirmed at the deadline: give up and leave a trail for reconciling the receivable on chain.
         this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
         await this.fail(job, "financingFailed", "FINANCE_UNCONFIRMED");

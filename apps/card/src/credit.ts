@@ -3,8 +3,10 @@
  * its buyer, lenders fund it, and the guarantor repays it. `mcpCredit` drives the existing MCP tools through the
  * seller and buyer agents.
  */
-import type { BuyerAgent, SellerAgent } from "@casheth/agents";
+import { ToolCallError, type BuyerAgent, type SellerAgent } from "@casheth/agents";
+import { computeReceivableId } from "@casheth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
+import { z } from "zod";
 
 /** The credit decision declined the receivable, or no lender funded it. */
 export class CreditDeclined extends Error {
@@ -14,8 +16,18 @@ export class CreditDeclined extends Error {
   }
 }
 
+/** What exists on chain for a hold's receivable. */
+export type ReceivableLookup =
+  | { state: "none" } // no receivable for this buyerRef
+  | { state: "unfunded"; receivableId: Hex } // uploaded (maybe confirmed), no facility drawn
+  | { state: "funded"; receivableId: Hex; fundedUsdc: bigint; txHash?: Hex };
+
 export interface CreditPort {
   guarantor: Address;
+  /**
+   * Resumable: a receivable already funded for `buyerRef` is returned without writing (its opening transaction only
+   * when it can still be read), and one uploaded or confirmed earlier is carried on from the missing step.
+   */
   finance(i: {
     jobId: string;
     agentId: string;
@@ -24,7 +36,9 @@ export interface CreditPort {
     dueDate: bigint;
     buyerRef: Hex;
     detailsCommitment: Hex;
-  }): Promise<{ receivableId: Hex; fundedUsdc: bigint; txHash: Hex }>;
+  }): Promise<{ receivableId: Hex; fundedUsdc: bigint; txHash?: Hex }>;
+  /** What exists on chain for this hold. Never writes. */
+  lookup(buyerRef: Hex): Promise<ReceivableLookup>;
   /** What lenders are due now (principal + fee). */
   owed(receivableId: Hex): Promise<bigint>;
   repay(receivableId: Hex, amountUsdc: bigint, attempt: string): Promise<{ txHash: Hex }>;
@@ -59,6 +73,37 @@ function lastTxHash(result: Record<string, unknown>): Hex {
   return last as Hex;
 }
 
+/** The fields of `get_receivable_status` the adapter relies on (docs/API.md: the `GET /receivables/:id` object + `decision`). */
+const ReceivableStatus = z.object({
+  state: z.string(),
+  seller: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  funded: z.string().regex(/^\d+$/),
+  evidence: z.array(z.object({ label: z.string(), url: z.string() })),
+  decision: z.object({ approved: z.boolean(), reasons: z.array(z.string()) }).optional(),
+});
+type ReceivableStatus = z.infer<typeof ReceivableStatus>;
+
+/** `get_receivable_status` for `id`, or undefined when the server knows no receivable (registered or pending) by that id. */
+async function statusOf(agent: SellerAgent, id: Hex): Promise<ReceivableStatus | undefined> {
+  try {
+    return ReceivableStatus.parse(await agent.status(id));
+  } catch (err) {
+    if (err instanceof ToolCallError && err.code === "NOT_FOUND") return undefined;
+    throw err;
+  }
+}
+
+/** Funded once the facility records a principal; the opening transaction from the server's `FacilityFunded` evidence link. */
+function lookupOf(receivableId: Hex, status: ReceivableStatus | undefined): ReceivableLookup {
+  if (!status) return { state: "none" };
+  const fundedUsdc = BigInt(status.funded);
+  if (fundedUsdc === 0n) return { state: "unfunded", receivableId };
+  const txHash = status.evidence.find((e) => e.label === "FacilityFunded")?.url.match(/\/(0x[0-9a-fA-F]{64})$/)?.[1] as Hex | undefined;
+  return { state: "funded", receivableId, fundedUsdc, ...(txHash ? { txHash } : {}) };
+}
+
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 export function mcpCredit(o: {
   guarantor: BuyerAgent;
   guarantorAddress: Address;
@@ -70,16 +115,42 @@ export function mcpCredit(o: {
   return {
     guarantor: o.guarantorAddress,
 
-    async finance({ agentId, amountUsdc, dueDate, buyerRef, detailsCommitment }) {
+    async finance({ agentId, seller: sellerAddress, amountUsdc, dueDate, buyerRef, detailsCommitment }) {
       const seller = Object.hasOwn(o.sellers, agentId) ? o.sellers[agentId] : undefined;
       if (!seller) throw new Error(`no seller agent for agent ${agentId}`);
-      const upload = await seller.run({ invoice: { buyer: o.guarantorAddress, amount: amountUsdc, dueDate, buyerRef, detailsCommitment } });
-      const { decision } = await o.guarantor.confirm(upload);
-      if (!decision.approved) throw new CreditDeclined(decision.reasons);
-      const opened = await seller.openFacility(upload.id);
+      const receivableId = computeReceivableId(o.guarantorAddress, buyerRef);
+      const checkSeller = (actual: string) => {
+        if (!sameAddress(actual, sellerAddress)) throw new Error(`receivable ${receivableId} names seller ${actual}, not ${sellerAddress}`);
+      };
+
+      const status = await statusOf(seller, receivableId);
+      const found = lookupOf(receivableId, status);
+      // A funded receivable is the guarantor's loan whoever its seller is: returned as is. The seller checks guard writes.
+      if (found.state === "funded") return { receivableId, fundedUsdc: found.fundedUsdc, ...(found.txHash ? { txHash: found.txHash } : {}) };
+      if (status && status.state !== "Pending") {
+        // Registered but not funded: only the facility is missing.
+        checkSeller(status.seller);
+        if (status.decision && !status.decision.approved) throw new CreditDeclined(status.decision.reasons);
+      } else {
+        // Nothing, or only a pending upload: the same idempotency key replays that upload rather than adding one.
+        const upload = await seller.run({ invoice: { buyer: o.guarantorAddress, amount: amountUsdc, dueDate, buyerRef, detailsCommitment } });
+        if (!sameAddress(upload.id, receivableId)) throw new Error(`upload_receivable returned id ${upload.id}, expected ${receivableId}`);
+        checkSeller(upload.confirmationRequest.typedData.message.seller);
+        const { decision } = await o.guarantor.confirm(upload);
+        if (!decision.approved) throw new CreditDeclined(decision.reasons);
+      }
+      const opened = await seller.openFacility(receivableId);
       const fundedUsdc = BigInt(opened.funded);
       if (fundedUsdc === 0n) throw new CreditDeclined(["NO_LENDER_FUNDS"]);
-      return { receivableId: upload.id, fundedUsdc, txHash: opened.txHash };
+      return { receivableId, fundedUsdc, txHash: opened.txHash };
+    },
+
+    async lookup(buyerRef) {
+      // `get_receivable_status` is open to any role: any seller agent's session can read it.
+      const reader = Object.values(o.sellers)[0];
+      if (!reader) throw new Error("no seller agent to read receivables with");
+      const receivableId = computeReceivableId(o.guarantorAddress, buyerRef);
+      return lookupOf(receivableId, await statusOf(reader, receivableId));
     },
 
     owed: (receivableId) => o.lenderDue(receivableId),

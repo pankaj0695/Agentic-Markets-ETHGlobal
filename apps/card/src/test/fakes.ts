@@ -2,7 +2,7 @@
 import type { Buffer } from "node:buffer";
 import { computeReceivableId } from "@casheth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
-import { CreditDeclined, type CreditPort } from "../credit.js";
+import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
 import type { Job } from "../store.js";
@@ -95,10 +95,12 @@ export class FakeCredit implements CreditPort {
   financeErrors = 0;
   /** With `financeErrors`: the failing call funds the receivable first, then throws, like a response lost in transit. */
   financeErrorAfterFunding = false;
+  /** The next this many `lookup` calls throw (a failed read). */
+  lookupErrors = 0;
   advanceBps = 4000;
   feeUsdc = 0n;
   readonly receivables = new Map<Hex, FakeReceivable>();
-  readonly calls: { method: "finance" | "owed" | "repay"; args: unknown[] }[] = [];
+  readonly calls: { method: "finance" | "lookup" | "owed" | "repay"; args: unknown[] }[] = [];
   private readonly repays = new Map<string, { txHash: Hex }>();
   private txs = 0;
 
@@ -113,10 +115,8 @@ export class FakeCredit implements CreditPort {
     return out;
   }
 
-  /** Idempotent per job: the same job (and so the same hold and buyerRef) replays its first result, like the tools. */
+  /** The receivable's id is deterministic from (guarantor, buyerRef): a funded one is returned, like `mcpCredit`. */
   private fund(i: FinanceInput) {
-    const existing = [...this.receivables.values()].find((r) => r.jobId === i.jobId);
-    if (existing) return { receivableId: existing.receivableId, fundedUsdc: existing.fundedUsdc, txHash: existing.txHash };
     const receivableId = computeReceivableId(this.guarantor, i.buyerRef);
     const replay = this.receivables.get(receivableId);
     if (replay) return { receivableId, fundedUsdc: replay.fundedUsdc, txHash: replay.txHash };
@@ -125,6 +125,16 @@ export class FakeCredit implements CreditPort {
     const txHash = this.tx();
     this.receivables.set(receivableId, { ...i, receivableId, fundedUsdc, txHash, repaidUsdc: 0n });
     return { receivableId, fundedUsdc, txHash };
+  }
+
+  async lookup(buyerRef: Hex): Promise<ReceivableLookup> {
+    this.calls.push({ method: "lookup", args: [buyerRef] });
+    if (this.lookupErrors > 0) {
+      this.lookupErrors--;
+      throw new Error("lookup: read failed");
+    }
+    const r = this.receivables.get(computeReceivableId(this.guarantor, buyerRef));
+    return r ? { state: "funded", receivableId: r.receivableId, fundedUsdc: r.fundedUsdc, txHash: r.txHash } : { state: "none" };
   }
 
   async owed(receivableId: Hex) {
