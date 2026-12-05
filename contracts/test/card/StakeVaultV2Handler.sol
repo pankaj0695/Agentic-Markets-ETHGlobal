@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import { console } from "forge-std/console.sol";
+import { CardSigners } from "./CardSigners.sol";
+import { HoldAttestor } from "../../src/card/HoldAttestor.sol";
+import { StakeVaultV2 } from "../../src/card/StakeVaultV2.sol";
+import { VerdictRegistry } from "../../src/card/VerdictRegistry.sol";
+import { RepaymentRouter } from "../../src/core/RepaymentRouter.sol";
+import { IReceivableRegistry } from "../../src/core/interfaces/IReceivableRegistry.sol";
+import { ICreditFacility } from "../../src/core/interfaces/ICreditFacility.sol";
+import { MockUSDC } from "../mocks/MockUSDC.sol";
+
+/// @notice The v1 `StakeVaultHandler` ported to StakeVaultV2, plus its new paths: drives the vault on top of the
+///         real registry, facility, repayment router and card stack through bonds, reserve funding, withdrawal
+///         requests / cancels / withdrawals, job locks (by the controller or the seller), releases, public
+///         covers (with recapture), sweeps, recapture allowance changes, verdicts, hold voids, chargebacks
+///         (opened, won, lost), overdue / default marks, buyer repayments and time.
+/// @dev Two operators: the receivables' seller and an operator that is never a seller (it can only bond and
+///      withdraw). The lock ids are the four funded receivables, each with an open hold attested for the seller.
+///      Probes that must fail go through try/catch and are counted in `acceptedBadProbe` if the vault accepts
+///      them: a cover of an unregistered or not yet coverable job, a release before Repaid, a lock of the
+///      non-seller or without the recapture allowance, a lock / withdrawal request / withdrawal by an operator
+///      with debt, and a second chargeback on one id. Every cover is checked against `previewCover` and the
+///      recapture rules (`coverMismatch`).
+contract StakeVaultV2Handler is CardSigners {
+    uint256 public constant N_OPS = 2;
+    uint256 public constant N_LOCK_IDS = 4;
+    uint256 internal constant MAX_AMOUNT = 5_000_000;
+    uint256 internal constant OVERDUE_AFTER = 7 days;
+    uint256 internal constant DEFAULT_AFTER = 30 days;
+
+    StakeVaultV2 public vault;
+    MockUSDC public usdc;
+    RepaymentRouter public router;
+    IReceivableRegistry public registry;
+    ICreditFacility public facility;
+    HoldAttestor public holds;
+    VerdictRegistry public verdicts;
+    address public controller;
+    address public buyer;
+    address public stranger;
+    address public payer;
+    address[N_OPS] public operators;
+    bytes32[N_LOCK_IDS] public lockIds;
+    address[2] public lenders;
+    Key[] internal attestors;
+    Key[] internal evaluators;
+
+    uint256 public currentTime;
+
+    uint256 public coverMismatch;
+    uint256 public acceptedBadProbe;
+    uint256 public ghostSlashed;
+    mapping(bytes32 => uint256) public ghostOpenFrozen;
+
+    uint256 public covers;
+    uint256 public partialCovers;
+    uint256 public reserveCovers;
+    uint256 public recaptures;
+    uint256 public passedCovers;
+    uint256 public chargebacksLost;
+    uint256 public chargebacksWon;
+    uint256 public sweeps;
+    uint256 public withdrawals;
+    uint256 public debtProbes;
+
+    struct Snap {
+        uint256 lenders;
+        uint256 vault;
+        uint256 stake;
+        uint256 reserve;
+        uint256 debt;
+        uint256 frozen;
+    }
+
+    constructor(
+        StakeVaultV2 vault_,
+        address controller_,
+        address buyer_,
+        address seller_,
+        bytes32[N_LOCK_IDS] memory receivables_,
+        address[2] memory lenders_,
+        Key[] memory attestors_,
+        Key[] memory evaluators_
+    ) {
+        vault = vault_;
+        usdc = MockUSDC(address(vault_.USDC()));
+        router = vault_.ROUTER();
+        registry = vault_.REGISTRY();
+        facility = vault_.FACILITY();
+        holds = vault_.HOLDS();
+        verdicts = vault_.VERDICTS();
+        controller = controller_;
+        buyer = buyer_;
+        stranger = makeAddr("inv.stranger");
+        payer = makeAddr("inv.payer");
+        operators[0] = seller_;
+        operators[1] = makeAddr("inv.otherOperator");
+        lockIds = receivables_;
+        lenders = lenders_;
+        for (uint256 i; i < attestors_.length; ++i) {
+            attestors.push(attestors_[i]);
+        }
+        for (uint256 i; i < evaluators_.length; ++i) {
+            evaluators.push(evaluators_[i]);
+        }
+        currentTime = block.timestamp;
+    }
+
+    modifier useTime() {
+        vm.warp(currentTime);
+        _;
+    }
+
+    // ------------------------------------------------------------------ stake
+
+    function bond(uint256 opSeed, uint256 amount) external useTime {
+        amount = _bound(amount, 1, MAX_AMOUNT);
+        address op = operators[opSeed % N_OPS];
+        usdc.mint(payer, amount);
+        vm.startPrank(payer);
+        usdc.approve(address(vault), amount);
+        vault.bond(op, amount);
+        vm.stopPrank();
+    }
+
+    function fundReserve(uint256 amount) external useTime {
+        amount = _bound(amount, 1, MAX_AMOUNT);
+        usdc.mint(payer, amount);
+        vm.startPrank(payer);
+        usdc.approve(address(vault), amount);
+        vault.fundReserve(amount);
+        vm.stopPrank();
+    }
+
+    function requestWithdraw(uint256 opSeed, uint256 amount) external useTime {
+        address op = operators[opSeed % N_OPS];
+        if (vault.debtOf(op) != 0) {
+            ++debtProbes;
+            vm.prank(op);
+            try vault.requestWithdraw(1) {
+                ++acceptedBadProbe;
+            } catch { }
+            return;
+        }
+        uint256 free = vault.freeStakeOf(op);
+        if (free == 0) return;
+        amount = _bound(amount, 1, free);
+        vm.prank(op);
+        vault.requestWithdraw(amount);
+    }
+
+    function cancelWithdraw(uint256 opSeed) external useTime {
+        address op = operators[opSeed % N_OPS];
+        (, uint256 at) = vault.withdrawRequestOf(op);
+        if (at == 0) return;
+        vm.prank(op);
+        vault.cancelWithdraw();
+    }
+
+    function withdraw(uint256 opSeed) external useTime {
+        address op = operators[opSeed % N_OPS];
+        if (vault.debtOf(op) != 0) {
+            ++debtProbes;
+            vm.prank(op);
+            try vault.withdraw() {
+                ++acceptedBadProbe;
+            } catch { }
+            return;
+        }
+        (uint256 amount, uint256 at) = vault.withdrawRequestOf(op);
+        if (at == 0 || currentTime < at) return;
+        uint256 free = vault.freeStakeOf(op);
+        if ((amount < free ? amount : free) == 0) return;
+        vm.prank(op);
+        vault.withdraw();
+        ++withdrawals;
+    }
+
+    /// @dev The seller sets its recapture allowance: revoked, below the advance, or ample.
+    function approve(uint256 seed) external useTime {
+        uint256 amount = seed % 3 == 0 ? 0 : seed % 3 == 1 ? _bound(seed, 0, 6_000_000) : 100_000_000;
+        vm.prank(operators[0]);
+        usdc.approve(address(vault), amount);
+    }
+
+    /// @dev The seller earns `earned` in its wallet (it must hold USDC for a sweep), then anyone sweeps its debt.
+    function sweepDebt(uint256 earned) external useTime {
+        address op = operators[0];
+        usdc.mint(op, _bound(earned, 0, MAX_AMOUNT));
+        if (vault.debtOf(op) == 0 || usdc.allowance(op, address(vault)) == 0 || usdc.balanceOf(op) == 0) return;
+        uint256 reserveBefore = vault.reserve();
+        uint256 debtBefore = vault.debtOf(op);
+        vm.prank(stranger);
+        vault.sweepDebt(op);
+        if (vault.reserve() - reserveBefore != debtBefore - vault.debtOf(op)) ++coverMismatch;
+        ++sweeps;
+    }
+
+    // ------------------------------------------------------------------ locks
+
+    function lock(uint256 idSeed, uint256 opSeed, uint256 amount, bool bySeller) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        address op = operators[opSeed % N_OPS];
+        (address holder,) = vault.lockOf(id);
+        if (holder != address(0) || registry.state(id) != IReceivableRegistry.State.Financed) return;
+        if (!holds.isOpen(id)) return;
+
+        uint256 minLock = vault.MIN_LOCK();
+        address caller = bySeller ? op : controller;
+        bool lowAllowance = usdc.allowance(op, address(vault)) < facility.facilityInfo(id).funded;
+        if (op != operators[0] || vault.debtOf(op) != 0 || lowAllowance) {
+            if (vault.debtOf(op) != 0) ++debtProbes;
+            vm.prank(caller);
+            try vault.lock(id, op, minLock) {
+                ++acceptedBadProbe;
+            } catch { }
+            return;
+        }
+        uint256 free = vault.freeStakeOf(op);
+        if (free < minLock || vault.lockCountOf(op) >= vault.MAX_LOCKS_PER_OPERATOR()) return;
+        amount = _bound(amount, minLock, free);
+        vm.prank(caller);
+        vault.lock(id, op, amount);
+    }
+
+    function release(uint256 idSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        (address holder,) = vault.lockOf(id);
+        if (holder == address(0)) return;
+        bool repaid = registry.state(id) == IReceivableRegistry.State.Repaid;
+        vm.prank(stranger);
+        if (repaid) {
+            vault.release(id);
+        } else {
+            try vault.release(id) {
+                ++acceptedBadProbe;
+            } catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------ cover
+
+    /// @dev Every other cover is first funded so that it makes the lenders whole with up to 1 USDC from the
+    ///      reserve: that is the path where the undrawn advance comes back and the recapture splits between the
+    ///      reserve and the stake (rare otherwise under the binding reserve caps).
+    function cover(uint256 idSeed, uint256 mode) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        (address holder,) = vault.lockOf(id);
+        if (holder == address(0) || !_coverable(id)) {
+            vm.prank(stranger);
+            try vault.cover(id) {
+                ++acceptedBadProbe;
+            } catch { }
+            return;
+        }
+        if (mode % 2 == 0) _fundToCover(id, holder);
+        (uint256 owed, uint256 fromStake, uint256 fromReserve, uint256 loss) = vault.previewCover(id);
+        if (owed == 0 || fromStake + fromReserve == 0) return;
+        bool passed = verdicts.outcomeOf(id) == 1 && !verdicts.isDisputed(id);
+
+        Snap memory b = _snap(holder);
+        vm.prank(stranger);
+        vault.cover(id);
+        Snap memory a = _snap(holder);
+
+        uint256 pay = fromStake + fromReserve;
+        uint256 take = a.vault + pay - b.vault;
+        uint256 toReserve = take < fromReserve ? take : fromReserve;
+        ++covers;
+        if (loss != 0) ++partialCovers;
+        if (fromReserve != 0) ++reserveCovers;
+        if (take != 0) ++recaptures;
+        if (passed) ++passedCovers;
+        if (a.lenders - b.lenders != pay) ++coverMismatch;
+        if (take > pay) ++coverMismatch;
+        if (usdc.allowance(address(vault), address(router)) != 0) ++coverMismatch;
+        if (router.lenderDue(id) != loss) ++coverMismatch;
+        if (a.stake != b.stake - fromStake + (take - toReserve)) ++coverMismatch;
+        if (a.reserve != b.reserve - fromReserve + toReserve) ++coverMismatch;
+        if (a.debt != (passed ? b.debt : b.debt + fromReserve - toReserve)) ++coverMismatch;
+        if (passed && fromStake != 0) ++coverMismatch;
+        if (fromStake > b.stake - b.frozen || a.frozen != b.frozen) ++coverMismatch;
+        if (vault.reserveUsedOf(id) > vault.maxReservePerCover()) ++coverMismatch;
+    }
+
+    function _fundToCover(bytes32 id, address op) internal {
+        uint256 owed = router.lenderDue(id);
+        if (owed == 0) return;
+        if (vault.reserve() < 1_000_000) {
+            usdc.mint(payer, 1_000_000);
+            vm.startPrank(payer);
+            usdc.approve(address(vault), 1_000_000);
+            vault.fundReserve(1_000_000);
+            vm.stopPrank();
+        }
+        uint256 want = owed > 1_000_000 ? owed - 1_000_000 : 0;
+        uint256 unfrozen = vault.stakeOf(op) - vault.frozenOf(op);
+        uint256 top = (want > unfrozen ? want - unfrozen : 0) + vault.debtOf(op);
+        if (top == 0) return;
+        usdc.mint(payer, top);
+        vm.startPrank(payer);
+        usdc.approve(address(vault), top);
+        vault.bond(op, top);
+        vm.stopPrank();
+    }
+
+    // ------------------------------------------------------------------ card stack
+
+    function voidHold(uint256 idSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        if (holds.isVoid(id)) return;
+        (,, bytes32 holdHash,,,,) = holds.holdOf(id);
+        uint64 at = uint64(currentTime);
+        holds.voidHold(id, at, _sigs(holds.hashVoid(id, holdHash, at), attestors));
+    }
+
+    function verdict(uint256 idSeed, bool pass) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        if (verdicts.verdictOf(id).submittedAt != 0) return;
+        VerdictRegistry.Verdict memory v = VerdictRegistry.Verdict({
+            id: id,
+            specHash: keccak256("doc"),
+            deliverableHash: bytes32(0),
+            outcome: pass ? 1 : 2,
+            reason: 0,
+            issuedAt: uint64(currentTime)
+        });
+        verdicts.submit(v, _sigs(verdicts.hashVerdict(v), evaluators));
+    }
+
+    function openChargeback(uint256 idSeed, uint256 amount) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        if (vault.jobOperator(id) == address(0)) return;
+        StakeVaultV2.ChargebackNotice memory n = _notice(id, 1, _bound(amount, 1, MAX_AMOUNT));
+        bytes[] memory sigs = _sigs(vault.hashChargeback(n), attestors);
+        (address op,,,) = vault.chargebackOf(id);
+        if (op != address(0)) {
+            try vault.openChargeback(n, sigs) {
+                ++acceptedBadProbe;
+            } catch { }
+            return;
+        }
+        vault.openChargeback(n, sigs);
+        (,,, uint256 frozen) = vault.chargebackOf(id);
+        ghostOpenFrozen[id] = frozen;
+    }
+
+    function resolveChargeback(uint256 idSeed, uint256 lostSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        bool lost = lostSeed % 2 == 0;
+        (, bool open,, uint256 frozen) = vault.chargebackOf(id);
+        if (!open) return;
+        StakeVaultV2.ChargebackNotice memory n = _notice(id, lost ? 3 : 2, 0);
+        vault.resolveChargeback(n, _sigs(vault.hashChargeback(n), attestors));
+        ghostOpenFrozen[id] = 0;
+        if (lost) {
+            ghostSlashed += frozen;
+            ++chargebacksLost;
+        } else {
+            ++chargebacksWon;
+        }
+    }
+
+    // ------------------------------------------------------------------ receivables and time
+
+    function markOverdue(uint256 idSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        if (registry.state(id) != IReceivableRegistry.State.Financed) return;
+        if (facility.facilityInfo(id).status != 1) return;
+        if (currentTime < uint256(facility.facilityInfo(id).dueDate) + OVERDUE_AFTER) return;
+        facility.markOverdue(id);
+    }
+
+    function markDefaulted(uint256 idSeed) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        IReceivableRegistry.State s = registry.state(id);
+        if (s != IReceivableRegistry.State.Financed && s != IReceivableRegistry.State.Overdue) return;
+        if (currentTime < uint256(facility.facilityInfo(id).dueDate) + DEFAULT_AFTER) return;
+        facility.markDefaulted(id);
+    }
+
+    function buyerRepay(uint256 idSeed, uint256 amount) external useTime {
+        bytes32 id = lockIds[idSeed % N_LOCK_IDS];
+        IReceivableRegistry.State s = registry.state(id);
+        if (
+            s != IReceivableRegistry.State.Financed && s != IReceivableRegistry.State.Overdue
+                && s != IReceivableRegistry.State.Defaulted && s != IReceivableRegistry.State.Repaid
+        ) return;
+        amount = _bound(amount, 1, 3_000_000);
+        usdc.mint(buyer, amount);
+        vm.startPrank(buyer);
+        usdc.approve(address(router), amount);
+        router.repay(id, amount);
+        vm.stopPrank();
+    }
+
+    function warp(uint256 dtSeed) external {
+        currentTime += dtSeed % 4 == 0 ? _bound(dtSeed / 4, 1 days, 40 days) : _bound(dtSeed / 4, 1 hours, 3 days);
+        vm.warp(currentTime);
+    }
+
+    // ------------------------------------------------------------------ helpers and views
+
+    function _coverable(bytes32 id) internal view returns (bool) {
+        IReceivableRegistry.Receivable memory r = registry.get(id);
+        if (r.state == IReceivableRegistry.State.Overdue || r.state == IReceivableRegistry.State.Defaulted) {
+            return true;
+        }
+        if (currentTime > uint256(r.dueDate) + 1 days) return true;
+        return verdicts.finalOutcome(id) == 2 || holds.isVoid(id);
+    }
+
+    function _notice(bytes32 id, uint8 status, uint256 amount)
+        internal
+        view
+        returns (StakeVaultV2.ChargebackNotice memory)
+    {
+        return StakeVaultV2.ChargebackNotice({
+            id: id, status: status, amount: amount, issuedAt: uint64(currentTime), vault: address(vault)
+        });
+    }
+
+    function _snap(address op) internal view returns (Snap memory s) {
+        s.lenders = usdc.balanceOf(lenders[0]) + usdc.balanceOf(lenders[1]);
+        s.vault = usdc.balanceOf(address(vault));
+        s.stake = vault.stakeOf(op);
+        s.reserve = vault.reserve();
+        s.debt = vault.debtOf(op);
+        s.frozen = vault.frozenOf(op);
+    }
+
+    function reportCoverage() external view {
+        console.log("covers", covers);
+        console.log("partialCovers", partialCovers);
+        console.log("reserveCovers", reserveCovers);
+        console.log("recaptures", recaptures);
+        console.log("passedCovers", passedCovers);
+        console.log("chargebacksLost", chargebacksLost);
+        console.log("chargebacksWon", chargebacksWon);
+        console.log("sweeps", sweeps);
+        console.log("withdrawals", withdrawals);
+        console.log("debtProbes", debtProbes);
+    }
+
+    function operatorList() external view returns (address[N_OPS] memory) {
+        return operators;
+    }
+
+    function lockIdList() external view returns (bytes32[N_LOCK_IDS] memory) {
+        return lockIds;
+    }
+}
