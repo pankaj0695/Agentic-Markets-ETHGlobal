@@ -98,6 +98,14 @@ describe("adversarial input", () => {
     expect(timed(() => deterministicChecks(loose, text))).toBeLessThan(200);
   });
 
+  it("scans an under-limit run of trailing punctuation in well under 100 ms", () => {
+    const text = "https://a" + ".".repeat(59_000) + "x";
+    expect(text.length).toBeLessThanOrEqual(MAX_DELIVERABLE_CHARS);
+    let checks: ReturnType<typeof deterministicChecks> = [];
+    expect(timed(() => { checks = deterministicChecks(loose, text); })).toBeLessThan(100);
+    expect(byName(checks)["sources"]!.detail).not.toMatch(/too large/i);
+  });
+
   it("does not scan oversize text for URLs", () => {
     const text = "https://a.example/x ".repeat(100_000);
     let checks: ReturnType<typeof deterministicChecks> = [];
