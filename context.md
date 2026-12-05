@@ -20,10 +20,10 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 | SQLite store, access control, robustness fixes | Built and reviewed; review fix applied |
 | Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
 | Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
-| Governed mode in the service | Being built |
+| Governed mode in the service | Built (653 service tests) and run live; review found four issues, fixes in progress |
 | Chargebacks, reconciliation, agent revenue and cost ledger | Specified, queued |
 | Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
-| Live run of the full stack | Not started |
+| Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
 
 ## 1. Card jobs service (`apps/card`)
 
@@ -117,6 +117,22 @@ All nine contracts were deployed in one run on Hedera testnet (chain 296, block 
 - **Checked on chain after deploying:** owners, controller, the cross-references between the four contracts, the live router address, fee, thresholds and delays all read back as intended.
 - **Why it matters:** the claims in section 3 are now verifiable by anyone on HashScan, not only in tests.
 
+## 2f. Live run of the governed stack (testnet, 2026-12-05)
+
+Run with nine real signer processes (three attestors, three evaluators, three arbiters), Stripe in test mode and the deployed contracts. Funding: the seller bonded 3 USDC of stake and approved the vault for 20 USDC; the reserve got 5 USDC and the settlement float 15 USDC; the relayer got 2 USDC for dispute bonds.
+
+| Step | Passing job `job_428cfd4e06f4538e` | Failing job `job_6c31741726b50b57` |
+|---|---|---|
+| Hold attested by 2 of 3 attestors | `0x2707a57cf471539a00c72fc31aaa7f0216f01cce837d2a1c7c040c594ba11f8c` | `0x235f48d8781ba60ce86fd8d1fefd53b8fc8b1e7d2685ecff4e90af02f28484d7` |
+| Lenders fund 4 USDC, stake locked | lock `0x6907e4bcb904545295f4f8e4704bb01630a4e4bc82a10c5a61fdd6263f642e39` (3 USDC) | lock `0xb9912477e887be3d3005a36be25f5f3773f3f10b6caa687d99667a185c955847` (2 USDC) |
+| Verdict by 2 of 3 evaluators | Pass, `0x5babaa96ba4eb93d1981bd6ce6557f1ea8c226e242adb982d9b70acc40c6c129` | Fail, `0x8cb7c2b9cb2fd8de07334ebfd238aaef203ebbe3127fedfd07b2d14ef510b9d7` |
+| Outcome | Card captured ($5 + $1.50 tip); settlement vault repaid the lenders 4.023671 USDC, kept a 0.10 fee, sent 0.15 of the tip to lenders and 0.20 to the reserve: `0x10816bd1373f6d2e40ddc2640800de887160ec3d7992ea84b73759440c837d73`; stake released, hold closed | After the 300 second dispute window the card hold was cancelled, the attestors voided it on chain (`0x7244904933d113a1f66a59a76934c400a28f7370400130e6bc4bd4799351ab4e`) and the vault covered the lenders: the seller's refund (1.75 USDC) was taken back through its allowance, its stake fell from 3.0 to 2.739151 USDC, and the reserve paid nothing |
+
+- **Why it matters:** this is the proof that the governance design works outside tests: no single key decided either outcome, and the failing operator, not the lenders or the reserve, bore the loss.
+- **Not run live:** a customer dispute with an arbiter ruling, a chargeback, and a cover that draws on the reserve.
+- **What stopped the dispute run:** the lenders would not fund a third job. Every card job has the same buyer on chain (the guarantor), and each lender strategy caps its lifetime exposure per buyer; that counter never falls in the live credit contracts. Lender A has reached its cap and lender B's strategy is spent. New card jobs need either a lender to ship a strategy with more room, or a new guarantor identity. Both change the live demo set-up, so they wait for the owner.
+- **Gas:** the coordinator account needed 10 test HBAR from the KYA issuer account to open facilities after paying for the deployment.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -142,7 +158,7 @@ All nine contracts were deployed in one run on Hedera testnet (chain 296, block 
 | Jobs lived in one JSON file; job creation was open to anyone | SQLite store, rate limits, optional creation keys, an admin API | Platform task |
 | One seller identity and one worker for every agent | Operators as records with their own seller identity; one worker per agent; parallel purchases | Platform task |
 | A stalled mirror node stalled waiting covers | Fall back to the JSON-RPC node for receipts and freshness | Service task |
-| A lender's exposure counter per buyer only grows in the live opcode | Not changed: it needs a redeploy of the whole live credit stack. Bounded instead by the attestor's open caps, which fall when a hold closes | Left open by choice |
+| A lender's exposure counter per buyer only grows in the live opcode | Not changed: it needs a redeploy of the whole live credit stack. This limit is binding in practice: all card jobs share one buyer, so lenders stop funding once their per-buyer cap is used (seen live, section 2f). Until the credit contracts are redeployed, lenders must ship strategies with larger caps or the guarantor must be rotated | Open |
 
 ## 4. How the work is done
 
@@ -163,3 +179,4 @@ All nine contracts were deployed in one run on Hedera testnet (chain 296, block 
 - 2026-12-05: Signer services built; review found one critical and five important issues, all fixed.
 - 2026-12-05: Contracts and platform branches merged on `card-feat`; service integration started.
 - 2026-12-05: Contract and signer re-reviews passed; governance stack deployed to testnet and its wiring verified on chain.
+- 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
