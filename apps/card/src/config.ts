@@ -5,6 +5,17 @@ import { z } from "zod";
 
 type Source = Record<string, string | undefined>;
 
+/** The party that runs catalogue agents (`CARD_OPERATORS`). */
+export type OperatorConfig = {
+  /** Slug, `[a-z0-9-]{1,32}`. */
+  id: string;
+  name: string;
+  /** Demo identity prefix of its seller (e.g. `SELLER`, read as `<PREFIX>_KEY` / `_ID`): the receivables' seller and the stake's owner. */
+  seller: string;
+  /** Bearer token for its routes, at least 24 characters. Absent only for the operator synthesised from `CARD_SELLER`. */
+  token?: string;
+};
+
 export type AgentOffer = {
   /** Slug, `[a-z0-9-]{1,32}`. */
   id: string;

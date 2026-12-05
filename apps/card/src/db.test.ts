@@ -24,8 +24,26 @@ describe("CardDb", () => {
     expect(db.sql.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     expect(db.sql.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
     const tables = (db.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
-    expect(tables).toEqual(["events", "jobs", "ledger_entries", "ledger_lender_bonus", "ledger_reserve", "ledger_stakes", "meta"]);
+    expect(tables).toEqual(["events", "jobs", "ledger_entries", "ledger_lender_bonus", "ledger_reserve", "ledger_stakes", "meta", "operators"]);
     db.close();
+  });
+
+  it("migrates a schema 1 database to the current version: the operators table is added, nothing else changes", () => {
+    const file = join(tempDir(), "card.db");
+    const raw = new DatabaseSync(file);
+    raw.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, payment_intent TEXT UNIQUE, card_fingerprint TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+      INSERT INTO jobs VALUES ('job_1', 'settled', NULL, NULL, 1, 1, '{"id":"job_1"}');`);
+    raw.close();
+    const db = CardDb.open({ file });
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(db.meta("schema_version")).toBe("2");
+    expect(db.sql.prepare("SELECT COUNT(*) AS n FROM operators").get()).toEqual({ n: 0 });
+    expect(db.sql.prepare("SELECT id FROM jobs").all()).toEqual([{ id: "job_1" }]);
+    db.close();
+    expect(CardDb.open({ file }).meta("schema_version")).toBe("2");
   });
 
   it("serves byPaymentIntent and openByFingerprint from indexes, not scans", () => {

@@ -10,12 +10,28 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
 /** What the one-time import took from the legacy JSON files (recorded in `meta` as `legacy_import`). */
 export type LegacyImport = { at: number; jobsFile?: string; reserveFile?: string; jobs: number; events: number; ledgerEntries: number };
+
+/** Schema 2: the operators that run catalogue agents (`operators.ts`); the token is stored only as its SHA-256. */
+const OPERATORS = `
+CREATE TABLE operators (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  seller_address TEXT,
+  identity_prefix TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active', 'suspended')),
+  token_hash TEXT,
+  created_at INTEGER NOT NULL
+);
+`;
+
+/** Each step takes a database at version `from` to `from + 1`. */
+const MIGRATIONS: { from: number; sql: string }[] = [{ from: 1, sql: OPERATORS }];
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -43,7 +59,7 @@ CREATE TABLE ledger_entries (
 );
 -- Per-memo idempotency: a reserve credit, a lender bonus or a cover applies once per memo (stake entries repeat).
 CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (kind, memo) WHERE kind <> 'stake';
-`;
+${OPERATORS}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };
@@ -159,6 +175,7 @@ export class CardDb {
       if (version > SCHEMA_VERSION) {
         throw new CardDbError(this.file, `schema version ${version} is newer than this service's ${SCHEMA_VERSION}: run a newer card service or restore a backup`);
       }
+      this.migrate(version);
       return undefined;
     }
     return this.tx(() => {
@@ -169,6 +186,18 @@ export class CardDb {
       if (imported) this.setMeta("legacy_import", JSON.stringify(imported));
       return imported;
     });
+  }
+
+  /** Brings an older schema up to `SCHEMA_VERSION`, one step per transaction. */
+  private migrate(version: number): void {
+    for (let v = version; v < SCHEMA_VERSION; v++) {
+      const step = MIGRATIONS.find((m) => m.from === v);
+      if (!step) throw new CardDbError(this.file, `no migration from schema version ${v}`);
+      this.tx(() => {
+        this.sql.exec(step.sql);
+        this.setMeta("schema_version", String(v + 1));
+      });
+    }
   }
 
   private importLegacy(legacy: LegacyFiles, at: number): LegacyImport | undefined {

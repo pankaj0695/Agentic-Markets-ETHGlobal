@@ -1,0 +1,178 @@
+import { createHash } from "node:crypto";
+import type { Address } from "viem";
+import { describe, expect, it } from "vitest";
+import type { OperatorConfig } from "./config.js";
+import { CardDb } from "./db.js";
+import { MIN_OPERATOR_KYA_LEVEL, OperatorRegistry, checkOperators, type OperatorChecks } from "./operators.js";
+
+const A: Address = "0x1111111111111111111111111111111111111111";
+const B: Address = "0x2222222222222222222222222222222222222222";
+const TOKEN_A = "acme-operator-token-0123456789";
+const TOKEN_B = "beta-operator-token-0123456789";
+const acme: OperatorConfig = { id: "acme", name: "Acme", seller: "SELLER", token: TOKEN_A };
+const beta: OperatorConfig = { id: "beta", name: "Beta", seller: "SELLER_B", token: TOKEN_B };
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+const registry = (now = 1_800_000_000) => {
+  const db = CardDb.open();
+  return { db, reg: new OperatorRegistry(db, { now: () => now }) };
+};
+
+describe("OperatorRegistry", () => {
+  it("seeds the configured operators as active, with the resolved seller, the identity and only the token's hash", () => {
+    const { db, reg } = registry();
+    reg.load([acme, beta], { acme: { address: A }, beta: { address: B } });
+    expect(reg.list()).toEqual([
+      { id: "acme", name: "Acme", identity: "SELLER", seller: A, status: "active", createdAt: 1_800_000_000, hasToken: true, usable: true },
+      { id: "beta", name: "Beta", identity: "SELLER_B", seller: B, status: "active", createdAt: 1_800_000_000, hasToken: true, usable: true },
+    ]);
+    const row = db.sql.prepare("SELECT * FROM operators WHERE id = 'acme'").get() as Record<string, unknown>;
+    expect(row).toMatchObject({ name: "Acme", seller_address: A, identity_prefix: "SELLER", status: "active", token_hash: sha256(TOKEN_A), created_at: 1_800_000_000 });
+    expect(JSON.stringify(db.sql.prepare("SELECT * FROM operators").all())).not.toContain(TOKEN_A);
+  });
+
+  it("on a later start updates name and token hash but keeps the status the database owns", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db, { now: () => 1 }).load([acme], { acme: { address: A } });
+    new OperatorRegistry(db).setStatus("acme", "suspended");
+    const later = new OperatorRegistry(db, { now: () => 2 });
+    later.load([{ ...acme, name: "Acme Ltd", token: "a-new-operator-token-0123456789" }], { acme: { address: A } });
+    expect(later.get("acme")).toMatchObject({ name: "Acme Ltd", status: "suspended", createdAt: 1, usable: true });
+    expect(later.byToken(TOKEN_A)).toBeUndefined();
+    expect(later.byToken("a-new-operator-token-0123456789")?.id).toBe("acme");
+  });
+
+  it("keeps a failed check's operator with its reason as unusable for this process; the others stay usable", () => {
+    const { reg } = registry();
+    reg.load([acme, beta], { acme: { address: A }, beta: { error: "KYA level 1 on chain, at least 2 needed" } });
+    expect(reg.get("acme")).toMatchObject({ usable: true });
+    expect(reg.get("beta")).toMatchObject({ usable: false, unusableReason: "KYA level 1 on chain, at least 2 needed" });
+    expect(reg.get("beta")).not.toHaveProperty("seller");
+  });
+
+  it("records the seller once it resolves after a start where it did not", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db).load([beta], { beta: { error: "SELLER_B_KEY is not set" } });
+    const later = new OperatorRegistry(db);
+    later.load([beta], { beta: { address: B } });
+    expect(later.get("beta")).toMatchObject({ seller: B, usable: true });
+  });
+
+  it("refuses an operator whose identity changed since it was recorded: its stake is keyed by the recorded seller", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db).load([acme], { acme: { address: A } });
+    const moved = new OperatorRegistry(db);
+    moved.load([{ ...acme, seller: "SELLER_B" }], { acme: { address: B } });
+    expect(moved.get("acme")).toMatchObject({ identity: "SELLER", seller: A, usable: false, unusableReason: expect.stringMatching(/identity SELLER_B.*recorded.*SELLER/) });
+    const resolvedElsewhere = new OperatorRegistry(db);
+    resolvedElsewhere.load([acme], { acme: { address: B } });
+    expect(resolvedElsewhere.get("acme")).toMatchObject({ usable: false, unusableReason: expect.stringMatching(new RegExp(`${B}.*${A}`)) });
+  });
+
+  it("keeps an operator that left the configuration listed, but unusable", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db).load([acme, beta], { acme: { address: A }, beta: { address: B } });
+    const later = new OperatorRegistry(db);
+    later.load([acme], { acme: { address: A } });
+    expect(later.get("beta")).toMatchObject({ seller: B, usable: false, unusableReason: "not in the configuration" });
+    expect(later.list().map((o) => o.id)).toEqual(["acme", "beta"]);
+  });
+
+  it("an operator without a check result is unusable", () => {
+    const { reg } = registry();
+    reg.load([acme], {});
+    expect(reg.get("acme")).toMatchObject({ usable: false, unusableReason: "not checked" });
+  });
+
+  it("finds an operator by its token (none for an empty or unknown token, or an operator without one) and by seller", () => {
+    const { reg } = registry();
+    reg.load([acme, { id: "default", name: "Default operator", seller: "SELLER_C" }], { acme: { address: A }, default: { address: B } });
+    expect(reg.byToken(TOKEN_A)?.id).toBe("acme");
+    expect(reg.byToken("")).toBeUndefined();
+    expect(reg.byToken(TOKEN_B)).toBeUndefined();
+    expect(reg.get("default")).toMatchObject({ hasToken: false });
+    expect(reg.bySeller(A.toUpperCase().replace("0X", "0x") as Address)?.id).toBe("acme");
+    expect(reg.bySeller(B)?.id).toBe("default");
+    expect(reg.bySeller("0x3333333333333333333333333333333333333333")).toBeUndefined();
+  });
+
+  it("suspends and activates; an unknown operator is undefined", () => {
+    const { reg } = registry();
+    reg.load([acme], { acme: { address: A } });
+    expect(reg.setStatus("acme", "suspended")).toMatchObject({ id: "acme", status: "suspended" });
+    expect(reg.get("acme")?.status).toBe("suspended");
+    expect(reg.setStatus("acme", "active")?.status).toBe("active");
+    expect(reg.setStatus("nobody", "suspended")).toBeUndefined();
+  });
+});
+
+describe("checkOperators", () => {
+  const agent = (over: { id?: string; operatorId?: string; seller?: Address } = {}) => ({ id: "research-bot", operatorId: "acme", ...over });
+
+  const fakeChecks = (o: { addresses?: Record<string, Address>; levels?: Record<string, number>; unreadable?: Address[]; vault?: boolean } = {}) => {
+    const calls: string[] = [];
+    const checks: OperatorChecks = {
+      async resolve(identity) {
+        calls.push(`resolve ${identity}`);
+        const address = (o.addresses ?? { SELLER: A, SELLER_B: B })[identity];
+        if (!address) throw new Error(`${identity}_KEY is not set (run pnpm setup:accounts)`);
+        return address;
+      },
+      async kyaLevel(address) {
+        calls.push(`kya ${address}`);
+        return (o.levels ?? {})[address] ?? 2;
+      },
+      ...(o.vault
+        ? {
+            async stakePosition(address: Address) {
+              calls.push(`stake ${address}`);
+              if (o.unreadable?.includes(address)) throw new Error("vault unavailable");
+              return {};
+            },
+          }
+        : {}),
+    };
+    return { checks, calls };
+  };
+
+  it("resolves each identity and reads its KYA level; at least level 2 passes", async () => {
+    expect(MIN_OPERATOR_KYA_LEVEL).toBe(2);
+    const { checks, calls } = fakeChecks({ levels: { [B]: 3 } });
+    expect(await checkOperators([acme, beta], [agent()], checks)).toEqual({ acme: { address: A }, beta: { address: B } });
+    expect(calls).toEqual(expect.arrayContaining(["resolve SELLER", "resolve SELLER_B", `kya ${A}`, `kya ${B}`]));
+  });
+
+  it("fails only the operator whose identity does not resolve, whose KYA level is below 2 or (vault mode) whose stake cannot be read, and logs each", async () => {
+    const logs: { line: string; fields?: Record<string, unknown> }[] = [];
+    const log = (line: string, fields?: Record<string, unknown>) => logs.push({ line, ...(fields ? { fields } : {}) });
+    const gamma: OperatorConfig = { id: "gamma", name: "Gamma", seller: "SELLER_C", token: "gamma-operator-token-01234567" };
+    const delta: OperatorConfig = { id: "delta", name: "Delta", seller: "SELLER_D", token: "delta-operator-token-01234567" };
+    const D: Address = "0x4444444444444444444444444444444444444444";
+    const { checks } = fakeChecks({ addresses: { SELLER: A, SELLER_B: B, SELLER_D: D }, levels: { [B]: 1 }, unreadable: [D], vault: true });
+    const out = await checkOperators([acme, beta, gamma, delta], [], checks, log);
+    expect(out.acme).toEqual({ address: A });
+    expect(out.beta).toEqual({ error: `KYA level 1 on chain for ${B}, at least 2 needed` });
+    expect(out.gamma).toEqual({ error: expect.stringMatching(/identity SELLER_C does not resolve: SELLER_C_KEY is not set/) });
+    expect(out.delta).toEqual({ error: `stake position of ${D} cannot be read: vault unavailable` });
+    expect(logs.map((l) => l.fields?.operatorId)).toEqual(expect.arrayContaining(["beta", "gamma", "delta"]));
+    expect(logs).toHaveLength(3);
+    expect(logs[0]!.line).toMatch(/operator.*unusable/);
+  });
+
+  it("fails an operator one of whose agents names another seller address (the legacy seller field), ignoring case", async () => {
+    const { checks } = fakeChecks();
+    const ok = await checkOperators([acme], [agent({ seller: A.toLowerCase() as Address })], checks);
+    expect(ok.acme).toEqual({ address: A });
+    const bad = await checkOperators([acme, beta], [agent({ seller: B }), agent({ id: "beta-bot", operatorId: "beta", seller: B })], checks);
+    expect(bad.acme).toEqual({ error: expect.stringMatching(new RegExp(`agent research-bot.*${B}.*${A}`)) });
+    expect(bad.beta).toEqual({ address: B });
+  });
+
+  it("a KYA read that fails is a failed check, not a crash", async () => {
+    const { checks } = fakeChecks();
+    checks.kyaLevel = async () => {
+      throw new Error("relay 502");
+    };
+    expect(await checkOperators([acme], [], checks)).toEqual({ acme: { error: `KYA level of ${A} cannot be read: relay 502` } });
+  });
+});
