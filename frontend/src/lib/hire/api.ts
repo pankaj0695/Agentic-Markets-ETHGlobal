@@ -56,8 +56,10 @@ export type PublicJob = {
 };
 
 /** `GET /audit/jobs/:id`: the public view, with no brief, deliverable or token. Governed fields are as in `PublicJob`. */
-export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "evaluation" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover"> & {
+export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover"> & {
   txs?: Record<string, string>;
+  /** The audit view publishes each check's name and result only. */
+  evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean; detail?: string }[] };
 };
 
 /** `GET /audit/stack`: the governed card stack's contract addresses. */

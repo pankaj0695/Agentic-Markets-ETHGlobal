@@ -62,11 +62,27 @@ describe("GovernedBlock", () => {
   });
 
   it("shows who raised a dispute, its status and links", () => {
-    render(<GovernedBlock job={disputedJob} />);
+    render(<GovernedBlock job={disputedJob} viewer="customer" />);
     const block = screen.getByRole("region", { name: /who checked this/i });
     expect(block).toHaveTextContent(/you disputed this result/i);
     expect(block).toHaveTextContent(/arbiters are re-checking/i);
     expect(link(/dispute transaction/i).href).toBe("https://hashscan.io/testnet/transaction/0xdddd");
+  });
+
+  it("uses neutral wording for the public viewer", () => {
+    render(<GovernedBlock job={disputedJob} />);
+    expect(screen.getByText(/the customer disputed this result/i)).toBeInTheDocument();
+    expect(screen.queryByText(/you disputed/i)).not.toBeInTheDocument();
+  });
+
+  it("leaves no stray punctuation when a settlement part is absent", () => {
+    const withSplit = (split: Record<string, string>) => ({ ...settledJob, tipSplit: undefined, settlement: { tx: "0x1", split } });
+    const { rerender } = render(<GovernedBlock job={withSplit({ feeKept: "100000" })} />);
+    expect(screen.getByText(/^Settled: fee \$0\.10\./)).toBeInTheDocument();
+    rerender(<GovernedBlock job={withSplit({ toLenders: "4023671" })} />);
+    expect(screen.getByText(/^Settled: lenders repaid \$4\.023671\./)).toBeInTheDocument();
+    rerender(<GovernedBlock job={withSplit({})} />);
+    expect(screen.getByText(/^Settled\./)).toBeInTheDocument();
   });
 
   it("shows a resolved dispute with its outcome and an operator dispute by the operator", () => {

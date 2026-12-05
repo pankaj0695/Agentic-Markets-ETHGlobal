@@ -46,11 +46,19 @@ function Tx({ hash, label }: { hash?: string; label: string }) {
   );
 }
 
+function settledParts(split?: Record<string, string>): string {
+  const parts: string[] = [];
+  if (split?.toLenders !== undefined) parts.push(`lenders repaid ${usdc(split.toLenders)}`);
+  if (split?.feeKept !== undefined) parts.push(`fee ${usdc(split.feeKept)}`);
+  return parts.length ? `Settled: ${parts.join(", ")}.` : "Settled.";
+}
+
 export function isGoverned(job: GovernedJob): boolean {
   return !!(job.attestation || job.verdict || job.dispute || job.settlement || job.holdVoided);
 }
 
-export function GovernedBlock({ job }: { job: GovernedJob }) {
+/** `customer` is the job's own customer (the token holder); `public` is anyone reading the audit page. */
+export function GovernedBlock({ job, viewer = "public" }: { job: GovernedJob; viewer?: "customer" | "public" }) {
   const finalAt = job.verdict?.finalAt;
   const now = useNowSec(finalAt);
   if (!isGoverned(job)) return null;
@@ -81,7 +89,7 @@ export function GovernedBlock({ job }: { job: GovernedJob }) {
         )}
         {dispute && (
           <li>
-            {dispute.by === "customer" ? "You disputed this result." : "The operator disputed this result."}
+            {dispute.by === "operator" ? "The operator disputed this result." : viewer === "customer" ? "You disputed this result." : "The customer disputed this result."}
             <Tx hash={dispute.txs.dispute} label="View dispute transaction" />
             {dispute.status === "open" && " The arbiters are re-checking the work."}
             {dispute.status === "resolved" &&
@@ -107,8 +115,7 @@ export function GovernedBlock({ job }: { job: GovernedJob }) {
         )}
         {settlement && !settlement.covered && (
           <li>
-            Settled: {split?.toLenders !== undefined && <>lenders repaid {usdc(split.toLenders)}</>}
-            {split?.feeKept !== undefined && <>, fee {usdc(split.feeKept)}</>}.
+            {settledParts(split)}
             {job.tipSplit && job.tipSplit.operator + job.tipSplit.lenders + job.tipSplit.reserve > 0 && (
               <> Tip split: operator {dollars(job.tipSplit.operator)}, lenders {dollars(job.tipSplit.lenders)}, reserve {dollars(job.tipSplit.reserve)}.</>
             )}

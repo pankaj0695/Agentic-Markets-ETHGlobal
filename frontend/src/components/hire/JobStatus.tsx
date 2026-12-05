@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { acceptJob, CardApiError, disputeJob, getJob, type PublicJob } from "@/lib/hire/api";
+import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, type PublicJob } from "@/lib/hire/api";
 import { chargeFor, dollars, isTerminal, stateLabel } from "@/lib/hire/format";
 import { GovernedBlock, isGoverned, useNowSec } from "./GovernedBlock";
 import { HireChrome, PromiseBanner } from "./HireApp";
@@ -150,6 +150,17 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
       setConfirmingDispute(false);
     } catch (e) {
       setDisputeError(message(e));
+      // The job has moved on (the window closed, or a dispute exists): drop the confirmation and show the truth.
+      if (e instanceof DisputeError && (e.kind === "window_closed" || e.kind === "already_disputed")) {
+        setConfirmingDispute(false);
+        try {
+          const fresh = await deps.get(jobId, token);
+          generation.current += 1;
+          setJob(fresh);
+        } catch {
+          /* the next poll will refresh it */
+        }
+      }
     } finally {
       setDisputing(false);
     }
@@ -219,7 +230,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         )}
       </section>
 
-      {job && <GovernedBlock job={job} />}
+      {job && <GovernedBlock job={job} viewer="customer" />}
 
       {job?.evaluation && (
         <section className={styles.panel} aria-label="Checks">
@@ -281,6 +292,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           </button>
           {canDispute && (
             <div className={styles.disputeBox}>
+              <p className={styles.muted}>Accepting ends your chance to dispute this result.</p>
               {!confirmingDispute ? (
                 <button type="button" className={styles.secondary} onClick={() => setConfirmingDispute(true)}>
                   Dispute this result
@@ -288,11 +300,6 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
               ) : (
                 <>
                   <p>Independent arbiters re-check the work, and the charge waits until they rule.</p>
-                  {disputeError && (
-                    <p role="alert" className={styles.error}>
-                      {disputeError}
-                    </p>
-                  )}
                   <div className={styles.buttonRow}>
                     <button type="button" className={styles.secondary} onClick={() => void dispute()} disabled={disputing}>
                       {disputing ? "Disputing…" : "Yes, dispute this result"}
@@ -304,6 +311,11 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
                 </>
               )}
             </div>
+          )}
+          {disputeError && (
+            <p role="alert" className={styles.error}>
+              {disputeError}
+            </p>
           )}
         </section>
       )}

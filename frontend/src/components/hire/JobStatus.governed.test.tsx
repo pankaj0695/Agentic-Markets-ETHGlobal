@@ -113,6 +113,29 @@ describe("JobStatus, governed mode", () => {
       expect(screen.getByRole("button", { name: /dispute this result/i })).toBeInTheDocument();
     });
 
+    it("tells the customer that accepting ends the chance to dispute", async () => {
+      windowOpen();
+      render(<JobStatus jobId="job_1" token="tok" deps={deps(pendingJob)} />);
+      expect(await screen.findByText(/accepting ends your chance to dispute/i)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["window_closed", "DISPUTE_WINDOW_CLOSED"],
+      ["already_disputed", "ALREADY_DISPUTED"],
+    ] as const)("collapses the box and refreshes the job after %s", async (kind, code) => {
+      windowOpen();
+      const user = userEvent.setup();
+      const d = deps(pendingJob, { dispute: vi.fn(async () => { throw new DisputeError(kind, code, "refused plainly", 409); }) });
+      render(<JobStatus jobId="job_1" token="tok" deps={d} />);
+      await user.click(await screen.findByRole("button", { name: /dispute this result/i }));
+      const before = (d.get as ReturnType<typeof vi.fn>).mock.calls.length;
+      await user.click(screen.getByRole("button", { name: /yes, dispute/i }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("refused plainly");
+      expect(screen.queryByRole("button", { name: /yes, dispute/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^cancel$/i })).not.toBeInTheDocument();
+      expect((d.get as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before);
+    });
+
     it("words a refused dispute plainly", async () => {
       windowOpen();
       const user = userEvent.setup();

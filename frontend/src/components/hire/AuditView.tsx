@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { CardApiError, getAudit, getStack, type AuditJob, type CardStack } from "@/lib/hire/api";
-import { dollars, hashscanContract, stateLabel } from "@/lib/hire/format";
+import { dollars, hashscanContract, isTerminal, stateLabel } from "@/lib/hire/format";
 import { GovernedBlock } from "./GovernedBlock";
 import { HireChrome } from "./HireApp";
 import styles from "./Hire.module.css";
@@ -15,6 +15,7 @@ import styles from "./Hire.module.css";
 export type AuditDeps = {
   getAudit: (id: string) => Promise<AuditJob>;
   getStack: () => Promise<CardStack | null>;
+  intervalMs?: number;
 };
 
 const defaultDeps: AuditDeps = { getAudit: (id) => getAudit(id), getStack: () => getStack() };
@@ -43,6 +44,27 @@ const EVENTS: Record<string, string> = {
   hold_voided: "Card hold voided by the attestors",
   hold_closed: "Card hold closed",
   covered: "Lenders covered from the operator's stake",
+  error: "A step was retried",
+  verdict_stale: "Verdict was refreshed and signed again",
+  dispute_window_cut: "Accepted before the dispute window ended, because the card hold was about to expire",
+  settle_after_cover: "Settlement recorded after the lenders were already covered",
+  cover_halt_cleared: "Cover was restarted by the operator",
+  cover_failed: "Covering the lenders failed and was paused",
+  cover_resolved: "Covering the lenders completed",
+};
+
+/** A readable name for an event with no wording of its own: `made_up_event` becomes "made up event". */
+const humanise = (event: string): string => event.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+
+/** The service's failure codes in plain words; an unknown code is not shown. */
+const FAILURES: Record<string, string> = {
+  EVALUATION_FAILED: "The work did not pass the checks.",
+  DISPUTE_UPHELD: "The arbiters upheld a dispute against the result.",
+  HOLD_LOST: "The card hold was lost.",
+  ATTESTATION_REFUSED: "The card hold was refused by the attestors.",
+  ATTESTATION_UNAVAILABLE: "The attestors could not be reached in time.",
+  EVALUATION_UNAVAILABLE: "The evaluators did not give a verdict in time.",
+  CREDIT_DECLINED: "The job could not be financed.",
 };
 
 /** What each contract of the stack enforces, in the order they are listed. */
@@ -71,12 +93,39 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
     setAttempt((n) => n + 1);
   }, []);
 
+  // The job is read again every few seconds until it is in a final state. A first failure ends the loop (the retry
+  // button starts it again); a later one keeps the last record and tries again.
   useEffect(() => {
     let stopped = false;
-    deps
-      .getAudit(jobId)
-      .then((job) => !stopped && setView({ kind: "ok", job }))
-      .catch((e: unknown) => !stopped && setView(e instanceof CardApiError && e.status === 404 ? { kind: "notFound" } : { kind: "unreachable" }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const base = deps.intervalMs ?? 3000;
+    let shown = false;
+    const tick = async () => {
+      let again = true;
+      try {
+        const job = await deps.getAudit(jobId);
+        if (stopped) return;
+        shown = true;
+        setView({ kind: "ok", job });
+        again = !isTerminal(job.state);
+      } catch (e) {
+        if (stopped) return;
+        if (!shown) {
+          setView(e instanceof CardApiError && e.status === 404 ? { kind: "notFound" } : { kind: "unreachable" });
+          again = false;
+        }
+      }
+      if (again && !stopped) timer = setTimeout(() => void tick(), base);
+    };
+    timer = setTimeout(() => void tick(), 0);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [jobId, deps, attempt]);
+
+  useEffect(() => {
+    let stopped = false;
     deps
       .getStack()
       .then((s) => {
@@ -88,7 +137,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
     return () => {
       stopped = true;
     };
-  }, [jobId, deps, attempt]);
+  }, [deps, attempt]);
 
   const job = view.kind === "ok" ? view.job : undefined;
 
@@ -118,7 +167,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
               Job <span className={styles.addr}>{job.id}</span> · agent {job.agentId} · price {dollars(job.priceCents)}
               {job.capturedCents !== undefined && ` · charged ${dollars(job.capturedCents)}`}
             </p>
-            {job.failure && <p className={styles.muted}>Ended with: {job.failure}</p>}
+            {job.failure && FAILURES[job.failure] && <p className={styles.muted}>{FAILURES[job.failure]}</p>}
           </section>
 
           <GovernedBlock job={job} />
@@ -129,7 +178,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
               {job.history.map((h, i) => (
                 <li key={`${h.event}-${i}`}>
                   <span className={styles.timelineAt}>{new Date(h.at * 1000).toLocaleString()}</span>
-                  {EVENTS[h.event] ?? h.event}
+                  {EVENTS[h.event] ?? humanise(h.event)}
                 </li>
               ))}
             </ol>
