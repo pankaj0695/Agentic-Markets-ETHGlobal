@@ -2,12 +2,17 @@ import { copyFileSync, existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Address } from "viem";
+import type { Env } from "@casheth/shared";
+import { keccak256, toHex, type Address } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
 import {
   SWEEP_EVERY_MS,
-  assertSellerIdentities,
+  assertIdentityRoles,
+  identityLabel,
+  lazyPool,
+  loadPrefixIdentity,
   assertVaultWiring,
   mirrorUrl,
   catalogUrls,
@@ -94,20 +99,68 @@ describe("stripeKeys", () => {
   });
 });
 
-describe("assertSellerIdentities", () => {
-  it("passes when every catalogue seller is the wired identity, ignoring case", () => {
-    const agents = [agent(), agent({ id: "second-bot" })];
-    expect(() => assertSellerIdentities(agents, { "research-bot": SELLER.toLowerCase() as Address, "second-bot": SELLER })).not.toThrow();
+describe("assertIdentityRoles", () => {
+  it("passes demo identities of the right role and identities it does not know (a second seller such as SELLER_B)", () => {
+    const cfg = config({
+      operators: [
+        { id: "acme", name: "Acme", seller: "SELLER", token: "t".repeat(24) },
+        { id: "beta", name: "Beta", seller: "SELLER_B", token: "u".repeat(24) },
+      ],
+      agents: [agent({ operatorId: "acme" }), agent({ id: "compute-bot", operatorId: "beta", worker: "WORKER_COMPUTE" })],
+    });
+    expect(() => assertIdentityRoles(cfg)).not.toThrow();
   });
 
-  it("fails naming the agent and both addresses when they differ", () => {
-    expect(() => assertSellerIdentities([agent()], { "research-bot": OTHER })).toThrow(
-      new RegExp(`research-bot.*${SELLER}.*${OTHER}`),
+  it("refuses an operator whose seller is a demo identity of another role, and an agent whose worker is", () => {
+    expect(() => assertIdentityRoles(config({ operators: [{ id: "acme", name: "Acme", seller: "BUYER", token: "t".repeat(24) }] }))).toThrow(
+      /CARD_OPERATORS: operator acme.*BUYER is a buyer identity/,
     );
+    expect(() => assertIdentityRoles(config({ agents: [agent({ worker: "LENDER_A" })] }))).toThrow(/CARD_AGENTS: agent research-bot.*LENDER_A is a lender identity/);
+  });
+});
+
+describe("loadPrefixIdentity", () => {
+  const key = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+  it("loads an identity that is not one of the demo six from <PREFIX>_KEY / _ID / _UAID, labelled like the demo agents", async () => {
+    const env = { SELLER_B_KEY: key.slice(2), SELLER_B_ID: "0.0.77", SELLER_B_UAID: "uaid:aid:sellerB" } as unknown as Env;
+    const id = await loadPrefixIdentity(env, "SELLER_B", "seller");
+    expect(id).toEqual({
+      address: privateKeyToAccount(key).address,
+      accountId: "0.0.77",
+      key,
+      uaid: "uaid:aid:sellerB",
+      role: "seller",
+      mandateHash: keccak256(toHex("mandate-v1-sellerB")),
+    });
+    expect(identityLabel("WORKER_RESEARCH")).toBe("workerResearch");
   });
 
-  it("fails when an agent has no wired seller", () => {
-    expect(() => assertSellerIdentities([agent()], {})).toThrow(/research-bot/);
+  it("names the missing variable", async () => {
+    await expect(loadPrefixIdentity({} as unknown as Env, "SELLER_B", "seller")).rejects.toThrow(/SELLER_B_KEY is not set/);
+  });
+});
+
+describe("lazyPool", () => {
+  it("creates each key once on first use, even for concurrent gets, retries a failed creation and closes everything once", async () => {
+    const made: string[] = [];
+    const closed: string[] = [];
+    let failNext = true;
+    const pool = lazyPool<string>(async (k) => {
+      made.push(k);
+      if (k === "flaky" && failNext) {
+        failNext = false;
+        throw new Error("connect failed");
+      }
+      return { value: `agent ${k}`, close: async () => void closed.push(k) };
+    });
+    expect(await Promise.all([pool.get("a"), pool.get("a"), pool.get("b")])).toEqual(["agent a", "agent a", "agent b"]);
+    await expect(pool.get("flaky")).rejects.toThrow("connect failed");
+    expect(await pool.get("flaky")).toBe("agent flaky");
+    expect(made).toEqual(["a", "b", "flaky", "flaky"]);
+    await pool.closeAll();
+    expect(closed.sort()).toEqual(["a", "b", "flaky"]);
+    await pool.closeAll();
+    expect(closed).toHaveLength(3);
   });
 });
 

@@ -1,6 +1,6 @@
 /**
- * Wires the card service to Stripe, the Hedera credit market (through the MCP server, as the demo agents do), the
- * research worker, the optional Anthropic judge, the optional Hedera tip payout and, with `STAKE_VAULT_ADDRESS`, the
+ * Wires the card service to Stripe, the Hedera credit market (through the MCP server, as the demo agents do: one seller
+ * agent per operator and one worker agent per worker identity, connected on first use), the research worker, the optional Anthropic judge, the optional Hedera tip payout and, with `STAKE_VAULT_ADDRESS`, the
  * on-chain `StakeVault`. The decisions are small pure functions; `liveCard` only executes them.
  */
 import { randomBytes } from "node:crypto";
@@ -19,23 +19,24 @@ import {
   type AgentPrefix,
   type AgentRole,
   type AgentWallet,
+  type SellerAgent,
 } from "@casheth/agents";
-import { evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
-import { RepaymentRouterAbi, StakeVaultAbi, loadAddresses, type Env } from "@casheth/shared";
-import type { Address, Hex } from "viem";
+import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
+import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, loadAddresses, type Env } from "@casheth/shared";
+import { keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import type { AgentOffer, CardConfig } from "./config.js";
+import type { CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
-import { OperatorRegistry } from "./operators.js";
+import { OperatorRegistry, checkOperators, type OperatorChecks, type OperatorView } from "./operators.js";
 import { CardDb, MEMORY } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
 import type { CardAppDeps } from "./server.js";
 import { JobService, type PayoutPort } from "./service.js";
 import { vaultStake, type StakePort } from "./stake.js";
-import { JobStore } from "./store.js";
+import { JobStore, type Job } from "./store.js";
 import { liveStripe } from "./stripe.js";
-import { researchWorker } from "./worker.js";
+import { researchWorker, type WorkerIdentity } from "./worker.js";
 
 type Source = Record<string, string | undefined>;
 type Log = NonNullable<CardAppDeps["log"]>;
@@ -86,18 +87,74 @@ export function stripeKeys(cfg: CardConfig): { secretKey: string; webhookSecret:
 }
 
 /**
- * `mcpCredit.finance` refuses an upload whose seller is not the job's seller, so a mismatch would only fail every job.
- * The check stays at start-up because the loss cover debits the stake of `job.seller` (the catalogue address): every
- * catalogue seller must be the identity wired for its agent, or a failed job would debit a stake nobody posted.
+ * Each operator's seller and each agent's worker is an identity prefix. A demo identity of another role (a buyer as an
+ * operator's seller, a lender as a worker) is a malformed configuration and stops the start. A prefix that is not one
+ * of the demo identities (a second seller such as `SELLER_B`) passes here; its start-up check loads it.
  */
-export function assertSellerIdentities(agents: AgentOffer[], wired: Record<string, Address>): void {
-  for (const a of agents) {
-    const identity = Object.hasOwn(wired, a.id) ? wired[a.id] : undefined;
-    if (!identity) throw new Error(`agent ${a.id}: no seller identity is wired for it`);
-    if (a.seller && identity.toLowerCase() !== a.seller.toLowerCase()) {
-      throw new Error(`agent ${a.id}: CARD_AGENTS seller ${a.seller} is not the wired seller identity ${identity} (set CARD_SELLER or fix CARD_AGENTS)`);
-    }
+export function assertIdentityRoles(cfg: CardConfig): void {
+  const wrong = (prefix: string, role: AgentRole): AgentRole | undefined => {
+    if (!Object.hasOwn(ROLE_OF, prefix)) return undefined;
+    const actual = ROLE_OF[prefix as AgentPrefix];
+    return actual === role ? undefined : actual;
+  };
+  for (const o of cfg.operators) {
+    const actual = wrong(o.seller, "seller");
+    if (actual) throw new Error(`CARD_OPERATORS: operator ${o.id} names seller ${o.seller}, but ${o.seller} is a ${actual} identity; a seller is needed`);
   }
+  for (const a of cfg.agents) {
+    const actual = wrong(a.worker, "worker");
+    if (actual) throw new Error(`CARD_AGENTS: agent ${a.id} names worker ${a.worker}, but ${a.worker} is a ${actual} identity; a worker with a spend wallet is needed`);
+  }
+}
+
+/** The label an identity was registered under: the prefix in camel case (`WORKER_RESEARCH` -> `workerResearch`). */
+export function identityLabel(prefix: string): string {
+  return prefix.toLowerCase().replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+}
+
+/**
+ * The identity behind a prefix: one of the demo six through `loadIdentity`, any other (a second seller such as
+ * `SELLER_B`) the same way from `<PREFIX>_KEY`, `<PREFIX>_ID` and optionally `<PREFIX>_UAID` in the environment, with
+ * the mandate hash `keccak256("mandate-v1-<label>")` the demo registration uses.
+ */
+export async function loadPrefixIdentity(env: Env, prefix: string, role: AgentRole): Promise<AgentIdentity> {
+  if (Object.hasOwn(ROLE_OF, prefix)) return loadIdentity(env, prefix as AgentPrefix);
+  const vars = env as unknown as Source;
+  const need = (name: string) => {
+    const v = opt(vars, name);
+    if (!v) throw new Error(`${name} is not set (add the identity to .env.accounts)`);
+    return v;
+  };
+  const key = asHex(need(`${prefix}_KEY`));
+  const accountId = need(`${prefix}_ID`);
+  const address = privateKeyToAccount(key).address;
+  const label = identityLabel(prefix);
+  const uaid = opt(vars, `${prefix}_UAID`) ?? (await buildUaid({ evmAddress: address, accountId, name: label, role, network: "hedera:testnet" })).uaid;
+  return { address, accountId, key, uaid, role, mandateHash: keccak256(toHex(`mandate-v1-${label}`)) };
+}
+
+/** Values made on first use per key (concurrent first uses share one creation; a failed one is tried again next time), closed together. */
+export function lazyPool<V>(make: (key: string) => Promise<{ value: V; close(): Promise<void> }>): { get(key: string): Promise<V>; closeAll(): Promise<void> } {
+  const made = new Map<string, Promise<{ value: V; close(): Promise<void> }>>();
+  return {
+    get(key) {
+      let entry = made.get(key);
+      if (!entry) {
+        const created = make(key);
+        entry = created;
+        made.set(key, created);
+        created.catch(() => {
+          if (made.get(key) === created) made.delete(key);
+        });
+      }
+      return entry.then((e) => e.value);
+    },
+    async closeAll() {
+      const all = [...made.values()];
+      made.clear();
+      await Promise.allSettled(all.map(async (e) => (await e).close()));
+    },
+  };
 }
 
 /**
@@ -278,44 +335,97 @@ async function connectVault(
   return vaultStake({ address, public: clients.public, wallet: clients.wallet!, minLock, mirror: <T,>(path: string) => mirrorGet<T>(env, path) });
 }
 
-export type LiveCard = { app: CardAppDeps & { service: JobService }; sweepEveryMs: number; describe: string };
+export type LiveCard = {
+  app: CardAppDeps & { service: JobService };
+  sweepEveryMs: number;
+  describe: string;
+  /** Closes every MCP connection this process opened (the guarantor's and the lazily connected sellers and workers). */
+  close(): Promise<void>;
+};
 
 export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): Promise<LiveCard> {
   const raw = env as unknown as Source;
   // Every decision that needs no network first, so a misconfiguration fails before anything connects.
   const keys = stripeKeys(cfg);
   const prefixes = identityPrefixes(raw);
+  assertIdentityRoles(cfg);
   const payoutFrom = payoutAccount(raw);
   const judging = judgeMode(raw);
-  const { repaymentRouter, usdc } = loadAddresses();
+  const { repaymentRouter, usdc, kyaRegistry } = loadAddresses();
   if (!repaymentRouter) throw new Error("deployments/testnet/addresses.json has no repaymentRouter");
-  const spendWallet = spendWalletOf(prefixes.worker);
+  if (!kyaRegistry) throw new Error("deployments/testnet/addresses.json has no kyaRegistry: the operators' KYA levels cannot be checked");
+  // Every worker an agent names must have a registered spend wallet: a misconfigured agent stops the start.
+  const spendWallets = new Map<string, Address>();
+  for (const prefix of new Set([...cfg.agents.map((a) => a.worker), prefixes.worker])) spendWallets.set(prefix, spendWalletOf(prefix));
   const vaultController = cfg.stakeVaultAddress ? stakeController(raw) : undefined;
   if (vaultController && !usdc) throw new Error("deployments/testnet/addresses.json has no usdc: the stake vault cannot be checked against it");
   // A corrupt or newer-schema database stops the service here, before anything connects.
   const db = openCardDb(cfg, log);
 
   const mcpUrl = mcpResourceUrl(env);
-  const connect = async (prefix: AgentPrefix) => {
-    const identity = await loadIdentity(env, prefix);
-    const client = AgentClient.connect({ agentKey: identity.key, uaid: identity.uaid, role: identity.role, mandateHash: identity.mandateHash, mcpUrl, callTimeoutMs: CALL_TIMEOUT_MS });
-    return { identity, client };
-  };
+  const clientOf = (identity: AgentIdentity) =>
+    AgentClient.connect({ agentKey: identity.key, uaid: identity.uaid, role: identity.role, mandateHash: identity.mandateHash, mcpUrl, callTimeoutMs: CALL_TIMEOUT_MS });
   const sender = (identity: AgentIdentity) => walletCallSender(evmClients(env, identity.key).wallet as AgentWallet);
-  const [guarantor, seller, worker] = await Promise.all([connect(prefixes.guarantor), connect(prefixes.seller), connect(prefixes.worker)]);
-
-  // One seller identity serves every catalogue agent: each agent's seller address must be that identity.
-  const sellerByAgent = Object.fromEntries(cfg.agents.map((a) => [a.id, seller.identity.address])) as Record<string, Address>;
-  assertSellerIdentities(cfg.agents, sellerByAgent);
-  const sellerAgent = createSellerAgent(seller.client, sender(seller.identity));
-
   const evm = evmClients(env).public;
+
+  // The one guarantor, connected now.
+  const guarantorIdentity = await loadIdentity(env, prefixes.guarantor);
+  const guarantorClient = clientOf(guarantorIdentity);
+
+  let stake: StakePort | undefined;
+  if (cfg.stakeVaultAddress && vaultController && usdc) {
+    stake = await connectVault(env, cfg.stakeVaultAddress, vaultController, { usdc, router: repaymentRouter });
+    for (const warning of vaultModeWarnings(cfg)) log(warning);
+    log(`stake vault ${cfg.stakeVaultAddress}: operator stake, job locks and the loss cover are on chain (controller ${vaultController.prefix}, min lock ${stake.minLock})`);
+  } else {
+    log(`STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the off-chain ledger in ${cfg.dbFile}`);
+  }
+
+  // Start-up checks per operator: a failing one is logged and refused; the others run.
+  const sellerIdentities = new Map<string, AgentIdentity>();
+  const vault = stake;
+  const checks: OperatorChecks = {
+    async resolve(prefix) {
+      const identity = await loadPrefixIdentity(env, prefix, "seller");
+      sellerIdentities.set(prefix, identity);
+      return identity.address;
+    },
+    kyaLevel: async (address) => Number(await evm.readContract({ address: kyaRegistry, abi: KYARegistryAbi, functionName: "level", args: [address] })),
+    ...(vault ? { stakePosition: (address: Address) => vault.position(address) } : {}),
+  };
+  const operators = new OperatorRegistry(db);
+  operators.load(cfg.operators, await checkOperators(cfg.operators, cfg.agents, checks, log));
+
+  // One seller agent per operator and one worker agent per worker identity, connected on first use.
+  const sellers = lazyPool<SellerAgent>(async (operatorId) => {
+    const op = operators.get(operatorId);
+    const identity = sellerIdentities.get(cfg.operators.find((o) => o.id === operatorId)?.seller ?? "");
+    if (!op?.usable || !identity) throw new Error(`operator ${operatorId} cannot run in this process: ${op?.unusableReason ?? "unknown operator"}`);
+    const client = clientOf(identity);
+    return { value: createSellerAgent(client, sender(identity)), close: () => client.close() };
+  });
+  const workers = lazyPool<WorkerIdentity>(async (prefix) => {
+    const identity = await loadPrefixIdentity(env, prefix, "worker");
+    const spendWallet = spendWallets.get(prefix) ?? spendWalletOf(prefix);
+    const client = clientOf(identity);
+    const agent = createWorkerAgent({ client, worker: identity.address, spendWallet, catalogUrls: catalogUrls(raw), log });
+    return { value: { key: prefix, address: identity.address, agent }, close: () => client.close() };
+  });
+  const operatorOf = (job: Job): string => {
+    const id = job.operatorId ?? operators.bySeller(job.seller)?.id;
+    if (!id) throw new Error(`job ${job.id}: no operator has its seller ${job.seller}`);
+    return id;
+  };
+
   const credit = mcpCredit({
-    guarantor: createBuyerAgent({ client: guarantor.client, account: privateKeyToAccount(guarantor.identity.key), send: sender(guarantor.identity) }),
-    guarantorAddress: guarantor.identity.address,
-    // One seller agent for now: its address is the only usable operators' seller (mcpCredit refuses any other).
-    seller: async () => sellerAgent,
-    reader: async () => sellerAgent,
+    guarantor: createBuyerAgent({ client: guarantorClient, account: privateKeyToAccount(guarantorIdentity.key), send: sender(guarantorIdentity) }),
+    guarantorAddress: guarantorIdentity.address,
+    seller: (operatorId) => sellers.get(operatorId),
+    reader: () => {
+      const first = operators.list().find((o) => o.usable);
+      if (!first) throw new Error("no usable operator: no seller agent can read receivables");
+      return sellers.get(first.id);
+    },
     lenderDue: (receivableId: Hex) => evm.readContract({ address: repaymentRouter, abi: RepaymentRouterAbi, functionName: "lenderDue", args: [receivableId] }),
   });
 
@@ -331,26 +441,12 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     };
   }
 
-  let stake: StakePort | undefined;
-  if (cfg.stakeVaultAddress && vaultController && usdc) {
-    stake = await connectVault(env, cfg.stakeVaultAddress, vaultController, { usdc, router: repaymentRouter });
-    for (const warning of vaultModeWarnings(cfg)) log(warning);
-    log(`stake vault ${cfg.stakeVaultAddress}: operator stake, job locks and the loss cover are on chain (controller ${vaultController.prefix}, min lock ${stake.minLock})`);
-  } else {
-    log(`STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the off-chain ledger in ${cfg.dbFile}`);
-  }
-
   const stripe = liveStripe(keys);
   const merchants = [longZeroEvmAddress(env.MERCHANT_ACCOUNT_ID) as Address];
   let service: JobService | undefined;
-  const workerIdentity = {
-    key: prefixes.worker,
-    address: worker.identity.address,
-    agent: createWorkerAgent({ client: worker.client, worker: worker.identity.address, spendWallet, catalogUrls: catalogUrls(raw), log }),
-  };
   const workerPort = researchWorker({
-    sellerFor: async () => sellerAgent,
-    workerFor: async () => workerIdentity,
+    sellerFor: (job) => sellers.get(operatorOf(job)),
+    workerFor: (job) => workers.get(cfg.agents.find((a) => a.id === job.agentId)?.worker ?? prefixes.worker),
     merchants,
     deliver: (jobId, text) => {
       if (!service) throw new Error("card service is not ready");
@@ -360,14 +456,6 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   });
 
   if (judging === "deterministic") log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
-  // Until each operator gets its own seller agent, only operators on the CARD_SELLER identity can run.
-  const operators = new OperatorRegistry(db);
-  operators.load(
-    cfg.operators,
-    Object.fromEntries(
-      cfg.operators.map((o) => [o.id, o.seller === prefixes.seller ? { address: seller.identity.address } : { error: `only the CARD_SELLER identity (${prefixes.seller}) is connected` }]),
-    ),
-  );
   service = new JobService({
     config: cfg,
     store: new JobStore(db),
@@ -386,15 +474,23 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     log,
   });
 
+  const operatorLine = (o: OperatorView) => {
+    const agents = cfg.agents.filter((a) => a.operatorId === o.id).map((a) => a.id);
+    const state = !o.usable ? `unusable (${o.unusableReason})` : o.status;
+    return `${o.id} ${o.identity} ${o.seller ?? "(unresolved)"} ${state} (agents: ${agents.join(", ") || "none"})`;
+  };
   const describe = [
-    `guarantor ${prefixes.guarantor} ${guarantor.identity.address}`,
-    `seller ${prefixes.seller} ${seller.identity.address} (agents: ${cfg.agents.map((a) => a.id).join(", ") || "none"})`,
-    `worker ${prefixes.worker} ${worker.identity.address} (spend wallet ${spendWallet})`,
+    `guarantor ${prefixes.guarantor} ${guarantorIdentity.address}`,
+    `operators ${operators.list().map(operatorLine).join("; ") || "none"}`,
+    `workers ${[...spendWallets].map(([p, w]) => `${p} (spend wallet ${w})`).join(", ")}`,
     `judge ${judging}`,
     `tip payout ${payoutFrom?.accountId ?? "off"}`,
     `stake ${cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "off-chain ledger"}`,
     `database ${cfg.dbFile}`,
     `MCP ${mcpUrl}`,
   ].join(", ");
-  return { app: { service, stripe, config: cfg, log }, sweepEveryMs: SWEEP_EVERY_MS, describe };
+  const close = async () => {
+    await Promise.allSettled([guarantorClient.close(), sellers.closeAll(), workers.closeAll()]);
+  };
+  return { app: { service, stripe, config: cfg, log }, sweepEveryMs: SWEEP_EVERY_MS, describe, close };
 }
