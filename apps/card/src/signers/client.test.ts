@@ -1,0 +1,134 @@
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { cardTypedData, cardTypedDataToJson, verdictsDomain, type Verdict } from "@casheth/shared";
+import express from "express";
+import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { afterEach, describe, expect, it } from "vitest";
+import { jobCommitment } from "../commitment.js";
+import type { JudgePort } from "../evaluate.js";
+import { FakeJudge, FakeSignerChain } from "../test/fakes.js";
+import { QuorumError, collect } from "./client.js";
+import { createEvaluatorApp } from "./evaluator.js";
+
+const T0 = Math.floor(Date.now() / 1000);
+const TOKEN = "evaluator-auth-token-0123456789";
+const VERDICTS: Address = "0x7000000000000000000000000000000000000007";
+const stack = { chainId: 296, verdictRegistry: VERDICTS };
+const ID: Hex = keccak256(toHex("receivable-1"));
+const spec = {
+  id: "job_0101010101010101",
+  agentId: "research-bot",
+  brief: "Summarise USDC payments on Hedera",
+  criteria: { minChars: 40, minSources: 1, mustInclude: ["hedera"] },
+  priceCents: 2_000,
+  maxTipCents: 600,
+};
+const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
+const body = { receivableId: ID, spec, deliverable: GOOD, issuedAt: T0 };
+const keys = ["0x" + "e1".repeat(32), "0x" + "e2".repeat(32), "0x" + "e3".repeat(32)] as Hex[];
+
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => new Promise((resolve) => s.close(resolve))));
+});
+
+function listen(app: express.Express): Promise<string> {
+  return new Promise((resolve) => {
+    const server = app.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
+    servers.push(server);
+  });
+}
+
+/** An evaluator on an ephemeral port with its own key and its own view of the chain. */
+function evaluator(key: Hex, o: { commitment?: Hex; judge?: JudgePort } = {}) {
+  const chain = new FakeSignerChain();
+  chain.receivables.set(ID, { seller: "0x1111111111111111111111111111111111111111", buyer: "0x00000000000000000000000000000000000000b1", amount: 20_000_000n, state: 2, detailsCommitment: o.commitment ?? jobCommitment(spec) });
+  return listen(createEvaluatorApp({ account: privateKeyToAccount(key), authToken: TOKEN, receivables: chain, stack, ...(o.judge ? { judge: o.judge } : {}) }));
+}
+
+describe("collect", () => {
+  it("returns the agreed struct with every signature, ascending by signer, each recovering to its signer", async () => {
+    const urls = await Promise.all(keys.map((k) => evaluator(k)));
+    const q = await collect<Verdict>(urls, TOKEN, "/evaluate", body, 2);
+    expect(q.struct).toMatchObject({ id: ID, outcome: 1, reason: 0, issuedAt: BigInt(T0) });
+    const expected = keys.map((k) => privateKeyToAccount(k).address).sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
+    expect(q.signers).toEqual(expected);
+    expect(q.signatures).toHaveLength(3);
+    for (const [i, signature] of q.signatures.entries()) {
+      expect(await recoverTypedDataAddress({ ...(q.typedData as Parameters<typeof recoverTypedDataAddress>[0]), signature })).toBe(q.signers[i]);
+    }
+  });
+
+  it("keeps the quorum when one signer refuses, and throws QuorumError with its refusal code when the threshold needs it", async () => {
+    const urls = [await evaluator(keys[0]!), await evaluator(keys[1]!), await evaluator(keys[2]!, { commitment: keccak256(toHex("another spec")) })];
+    const q = await collect<Verdict>(urls, TOKEN, "/evaluate", body, 2);
+    expect(q.signers).toHaveLength(2);
+    const err = await collect(urls, TOKEN, "/evaluate", body, 3).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuorumError);
+    expect((err as QuorumError).agreeing).toBe(2);
+    expect((err as QuorumError).refusals).toEqual([{ url: urls[2], code: "SPEC_MISMATCH", message: expect.any(String) }]);
+    expect((err as Error).message).not.toContain(TOKEN);
+  });
+
+  it("counts only signers that agree on the struct: a disagreeing signer is listed as DISAGREE", async () => {
+    const urls = [await evaluator(keys[0]!), await evaluator(keys[1]!), await evaluator(keys[2]!, { judge: new FakeJudge({ pass: false, score: 5, reason: "no" }) })];
+    expect((await collect<Verdict>(urls, TOKEN, "/evaluate", body, 2)).struct.outcome).toBe(1);
+    const err = (await collect(urls, TOKEN, "/evaluate", body, 3).catch((e: unknown) => e)) as QuorumError;
+    expect(err).toBeInstanceOf(QuorumError);
+    expect(err.refusals).toEqual([{ url: urls[2], code: "DISAGREE", signer: privateKeyToAccount(keys[2]!).address }]);
+  });
+
+  it("agrees by the caller's key: with outcome only, a Pass and a Fail still disagree, other fields may differ", async () => {
+    const urls = [await evaluator(keys[0]!), await evaluator(keys[1]!, { judge: new FakeJudge({ pass: false, score: 5, reason: "no" }) })];
+    await expect(collect<Verdict>(urls, TOKEN, "/evaluate", body, 2, (v) => String(v.outcome))).rejects.toBeInstanceOf(QuorumError);
+  });
+
+  it("drops an answer whose signature does not recover to the signer it names (BAD_SIGNATURE), and a malformed one", async () => {
+    const honest = await evaluator(keys[0]!);
+    const liar = express();
+    liar.post("/evaluate", async (_req, res) => {
+      const td = cardTypedData("Verdict", verdictsDomain(VERDICTS), { id: ID, specHash: jobCommitment(spec), deliverableHash: keccak256(toHex(GOOD)), outcome: 1, reason: 0, issuedAt: BigInt(T0) });
+      const signature = await privateKeyToAccount(keys[2]!).signTypedData(td as Parameters<ReturnType<typeof privateKeyToAccount>["signTypedData"]>[0]);
+      res.json({ signature, signer: privateKeyToAccount(keys[1]!).address, typedData: cardTypedDataToJson(td) });
+    });
+    const junk = express();
+    junk.post("/evaluate", (_req, res) => {
+      res.json({ signature: "0x00", signer: privateKeyToAccount(keys[1]!).address, typedData: { primaryType: "Verdict" } });
+    });
+    const urls = [honest, await listen(liar), await listen(junk)];
+    const err = (await collect(urls, TOKEN, "/evaluate", body, 2).catch((e: unknown) => e)) as QuorumError;
+    expect(err).toBeInstanceOf(QuorumError);
+    expect(err.refusals.map((r) => r.code)).toEqual(["BAD_SIGNATURE", "BAD_RESPONSE"]);
+    expect((await collect<Verdict>(urls, TOKEN, "/evaluate", body, 1)).signers).toEqual([privateKeyToAccount(keys[0]!).address]);
+  });
+
+  it("counts a signer once even if it answers on two URLs", async () => {
+    const urls = [await evaluator(keys[0]!), await evaluator(keys[0]!)];
+    await expect(collect(urls, TOKEN, "/evaluate", body, 2)).rejects.toBeInstanceOf(QuorumError);
+  });
+
+  it("drops answers under another domain or of another type when the caller says which it expects", async () => {
+    const urls = [await evaluator(keys[0]!)];
+    const other = verdictsDomain("0x0000000000000000000000000000000000000001");
+    const e1 = (await collect(urls, TOKEN, "/evaluate", body, 1, undefined, { expect: { domain: other } }).catch((e: unknown) => e)) as QuorumError;
+    expect(e1.refusals[0]?.code).toBe("WRONG_DOMAIN");
+    const e2 = (await collect(urls, TOKEN, "/evaluate", body, 1, undefined, { expect: { primaryType: "Ruling" } }).catch((e: unknown) => e)) as QuorumError;
+    expect(e2.refusals[0]?.code).toBe("WRONG_TYPE");
+    expect((await collect(urls, TOKEN, "/evaluate", body, 1, undefined, { expect: { primaryType: "Verdict", domain: verdictsDomain(VERDICTS) } })).signers).toHaveLength(1);
+  });
+
+  it("reports a wrong token, a signer that does not answer in time and one that is not there", async () => {
+    const url = await evaluator(keys[0]!);
+    const silent = express();
+    silent.post("/evaluate", () => {
+      /* never answers */
+    });
+    const silentUrl = await listen(silent);
+    const closed = await listen(express());
+    servers.pop()!.close();
+    const err = (await collect([url, silentUrl, closed], "wrong-token-0123456789abcdef", "/evaluate", body, 1, undefined, { timeoutMs: 300 }).catch((e: unknown) => e)) as QuorumError;
+    expect(err).toBeInstanceOf(QuorumError);
+    expect(err.refusals.map((r) => r.code)).toEqual(["UNAUTHORIZED", "TIMEOUT", "UNREACHABLE"]);
+  });
+});
