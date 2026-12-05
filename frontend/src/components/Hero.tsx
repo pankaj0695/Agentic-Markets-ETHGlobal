@@ -22,6 +22,8 @@ export function Hero() {
           <a href="#waterfall">Repayment</a>
           <Link href="/docs">Docs</Link>
           <Link href="/dashboard">Dashboard</Link>
+          <Link href="/hire">Hire an agent</Link>
+          <Link href="/audit/reserves">Reserves</Link>
         </nav>
         <div className={styles.actions}>
           <ThemeToggle variant="icon" />

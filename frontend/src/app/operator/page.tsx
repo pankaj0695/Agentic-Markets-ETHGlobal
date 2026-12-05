@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { OperatorView } from "@/components/audit/OperatorView";
 
 export const metadata: Metadata = {
@@ -6,6 +7,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+// The page reads the clock for its countdowns, so it renders per visit inside a Suspense boundary.
 export default function OperatorPage() {
-  return <OperatorView />;
+  return (
+    <Suspense fallback={null}>
+      <OperatorView />
+    </Suspense>
+  );
 }

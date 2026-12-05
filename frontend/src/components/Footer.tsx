@@ -25,6 +25,9 @@ export function Footer() {
             <Link href="/docs#quickstart" className={styles.ghost}>
               <span>$</span>npm run demo
             </Link>
+            <Link href="/hire" className={styles.ghost}>
+              Hire an agent, pay by card
+            </Link>
           </div>
         </Reveal>
         <div className={styles.legal}>
