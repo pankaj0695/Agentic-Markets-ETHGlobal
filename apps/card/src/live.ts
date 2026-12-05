@@ -32,7 +32,7 @@ import type { DeliverySigner, GovernedDeps } from "./governed/flow.js";
 import { holdAttestor } from "./governed/holds.js";
 import { settlementVault } from "./governed/settlement.js";
 import { liveQuorums, readSignerSet } from "./governed/signers.js";
-import { checkGovernedWiring, checkSigners, loadGovernedStack, wiringWarnings, type GovernedStack } from "./governed/startup.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack, signersInUse, wiringWarnings, type GovernedStack } from "./governed/startup.js";
 import { verdictRegistry } from "./governed/verdicts.js";
 import { OperatorRegistry, OperatorUnavailable, checkOperators, recheckUnchecked, type OperatorChecks, type OperatorView } from "./operators.js";
 import { CardDb, MEMORY } from "./db.js";
@@ -464,7 +464,10 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
       throw new Error("the card stack judges deliveries (VERDICTS() is set): CARD_EVALUATOR_URLS and CARD_ARBITER_URLS are required");
     }
     if (wiring.financing) log(`governed mode is financing-only: VERDICTS() is zero on both vaults, nobody judges deliveries (the customer accepts or rejects), lock buffer ${wiring.financing.lockBufferBps} bps, withdrawal hold ${wiring.financing.withdrawHoldSec} s`);
-    const { warnings } = await checkSigners(cfg.governed.signers, wiring.sets);
+    // Financing-only mode: the evaluator and arbiter lists are ignored entirely (not health-checked, never asked).
+    const inUse = signersInUse(cfg.governed.signers, wiring.financing !== undefined);
+    if (inUse.note) log(inUse.note);
+    const { warnings } = await checkSigners(inUse.endpoints, wiring.sets);
     for (const w of [...wiringWarnings(wiring), ...warnings]) log(`governed mode: ${w}`);
     const chain = { public: relayerClients.public, wallet: relayerClients.wallet!, mirror: <T,>(path: string) => mirrorGet<T>(env, path) };
     stake = vaultStake({ address: stack.stakeVaultV2, ...chain, minLock: wiring.minLock, v2: { usdc, verdicts: stack.verdictRegistry } });
@@ -473,7 +476,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
       verdicts: verdictRegistry({ ...chain, address: stack.verdictRegistry }),
       settlement: settlementVault({ ...chain, address: stack.settlementVault }),
       quorums: liveQuorums({
-        endpoints: cfg.governed.signers,
+        endpoints: inUse.endpoints,
         sets: { attestors: stack.attestors, evaluators: stack.evaluators, arbiters: stack.arbiters },
         read: (address) => readSignerSet(relayerClients.public, address),
         initial: wiring.sets,

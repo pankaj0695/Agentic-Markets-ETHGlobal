@@ -6,8 +6,7 @@ import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, 
 import { createPublicClient, getAddress, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { rpcNode, testChain } from "../test/rpcNode.js";
-import { FINANCING_ABI } from "./settlement.js";
-import { checkGovernedWiring, checkSigners, loadGovernedStack, wiringWarnings } from "./startup.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack, signersInUse, wiringWarnings } from "./startup.js";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ROUTER = A(1), USDC = A(2), REGISTRY = A(3), RELAYER = A(4);
@@ -137,7 +136,7 @@ describe("checkGovernedWiring in financing-only mode (VERDICTS() zero on both va
     node.add(stack.holdAttestor, { abi: HoldAttestorAbi, view: { ATTESTORS: () => stack.attestors, REGISTRY: () => REGISTRY, paused: () => false } });
     node.add(stack.settlementVault, { abi: SettlementVaultAbi, view: { ROUTER: () => ROUTER, ATTESTORS: () => stack.attestors, VERDICTS: () => o.sVer ?? ZERO, stakeVault: () => stack.stakeVaultV2, paused: () => false } });
     node.add(stack.stakeVaultV2, {
-      abi: [...StakeVaultV2Abi, ...FINANCING_ABI.filter((x) => x.type === "function")] as never,
+      abi: StakeVaultV2Abi,
       view: {
         ROUTER: () => ROUTER,
         HOLDS: () => stack.holdAttestor,
@@ -166,5 +165,19 @@ describe("checkGovernedWiring in financing-only mode (VERDICTS() zero on both va
 
   it("refuses vaults that disagree (one zero, one not)", async () => {
     await expect(checkGovernedWiring(financingNode({ kVer: stack.verdictRegistry }), stack, expected)).rejects.toThrow(/SettlementVault VERDICTS\(\) is zero but StakeVaultV2 VERDICTS\(\) is not/);
+  });
+});
+
+describe("signersInUse (financing-only start-up)", () => {
+  const ep = (url: string) => ({ url, token: "t".repeat(24) });
+  const all = { attestors: [ep("http://a1")], evaluators: [ep("http://e1")], arbiters: [ep("http://r1")] };
+
+  it("financing-only mode ignores the evaluator and arbiter lists entirely, saying so once", () => {
+    expect(signersInUse(all, true)).toEqual({ endpoints: { attestors: [ep("http://a1")], evaluators: [], arbiters: [] }, note: expect.stringMatching(/CARD_EVALUATOR_URLS and CARD_ARBITER_URLS are set but unused/) });
+    expect(signersInUse({ ...all, evaluators: [], arbiters: [] }, true).note).toBeUndefined();
+  });
+
+  it("the verdict mode uses every list as configured", () => {
+    expect(signersInUse(all, false)).toEqual({ endpoints: all });
   });
 });

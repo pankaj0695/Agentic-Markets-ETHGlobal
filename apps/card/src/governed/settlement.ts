@@ -6,7 +6,7 @@
  */
 import { SettlementVaultAbi } from "@casheth/shared";
 import type { Capture } from "@casheth/shared";
-import { decodeEventLog, encodeEventTopics, parseAbi, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type Log } from "viem";
+import { decodeEventLog, encodeEventTopics, TransactionReceiptNotFoundError, type Address, type Hex, type Log } from "viem";
 import { CALL_GAS, HTS_GAS, contractWriter, type ChainClients } from "./chain.js";
 
 export type SettledSplit = { priceUsdc: bigint; tipUsdc: bigint; toLenders: bigint; feeKept: bigint; lenderTip: bigint; reserveIn: bigint };
@@ -37,17 +37,6 @@ export interface SettlementPort {
   capturedAt?(id: Hex): Promise<number>;
 }
 
-/**
- * The financing-only SettlementVault's additions, as a local fragment until the shared ABI carries them
- * (`noteCapture`, `capturedAt`), and StakeVaultV2's lock buffer and withdrawal hold.
- */
-export const FINANCING_ABI = parseAbi([
-  "function noteCapture((bytes32 id, bytes32 chargeHash, uint256 priceUsdc, uint256 tipUsdc, uint64 capturedAt, address vault) c, bytes[] sigs)",
-  "function capturedAt(bytes32 id) view returns (uint64)",
-  "function LOCK_BUFFER_BPS() view returns (uint256)",
-  "function WITHDRAW_HOLD() view returns (uint256)",
-  "error FLOAT_TOO_LOW()",
-]);
 
 const SETTLED_TOPIC = encodeEventTopics({ abi: SettlementVaultAbi, eventName: "Settled" })[0]!.toLowerCase();
 
@@ -106,12 +95,12 @@ export function settlementVault(o: ChainClients & { address: Address }): Settlem
       }
     },
 
-    capturedAt: async (id) => Number(await o.public.readContract({ address: o.address, abi: FINANCING_ABI, functionName: "capturedAt", args: [id] })),
+    capturedAt: async (id) => Number(await o.public.readContract({ ...at, functionName: "capturedAt", args: [id] })),
 
     async noteCapture(capture, sigs) {
       if ((await port.capturedAt!(capture.id)) !== 0) return {};
       try {
-        const sent = await send({ contract: "SettlementVault", address: o.address, abi: [...(SettlementVaultAbi as Abi), ...FINANCING_ABI.filter((x) => x.type === "function")] as Abi, functionName: "noteCapture", args: [capture, sigs], gas: CALL_GAS });
+        const sent = await send({ contract: "SettlementVault", ...at, functionName: "noteCapture", args: [capture, sigs], gas: CALL_GAS });
         return { txHash: sent.hash };
       } catch (err) {
         if ((await port.capturedAt!(capture.id).catch(() => 0)) !== 0) return {};

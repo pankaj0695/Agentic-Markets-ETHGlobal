@@ -606,10 +606,10 @@ Limits: calls run in nonce order, so a proposal's `execute` call is valid only i
 
 The card stack can be deployed without verdicts: the SettlementVault's and StakeVaultV2's `VERDICTS()` are the zero address (the stack record's `parameters.verdictsRequired` is false, with `lockBufferBps` and `withdrawHold`). The service detects this at start (`VERDICTS()` zero on both vaults; one zero and one not refuses to start), logs it, and runs as a financing layer that does not judge the agent's work:
 
-- **No evaluation.** No evaluator or arbiter is asked anything; `CARD_EVALUATOR_URLS` and `CARD_ARBITER_URLS` are optional (the config reads `parameters.verdictsRequired` from the record) and unused. An external operator's delivery needs no `deliverySignature` (one sent is still checked). A delivery makes the job `passed` at once (history `delivered`, `evaluatedPass`; no `evaluation` or `verdict` is recorded).
+- **No evaluation.** No evaluator or arbiter is asked anything; `CARD_EVALUATOR_URLS` and `CARD_ARBITER_URLS` are optional (the config reads `parameters.verdictsRequired` from the record) and ignored entirely: when set they are not health-checked, and start-up logs one line saying they are unused. An external operator's delivery needs no `deliverySignature` (one sent is still checked). A delivery makes the job `passed` at once (history `delivered`, `evaluatedPass`; no `evaluation` or `verdict` is recorded).
 - **The customer decides.** `POST /jobs/:id/accept` captures and settles as before. `POST /jobs/:id/reject` (customer token, body `{}`) on a `passed` job fails it with `CUSTOMER_REJECTED` (engine event `customerRejected`, `passed -> failed`), records `rejected { at }` (in the customer and audit views), and takes the failure path: the hold is cancelled, the attestors void it, and the vault covers the lenders from the operator's stake. Any other state is `409 BAD_STATE`; in the verdict mode the route is `404 VERDICTS_ON`. Silence until `acceptBy` is acceptance, with no verdict to wait for. `POST /jobs/:id/dispute` is `404 VERDICTS_OFF`. The agent ledger and the reconciliation treat a rejected job as a failed one.
 - **Lenders are backed by stake.** A job is refused at creation (`409 OPERATOR_UNDER_STAKED`), and the guarantor does not sign, unless the operator's free stake, after its withdrawal request and what its other funded-but-unlocked jobs will lock, is at least the price x 80% (the largest advance the credit decision grants, `MAX_ADVANCE_BPS` of the engine) x (1 + `LOCK_BUFFER_BPS`). The vault locks `min(free stake, funded x (1 + buffer))`.
-- **The captured shield.** When a settlement is refused for the float (`FLOAT_TOO_LOW`, `ABOVE_SETTLE_CAP`, `ABOVE_OUTSTANDING_CAP`), the same attested Capture is noted on the SettlementVault once (`noteCapture`, read `capturedAt` first; history and audit `capture_noted`, `captureNoted` on the job), so a cover afterwards leaves the operator's stake alone (the customer paid); the settlement is retried as before.
+- **The captured shield.** When a settlement is refused for the float (`FLOAT_TOO_LOW`, `ABOVE_SETTLE_CAP`, `ABOVE_OUTSTANDING_CAP`), the same attested Capture is noted on the SettlementVault once (`noteCapture`, read `capturedAt` first; history and audit `capture_noted`, `captureNoted` on the job), so a cover afterwards leaves the operator's stake alone (the customer paid); the settlement is retried as before. The shield lasts `CAPTURE_SHIELD()` (7 days) from the noted capture: a capture the float still has not settled by then no longer protects the stake from a cover.
 - `GET /audit/stack` adds `verdictsRequired: false`, `lockBufferBps` and `withdrawHoldSec`.
 
 **What the layer guarantees lenders:** an advance is made only on an attested card hold, against an operator whose free stake backs the largest advance plus a buffer; the lock follows the funding in the operator's turn; a rejected or failed job is covered from that stake (then the capped reserve); a settled job repays them from the captured card dollars.
@@ -618,7 +618,7 @@ The card stack can be deployed without verdicts: the SettlementVault's and Stake
 
 **Loopholes closed:**
 - the chargeback tail: a withdrawal is held for `WITHDRAW_HOLD` after the operator's last released job (`WITHDRAW_HELD(until)`), so stake cannot leave before a late chargeback can be recorded;
-- a short float: the captured shield keeps a paid job from being covered from the operator's stake;
+- a short float: the captured shield keeps a paid job from being covered from the operator's stake for `CAPTURE_SHIELD` (7 days), time for the float to be topped up;
 - the lenders' fee: the lock buffer covers what the lenders are owed above the advance;
 - under-staked advances: the creation and guarantor checks above.
 
@@ -627,4 +627,4 @@ The card stack can be deployed without verdicts: the SettlementVault's and Stake
 - attestor independence: the attestors are still the only check that the hold, the capture and the void are real;
 - the funding-to-lock race: the lock is still a separate transaction after the funding (section 11's known limits).
 
-Not verified: the contracts' financing-only changes were being made in parallel; the service codes against them through a local ABI fragment (`noteCapture`, `capturedAt`, `LOCK_BUFFER_BPS`, `WITHDRAW_HOLD`, in `governed/settlement.ts`) and has run only against fakes.
+The service reads `noteCapture`, `capturedAt`, `LOCK_BUFFER_BPS` and `WITHDRAW_HOLD` through the shared ABIs (`@casheth/shared`).

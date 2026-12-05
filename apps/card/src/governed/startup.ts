@@ -7,7 +7,6 @@
 import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
 import { ACCEPT_WINDOW_SEC } from "@casheth/engine";
 import { zeroAddress, type Address, type PublicClient } from "viem";
-import { FINANCING_ABI } from "./settlement.js";
 import type { SignerEndpoint } from "../signers/client.js";
 import { loadCardStack, type CardStack } from "../signers/stack.js";
 import { SIGNER_ROLES, readSignerSet, signerHealth, type SignerRole, type SignerSetView } from "./signers.js";
@@ -149,8 +148,8 @@ async function checkFinancingWiring(
     r<boolean>(H, HoldAttestorAbi, "paused"),
     r<boolean>(S, SettlementVaultAbi, "paused"),
     r<boolean>(K, StakeVaultV2Abi, "paused"),
-    r<bigint>(K, FINANCING_ABI, "LOCK_BUFFER_BPS"),
-    r<bigint>(K, FINANCING_ABI, "WITHDRAW_HOLD"),
+    r<bigint>(K, StakeVaultV2Abi, "LOCK_BUFFER_BPS"),
+    r<bigint>(K, StakeVaultV2Abi, "WITHDRAW_HOLD"),
   ]);
   const [hAtt, hReg, sRouter, sAtt, sStake, kRouter, kHolds, kAtt, kSet, kUsdc, kController] = reads as Address[];
   const minLock = reads[11] as bigint;
@@ -200,6 +199,19 @@ export function wiringWarnings(w: GovernedWiring): string[] {
   }
   for (const [name, on] of Object.entries(w.paused)) if (on) out.push(`${name} is paused by its guardian`);
   return out;
+}
+
+/**
+ * The signer endpoints start-up checks and the flow uses: all of them with verdicts; in financing-only mode the
+ * attestors only (`CARD_EVALUATOR_URLS` and `CARD_ARBITER_URLS` are ignored entirely, with one `note` when set).
+ */
+export function signersInUse(signers: Record<SignerRole, SignerEndpoint[]>, financingOnly: boolean): { endpoints: Record<SignerRole, SignerEndpoint[]>; note?: string } {
+  if (!financingOnly) return { endpoints: signers };
+  const set = signers.evaluators.length > 0 || signers.arbiters.length > 0;
+  return {
+    endpoints: { attestors: signers.attestors, evaluators: [], arbiters: [] },
+    ...(set ? { note: "financing-only mode: CARD_EVALUATOR_URLS and CARD_ARBITER_URLS are set but unused (nobody judges deliveries); they are not checked" } : {}),
+  };
 }
 
 /**
