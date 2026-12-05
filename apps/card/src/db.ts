@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
@@ -76,6 +76,22 @@ ALTER TABLE agent_ledger ADD COLUMN hcs_pending_at INTEGER;
 ALTER TABLE reports ADD COLUMN hcs_pending_at INTEGER;
 `;
 
+/** Schema 7: the card job's money events for the HCS audit trail (`hcsEvents.ts`), once per job and event, and their publication. */
+const CARD_EVENTS = `
+CREATE TABLE card_events (
+  key TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  message TEXT NOT NULL CHECK (json_valid(message)),
+  hcs_seq INTEGER,
+  hcs_tx TEXT,
+  hcs_pending_at INTEGER,
+  published_at INTEGER
+);
+CREATE INDEX card_events_job ON card_events (job_id);
+`;
+
 /** Each step takes a database at version `from` to `from + 1`. */
 const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 1, sql: OPERATORS },
@@ -83,6 +99,7 @@ const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 3, sql: AGENT_LEDGER },
   { from: 4, sql: REPORTS },
   { from: 5, sql: HCS_PENDING },
+  { from: 6, sql: CARD_EVENTS },
 ];
 
 const SCHEMA = `
@@ -115,7 +132,8 @@ ${OPERATORS}
 ${OPERATORS_REMOVED}
 ${AGENT_LEDGER}
 ${REPORTS}
-${HCS_PENDING}`;
+${HCS_PENDING}
+${CARD_EVENTS}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };

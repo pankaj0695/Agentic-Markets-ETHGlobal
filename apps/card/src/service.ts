@@ -18,6 +18,7 @@ import {
 } from "@casheth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
+import { CardEventLog, cardEventMessage } from "./hcsEvents.js";
 import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, publishOnce, type AgentLedgerEntry, type HcsReceipt, type HcsTopic, type LedgerTotals } from "./agentLedger.js";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
@@ -151,6 +152,8 @@ export type AuditJob = GovernedView & {
   fundedUsdc?: string;
   /** Every transaction the job holds: financing, stake lock and release, loss cover, repayment and tip payout. */
   txs: { finance?: Hex; lock?: Hex; release?: Hex; cover?: Hex; repay?: Hex; tip?: string };
+  /** The job's money events kept for the HCS audit trail, with their sequence and time once published. */
+  hcs?: { type: string; sequence?: number; publishedAt?: number }[];
   evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean }[] };
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string };
   failure?: string;
@@ -281,6 +284,8 @@ const OPERATOR_REFUSALS: ReadonlySet<string> = new Set([
 const REPEATED_REFUSALS = 2;
 /** The sweep publishes at most this many ledger entries to HCS per run, so a backfill never holds it for long. */
 export const LEDGER_PUBLISH_PER_SWEEP = 10;
+/** The sweep publishes at most this many card money events to HCS per run (a job has about ten). */
+export const CARD_EVENTS_PER_SWEEP = 100;
 /** A job the sweep left because its seller's turn was busy is skipped this many times before the sweep waits for it. */
 export const SELLER_SKIPS_BEFORE_WAIT = 3;
 const SELLER_WAIT_MS = 60_000;
@@ -317,6 +322,8 @@ export class JobService {
   private readonly ledger: AgentLedger;
   /** The reconciliation reports (`reports` table). */
   private readonly reports: ReportStore;
+  /** The card job's money events kept for the HCS audit trail (`card_events` table). */
+  private readonly cardEvents: CardEventLog;
   /**
    * Governed mode: one job per seller from the guarantor's check through that job's first lock attempt, so the next
    * job's check reads the position after the previous lock (in-process: nothing is held across a restart).
@@ -333,13 +340,14 @@ export class JobService {
     this.bootedAt = d.now();
     this.ledger = new AgentLedger(d.store.db);
     this.reports = new ReportStore(d.store.db);
+    this.cardEvents = new CardEventLog(d.store.db);
     if (d.governed) {
       if (!d.stake) throw new Error("governed mode needs the stack's StakeVaultV2 as the stake port");
       this.gov = new GovernedFlow(d.governed, {
         now: () => d.now(),
         guarantor: d.credit.guarantor,
         put: (job) => d.store.put(job),
-        audit: (type, job, fields) => d.audit?.({ type, jobId: job.id, at: d.now(), fields }),
+        audit: (type, job, fields) => this.audit({ type, jobId: job.id, at: d.now(), fields }),
         log: (line, fields) => d.log?.(line, fields),
         advance: (job, events, patch) => this.advance(job, events, patch),
         recordError: (job, stage, err) => this.recordError(job, stage, err),
@@ -541,6 +549,11 @@ export class JobService {
       this.d.log?.("card sweep: agent ledger step failed", { error: errorMessage(err) });
     }
     try {
+      await this.publishCardEvents();
+    } catch (err) {
+      this.d.log?.("card sweep: publishing card events failed", { error: redact(errorMessage(err)) });
+    }
+    try {
       await this.reconcileStep();
     } catch (err) {
       this.d.log?.("card sweep: reconciliation failed", { error: errorMessage(err) });
@@ -562,6 +575,43 @@ export class JobService {
     const latest = this.reports.latest();
     if (!latest) throw new JobError("NOT_FOUND", 404, "no reconciliation report yet");
     return { ...latest.report, digest: latest.digest, ...(latest.hcs ? { hcs: latest.hcs } : {}) };
+  }
+
+  /**
+   * Every audit line goes to the audit port; with `CARD_HCS_TOPIC_ID`, a money event is also kept once per job and
+   * event for the HCS audit trail (`hcsEvents.ts`). Keeping it never fails the step that audited.
+   */
+  private audit(e: { type: string; jobId: string; at: number; fields: Record<string, unknown> }): void {
+    this.d.audit?.(e);
+    if (!this.d.hcs) return;
+    try {
+      const m = cardEventMessage(e, this.d.store.get(e.jobId));
+      if (m) this.cardEvents.put(m);
+    } catch (err) {
+      this.d.log?.("card: keeping a money event for HCS failed", { jobId: e.jobId, type: e.type, error: redact(errorMessage(err)) });
+    }
+  }
+
+  /** Publishes the kept money events not yet on HCS, oldest first, each at most once; stops at the first failure. */
+  private async publishCardEvents(): Promise<void> {
+    const hcs = this.d.hcs;
+    if (!hcs) return;
+    for (const { key, message, pendingAt } of this.cardEvents.unpublished(CARD_EVENTS_PER_SWEEP)) {
+      try {
+        await publishOnce({
+          hcs,
+          pendingAt,
+          now: this.d.now(),
+          message,
+          match: { type: message.type, key: "key", value: key },
+          markPending: (at) => this.cardEvents.markPending(key, at),
+          markPublished: (r) => this.cardEvents.markPublished(key, r, this.d.now()),
+        });
+      } catch (err) {
+        this.d.log?.("card: HCS publish of a money event failed; the next sweep tries again", { key, error: redact(errorMessage(err)) });
+        return;
+      }
+    }
   }
 
   /**
@@ -638,7 +688,7 @@ export class JobService {
   private storeLedgerEntry(entry: AgentLedgerEntry): void {
     if (!this.ledger.put(entry)) return;
     const { agentId, operatorId, outcome, revenueUsdc, costsUsdc, netUsdc } = entry;
-    this.d.audit?.({ type: "agent_ledger_entry", jobId: entry.jobId, at: this.d.now(), fields: { entryId: entry.entryId, agentId, operatorId, outcome, revenueUsdc, costsUsdc, netUsdc, digest: entryDigest(entry) } });
+    this.audit({ type: "agent_ledger_entry", jobId: entry.jobId, at: this.d.now(), fields: { entryId: entry.entryId, agentId, operatorId, outcome, revenueUsdc, costsUsdc, netUsdc, digest: entryDigest(entry) } });
   }
 
   view(jobId: string): PublicJob {
@@ -701,6 +751,8 @@ export class JobService {
       out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}) };
     }
     if (j.failure !== undefined) out.failure = j.failure;
+    const hcs = this.cardEvents.forJob(j.id);
+    if (hcs.length > 0) out.hcs = hcs;
     return Object.assign(out, governedView(j));
   }
 
@@ -785,7 +837,7 @@ export class JobService {
       delete job.coverReverts;
       job.history.push({ at, event: "cover_halt_cleared", detail: `was: ${reason}` });
       this.d.store.put(job);
-      this.d.audit?.({ type: "cover_halt_cleared", jobId, at, fields: { receivableId: job.receivableId, reason } });
+      this.audit({ type: "cover_halt_cleared", jobId, at, fields: { receivableId: job.receivableId, reason } });
       return withoutTokenHash(job);
     });
   }
@@ -901,7 +953,7 @@ export class JobService {
       const onVault = this.gov !== undefined && job.stakeLock !== undefined;
       if (onVault) job.chargebackDue = true;
       this.d.store.put(job);
-      this.d.audit?.({ type: event.type, jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
+      this.audit({ type: event.type, jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
       if (onVault) await this.governedChargeback(job);
     });
   }
@@ -994,7 +1046,7 @@ export class JobService {
     job.paymentIntentId = paymentIntentId;
     job.history.push({ at, event: "late_hold_cancelled" });
     this.d.store.put(job);
-    this.d.audit?.({ type: "late_hold_cancelled", jobId: job.id, at, fields: { paymentIntentId } });
+    this.audit({ type: "late_hold_cancelled", jobId: job.id, at, fields: { paymentIntentId } });
   }
 
   /** Frees the customer's funds first: if the cancel fails the job stays requested and the redelivered event retries. */
@@ -1059,7 +1111,7 @@ export class JobService {
     Object.assign(job, funding);
     job.history.push({ at, event: "funded" });
     this.d.store.put(job);
-    this.d.audit?.({ type: "funded", jobId: job.id, at, fields: { receivableId: funding.receivableId, fundedUsdc: funding.fundedUsdc, ...(funded.txHash ? { txHash: funded.txHash } : {}) } });
+    this.audit({ type: "funded", jobId: job.id, at, fields: { receivableId: funding.receivableId, fundedUsdc: funding.fundedUsdc, ...(funded.txHash ? { txHash: funded.txHash } : {}) } });
     await this.lockAndFinance(job);
   }
 
@@ -1277,7 +1329,7 @@ export class JobService {
     job.history.push({ at, event: "stake_locked", detail: `${lock.amountUsdc} USDC base units` });
     this.d.store.put(job);
     const fields = { receivableId: job.receivableId, amountUsdc: lock.amountUsdc, ...(lock.tx ? { txHash: lock.tx } : {}) };
-    this.d.audit?.({ type: "stake_locked", jobId: job.id, at, fields });
+    this.audit({ type: "stake_locked", jobId: job.id, at, fields });
   }
 
   /** Vault mode: a receivable adopted on a path that ends the job is locked so the vault can cover it; failing that, the guarantor will. */
@@ -1299,7 +1351,7 @@ export class JobService {
     if (txHash) job.stakeLock.releaseTx = txHash;
     job.history.push({ at, event: "stake_released" });
     this.d.store.put(job);
-    this.d.audit?.({ type: "stake_released", jobId: job.id, at, fields: { receivableId: job.receivableId, ...(txHash ? { txHash } : {}) } });
+    this.audit({ type: "stake_released", jobId: job.id, at, fields: { receivableId: job.receivableId, ...(txHash ? { txHash } : {}) } });
   }
 
   /** What exists on chain for the job's hold; a read error is recorded and returned as undefined. */
@@ -1322,7 +1374,7 @@ export class JobService {
     job.history.push({ at, event: "finance_recovered", detail: `receivable ${found.receivableId}` });
     this.d.store.put(job);
     const fields = { receivableId: job.receivableId, fundedUsdc: job.fundedUsdc, ...(found.txHash ? { txHash: found.txHash } : {}) };
-    this.d.audit?.({ type: "finance_recovered", jobId: job.id, at, fields });
+    this.audit({ type: "finance_recovered", jobId: job.id, at, fields });
   }
 
   /**
@@ -1337,7 +1389,7 @@ export class JobService {
     if (!job.financeUnconfirmed) return "unknown";
     const found = await this.lookupFinance(job);
     if (!found) {
-      if (o.auditUnknown) this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+      if (o.auditUnknown) this.audit({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
       return "unknown";
     }
     if (found.state === "funded") {
@@ -1347,7 +1399,7 @@ export class JobService {
     }
     delete job.financeUnconfirmed;
     this.d.store.put(job);
-    this.d.audit?.({ type: "finance_absent", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId, state: found.state } });
+    this.audit({ type: "finance_absent", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId, state: found.state } });
     return "absent";
   }
 
@@ -1582,7 +1634,7 @@ export class JobService {
       // A cover that cannot be told apart from none leaves one audit line per job for reconciling on chain.
       if (err instanceof CoverEventMissing && !job.coverUnconfirmedAudited) {
         job.coverUnconfirmedAudited = true;
-        this.d.audit?.({ type: "cover_unconfirmed", jobId: job.id, at: this.d.now(), fields: { receivableId: job.receivableId } });
+        this.audit({ type: "cover_unconfirmed", jobId: job.id, at: this.d.now(), fields: { receivableId: job.receivableId } });
       }
       this.recordError(job, "failure path", err);
     }
@@ -1668,7 +1720,7 @@ export class JobService {
         if (!job.coverWaitingAudited) {
           job.coverWaitingAudited = true;
           this.d.store.put(job);
-          this.d.audit?.({ type: "cover_waiting", jobId: job.id, at: this.d.now(), fields: { receivableId, earlier: hashes } });
+          this.audit({ type: "cover_waiting", jobId: job.id, at: this.d.now(), fields: { receivableId, earlier: hashes } });
         }
         throw new Error(`an earlier cover of this job (${hashes.join(", ")}) may have landed unseen; waiting for its receipt (${earlier.view})`);
       }
@@ -1697,7 +1749,7 @@ export class JobService {
       const owedUsdc = err.owed.toString();
       job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: owedUsdc };
       this.d.store.put(job);
-      this.d.audit?.({ type: "cover_unfunded", jobId: job.id, at: this.d.now(), fields: { receivableId, owedUsdc } });
+      this.audit({ type: "cover_unfunded", jobId: job.id, at: this.d.now(), fields: { receivableId, owedUsdc } });
       return true;
     }
     return this.recordVaultCover(job, split);
@@ -1762,7 +1814,7 @@ export class JobService {
     delete job.coverHalted;
     job.history.push({ at, event: "cover_resolved", detail: `an earlier cover landed: ${txHash}` });
     this.d.store.put(job);
-    this.d.audit?.({ type: "cover_resolved", jobId: job.id, at, fields: { receivableId: job.receivableId, txHash } });
+    this.audit({ type: "cover_resolved", jobId: job.id, at, fields: { receivableId: job.receivableId, txHash } });
     return true;
   }
 
@@ -1799,7 +1851,7 @@ export class JobService {
     job.coverHalted = reason;
     job.history.push({ at, event: "cover_failed", detail: `${reverts} failed covers, last ${txHash}: ${reason}` });
     this.d.store.put(job);
-    this.d.audit?.({ type: "cover_failed", jobId: job.id, at, fields: { receivableId: job.receivableId, reverts, reason, txHash } });
+    this.audit({ type: "cover_failed", jobId: job.id, at, fields: { receivableId: job.receivableId, reverts, reason, txHash } });
     this.d.log?.("card job: cover halted after repeated failures; an operator must act", { jobId: job.id, reason });
     return false;
   }
@@ -1837,7 +1889,7 @@ export class JobService {
         }
         let outcome: Reconciled = "unknown";
         if (job.financeUnconfirmed) outcome = await this.reconcileFinance(job);
-        else this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+        else this.audit({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
         await this.fail(job, "financingFailed", outcome === "absent" ? "CREDIT_DECLINED" : "FINANCE_UNCONFIRMED");
         return;
       }
@@ -1886,7 +1938,7 @@ export class JobService {
     const pending = job.unwindPending!;
     const at = this.d.now();
     const fields = { receivableId: job.receivableId, owedUsdc: job.cover?.owedUsdc, ...(pending.lockRefusal ? { reason: pending.lockRefusal } : {}) };
-    this.d.audit?.({ type: "stake_unwound", jobId: job.id, at, fields });
+    this.audit({ type: "stake_unwound", jobId: job.id, at, fields });
     if (pending.suspendFor) this.suspendForUnwind(job, pending.suspendFor, pending.lockRefusal);
     delete job.unwindPending;
     this.d.store.put(job);
@@ -1901,7 +1953,7 @@ export class JobService {
     if (operatorId === undefined) return;
     this.d.operators.setStatus(operatorId, "suspended");
     const at = this.d.now();
-    this.d.audit?.({ type: "operator_suspended", jobId: job.id, at, fields: { operatorId, reason, ...(lockRefusal ? { lockRefusal } : {}), receivableId: job.receivableId } });
+    this.audit({ type: "operator_suspended", jobId: job.id, at, fields: { operatorId, reason, ...(lockRefusal ? { lockRefusal } : {}), receivableId: job.receivableId } });
     this.d.log?.("card operator suspended: its job's advance was unwound by the guarantor", { operatorId, jobId: job.id, reason });
   }
 
@@ -1954,7 +2006,7 @@ export class JobService {
       const at = this.d.now();
       job.history.push({ at, event: "dispute_window_cut", detail: "accepted before the verdict was final: the hold expires soon" });
       this.d.store.put(job);
-      this.d.audit?.({ type: "dispute_window_cut", jobId: job.id, at, fields: { receivableId: job.receivableId, finalAt: job.verdict?.finalAt, captureBefore: job.captureBefore } });
+      this.audit({ type: "dispute_window_cut", jobId: job.id, at, fields: { receivableId: job.receivableId, finalAt: job.verdict?.finalAt, captureBefore: job.captureBefore } });
     }
     this.advance(job, "accepted", { rating: null });
     await this.capturePath(job);
@@ -2028,7 +2080,7 @@ export class JobService {
     job.state = state;
     hops.forEach((h, i) => job.history.push({ at, event: h.event, ...(detail && i === hops.length - 1 ? { detail } : {}) }));
     this.d.store.put(job);
-    for (const h of hops) this.d.audit?.({ type: h.event, jobId: job.id, at, fields: { from: h.from, to: h.to } });
+    for (const h of hops) this.audit({ type: h.event, jobId: job.id, at, fields: { from: h.from, to: h.to } });
   }
 
   /**
