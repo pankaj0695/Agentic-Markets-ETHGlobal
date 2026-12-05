@@ -535,3 +535,21 @@ describe("StakePort on StakeVaultV2", () => {
     expect(StakeVaultAbi.some((x) => x.type === "function" && x.name === "frozenOf")).toBe(false);
   });
 });
+
+describe("one relayer key, many concurrent writers (review I-3)", () => {
+  it("signing and broadcasting are serialised per key: concurrent writes from the governed ports and the stake port all land with consecutive nonces", async () => {
+    const h = setup();
+    const stake = vaultStake({ address: VAULT, public: h.clients.public, wallet: h.clients.wallet, minLock: 1_000_000n, mirror: h.clients.mirror, v2: { usdc: USDC, verdicts: VERDICTS } });
+    const other: Hold = { ...hold, id: keccak256(toHex("receivable-2")), holdHash: keccak256(toHex("pi_2")) };
+    await Promise.all([
+      h.holdPort.attest(hold, SIGS),
+      h.holdPort.attest(other, SIGS),
+      h.verdictPort.submit(verdict, SIGS),
+      h.settlementPort.settle(capture, SIGS),
+      stake.lock(ID, OPERATOR, 1n),
+    ]);
+    expect(h.node.sent.map((s) => s.status)).toEqual(["success", "success", "success", "success", "success"]);
+    expect(new Set(h.node.sent.map((s) => s.functionName))).toEqual(new Set(["attest", "submit", "settle", "lock"]));
+  });
+});
+

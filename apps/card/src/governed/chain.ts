@@ -4,6 +4,7 @@
  * decoded, before anything is sent, and a mined revert carries the decoded custom error when the mirror node has it.
  */
 import type { MirrorGet } from "@casheth/aqua";
+import { withSignerTurn } from "../relayerLock.js";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -120,12 +121,16 @@ export function contractWriter(c: ChainClients) {
       throw err;
     }
     const data = encodeFunctionData({ abi: w.abi, functionName: w.functionName, args: w.args } as never);
-    const request = await c.wallet.prepareTransactionRequest({ account, chain: c.wallet.chain, to: w.address, data, gas: w.gas });
-    const serializedTransaction = await c.wallet.signTransaction({ ...request, chain: c.wallet.chain } as never);
-    const hash = keccak256(serializedTransaction);
-    await w.onSigned?.(hash);
-    await c.wallet.sendRawTransaction({ serializedTransaction });
-    const receipt = await c.public.waitForTransactionReceipt({ hash });
+    // One transaction at a time per key, from the nonce read to the receipt (relayerLock.ts).
+    const receipt = await withSignerTurn(account.address, async () => {
+      const request = await c.wallet.prepareTransactionRequest({ account, chain: c.wallet.chain, to: w.address, data, gas: w.gas });
+      const serializedTransaction = await c.wallet.signTransaction({ ...request, chain: c.wallet.chain } as never);
+      const hash = keccak256(serializedTransaction);
+      await w.onSigned?.(hash);
+      await c.wallet.sendRawTransaction({ serializedTransaction });
+      return c.public.waitForTransactionReceipt({ hash });
+    });
+    const hash = receipt.transactionHash;
     if (receipt.status !== "success") throw new ContractReverted(w.contract, w.functionName, hash, await revertReason(w.abi, hash));
     return { hash, logs: receipt.logs };
   };

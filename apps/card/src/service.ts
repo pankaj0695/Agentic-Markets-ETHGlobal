@@ -1273,6 +1273,10 @@ export class JobService {
       delete job.coverPending;
       job.coverEarlier = [...(job.coverEarlier ?? []), { txHash: pending.txHash, expiredAt: coverExpiresAt(pending) }];
       this.d.store.put(job);
+      if (pending.rejected && /nonce/i.test(pending.rejected)) {
+        // A nonce race (another transaction from the same key took it): nothing about the cover failed.
+        throw new Error(`cover transaction ${pending.txHash} was rejected by the relay for its nonce (${pending.rejected}); a new one follows`);
+      }
       if (pending.rejected) {
         const reason = `rejected by the relay: ${pending.rejected}`;
         return this.coverFailed(job, pending.txHash, reason, new Error(`cover transaction ${pending.txHash} was ${reason}`));

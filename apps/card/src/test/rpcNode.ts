@@ -123,6 +123,9 @@ export function rpcNode(o: { now?: () => number } = {}) {
     }
     const tx = parseTransaction(serialized);
     const from = getAddress(await recoverTransactionAddress({ serializedTransaction: serialized as never }));
+    // Like the relay: a transaction whose nonce is not the sender's next one is refused outright.
+    const expected = node.sent.filter((x) => x.from === from).length;
+    if (tx.nonce !== expected) throw Object.assign(new Error(`nonce too low: expected ${expected}, got ${tx.nonce}`), { code: -32000 });
     const to = getAddress(tx.to!);
     const c = sim(to);
     const { functionName, args = [] } = decodeFunctionData({ abi: c.abi, data: tx.data! });
@@ -213,8 +216,10 @@ export function rpcNode(o: { now?: () => number } = {}) {
         return toHex(296);
       case "eth_blockNumber":
         return toHex(node.block);
-      case "eth_getTransactionCount":
-        return toHex(node.sent.length);
+      case "eth_getTransactionCount": {
+        const who = getAddress(p[0] as string);
+        return toHex(node.sent.filter((x) => x.from === who).length);
+      }
       case "eth_gasPrice":
       case "eth_maxPriorityFeePerGas":
         return "0x1";

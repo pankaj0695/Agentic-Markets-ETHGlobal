@@ -2277,6 +2277,22 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     expect(stakeCalls(h, "cover")).toHaveLength(3);
   });
 
+  it("a broadcast the relay rejects for its nonce is sent again once it expired and never counts towards the halt", async () => {
+    const h = vault();
+    h.stake.rejectBroadcast = 2;
+    h.stake.rejectReason = "nonce too low";
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    for (let i = 0; i < 4; i++) {
+      h.clock.advance(COVER_TX_EXPIRY_SEC + MIRROR_FRESHNESS_MARGIN_SEC + 1);
+      await h.service.sweep();
+    }
+    const j = job(h, jobId);
+    expect(j.state).toBe("covered");
+    expect(j.coverReverts).toBeUndefined();
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
+  });
+
   it("a rejected broadcast whose earlier resubmission did land is resolved from its receipt, not counted", async () => {
     const h = vault();
     h.stake.rejectBroadcast = 1;

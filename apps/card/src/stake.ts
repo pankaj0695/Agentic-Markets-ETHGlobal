@@ -5,6 +5,7 @@
  * controller. Every write reads the chain first, so repeating one after a crash or a lost response is safe.
  */
 import { mirrorContractLogs, type MirrorGet } from "@casheth/aqua";
+import { withSignerTurn } from "./relayerLock.js";
 import { StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
 import type { ChargebackNotice } from "@casheth/shared";
 import {
@@ -344,21 +345,24 @@ export function vaultStake(o: {
   async function write(fn: "lock" | "release" | "cover" | "openChargeback" | "resolveChargeback", data: Hex, gas: bigint, cb: Pick<CoverOptions, "onSigned" | "onBroadcastEnded"> = {}): Promise<{ hash: Hex; logs: Log[] }> {
     const account = o.wallet.account;
     if (account?.type !== "local") throw new Error("vaultStake: the wallet needs a local account (privateKeyToAccount): a cover's hash must be known before it is broadcast");
-    const request = await o.wallet.prepareTransactionRequest({ account, chain: o.wallet.chain, to: address, data, gas });
-    const serializedTransaction = await o.wallet.signTransaction({ ...request, chain: o.wallet.chain });
-    const hash = keccak256(serializedTransaction);
-    await cb.onSigned?.(hash);
-    try {
-      await o.wallet.sendRawTransaction({ serializedTransaction });
-    } catch (err) {
-      if (rejectedByRelay(err)) throw new BroadcastRejected(fn, hash, err.details || err.shortMessage);
-      throw err;
-    } finally {
-      await cb.onBroadcastEnded?.();
-    }
-    const receipt = await o.public.waitForTransactionReceipt({ hash });
-    if (receipt.status !== "success") throw new VaultReverted(fn, hash, await revertReason(hash));
-    return { hash, logs: receipt.logs };
+    // One transaction at a time per key, from the nonce read to the receipt (relayerLock.ts).
+    return withSignerTurn(account.address, async () => {
+      const request = await o.wallet.prepareTransactionRequest({ account, chain: o.wallet.chain, to: address, data, gas });
+      const serializedTransaction = await o.wallet.signTransaction({ ...request, chain: o.wallet.chain });
+      const hash = keccak256(serializedTransaction);
+      await cb.onSigned?.(hash);
+      try {
+        await o.wallet.sendRawTransaction({ serializedTransaction });
+      } catch (err) {
+        if (rejectedByRelay(err)) throw new BroadcastRejected(fn, hash, err.details || err.shortMessage);
+        throw err;
+      } finally {
+        await cb.onBroadcastEnded?.();
+      }
+      const receipt = await o.public.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new VaultReverted(fn, hash, await revertReason(hash));
+      return { hash, logs: receipt.logs };
+    });
   }
 
   const port: StakePort = {
