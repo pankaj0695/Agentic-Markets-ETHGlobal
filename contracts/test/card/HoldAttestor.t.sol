@@ -252,6 +252,38 @@ contract HoldAttestorTest is HoldAttestorBase {
         assertTrue(holds.isOpen(h.id));
     }
 
+    /// @dev Spec 6.4: a hold may expire at most 31 days after the attestation.
+    function test_attest_holdTooLongBoundary() public {
+        assertEq(holds.MAX_HOLD_TERM(), 31 days);
+        HoldAttestor.Hold memory h = _hold(1, CARD, 5_000_000);
+        h.holdExpiry = uint64(_now() + 31 days + 1);
+        bytes[] memory sigs = _quorum(h);
+        vm.expectRevert(HoldAttestor.HOLD_TOO_LONG.selector);
+        holds.attest(h, sigs);
+
+        h.holdExpiry = uint64(_now() + 31 days);
+        _attest(h);
+        assertTrue(holds.isOpen(h.id));
+    }
+
+    /// @dev Spec 6.4: the day bucket is `block.timestamp / 1 days` at attest time. Two attests one second apart
+    ///      across UTC midnight land in different buckets, and the second is checked against its own day only.
+    function test_attest_dayBucketAcrossMidnight() public {
+        uint256 day = _now() / 1 days;
+        uint256 midnight = (day + 1) * 1 days;
+        vm.warp(midnight - 1);
+        for (uint256 i; i < 5; ++i) {
+            _attest(_hold(i, keccak256(abi.encode("card", i)), 20_000_000));
+        }
+        assertEq(holds.attestedOn(day), PER_DAY, "the last second of the day fills the day");
+
+        vm.warp(midnight);
+        HoldAttestor.Hold memory h = _hold(9, keccak256("card:9"), 20_000_000);
+        _attest(h);
+        assertEq(holds.attestedOn(day), PER_DAY, "yesterday unchanged");
+        assertEq(holds.attestedOn(day + 1), 20_000_000, "midnight opens a new bucket");
+    }
+
     function test_attest_jobCapBoundary() public {
         HoldAttestor.Hold memory h = _hold(1, CARD, PER_JOB + 1);
         bytes[] memory sigs = _quorum(h);

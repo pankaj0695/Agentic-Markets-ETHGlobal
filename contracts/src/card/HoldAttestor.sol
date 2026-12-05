@@ -45,6 +45,8 @@ contract HoldAttestor is Guarded, EIP712 {
     bytes32 public constant VOID_TYPEHASH = keccak256("VoidHold(bytes32 id,bytes32 holdHash,uint64 issuedAt)");
     /// @notice How long after the card hold's expiry a hold may be closed whatever its receivable's state.
     uint256 public constant CLOSE_GRACE = 1 days;
+    /// @notice Latest a card hold may expire, counted from its attestation.
+    uint256 public constant MAX_HOLD_TERM = 31 days;
     /// @notice Oldest void notice (by `issuedAt`) that may still be submitted.
     uint256 public constant MAX_NOTICE_AGE = 1 days;
 
@@ -93,6 +95,7 @@ contract HoldAttestor is Guarded, EIP712 {
     error ALREADY_ATTESTED();
     error HOLD_USED();
     error EXPIRED();
+    error HOLD_TOO_LONG();
     error ABOVE_JOB_CAP();
     error ABOVE_CARD_CAP();
     error ABOVE_DAY_CAP();
@@ -163,7 +166,8 @@ contract HoldAttestor is Guarded, EIP712 {
     // ------------------------------------------------------------------ holds
 
     /// @notice Records hold `h` as open when an attestor quorum signed it, it is still attestable
-    ///         (`block.timestamp <= deadline` and before `holdExpiry`) and it fits every cap. Anyone may submit.
+    ///         (`block.timestamp <= deadline` and before `holdExpiry`, which is at most `MAX_HOLD_TERM` ahead) and
+    ///         it fits every cap. Anyone may submit.
     function attest(Hold calldata h, bytes[] calldata sigs) external whenNotPaused {
         if (_holds[h.id].operator != address(0)) revert ALREADY_ATTESTED();
         if (holdUsed[h.holdHash]) revert HOLD_USED();
@@ -172,6 +176,9 @@ contract HoldAttestor is Guarded, EIP712 {
         // Deadlines and card hold expiries are hours to days away; validator drift does not matter.
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > h.deadline || h.holdExpiry <= block.timestamp) revert EXPIRED();
+        // A hold that never expires would pin the card and total caps; `close` frees them a day after expiry.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (h.holdExpiry > block.timestamp + MAX_HOLD_TERM) revert HOLD_TOO_LONG();
         uint256 day = block.timestamp / 1 days;
         _checkCaps(h.cardHash, h.amount, day);
         if (!ATTESTORS.isQuorum(hashHold(h), sigs)) revert QUORUM_NOT_MET();
