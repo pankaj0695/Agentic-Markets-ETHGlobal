@@ -21,7 +21,7 @@ import {
   type AgentWallet,
   type SellerAgent,
 } from "@casheth/agents";
-import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
+import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, publishAudit, transferUsdc, type AuditEvent } from "@casheth/hedera";
 import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, cardTypedData, loadAddresses, verdictsDomain, type Env } from "@casheth/shared";
 import { resolve as resolvePath } from "node:path";
 import { keccak256, toHex, type Address, type Hex } from "viem";
@@ -39,7 +39,7 @@ import { CardDb, MEMORY } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
 import type { CardAppDeps } from "./server.js";
-import { JobService, type PayoutPort } from "./service.js";
+import { JobService, type HcsPort, type PayoutPort } from "./service.js";
 import { vaultStake, type StakePort } from "./stake.js";
 import { JobStore, type Job } from "./store.js";
 import { liveStripe } from "./stripe.js";
@@ -374,6 +374,21 @@ async function connectVault(
   return vaultStake({ address, public: clients.public, wallet: clients.wallet!, minLock, mirror: <T,>(path: string) => mirrorGet<T>(env, path) });
 }
 
+/**
+ * `CARD_HCS_TOPIC_ID`: the agent ledger's and the reconciliation's messages go to that topic, signed by the Hedera
+ * operator account (`HEDERA_OPERATOR_ID` / `_KEY`, the topic's submit key). Each message is JSON of at most 1024 bytes.
+ */
+export function hcsPort(env: Env, cfg: CardConfig): HcsPort | undefined {
+  const topicId = cfg.hcsTopicId;
+  if (!topicId) return undefined;
+  const client = hieroClient(env);
+  return {
+    // The card service's own message types (agent_ledger_entry, card_reconciliation) are not in the MCP server's
+    // AuditType union; publishAudit only encodes the JSON and checks it fits one message.
+    publish: (message) => publishAudit(client, topicId, message as unknown as AuditEvent),
+  };
+}
+
 export type LiveCard = {
   app: CardAppDeps & { service: JobService };
   sweepEveryMs: number;
@@ -508,6 +523,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     };
   }
 
+  const hcs = hcsPort(env, cfg);
   const stripe = liveStripe(keys);
   const merchants = [longZeroEvmAddress(env.MERCHANT_ACCOUNT_ID) as Address];
   let service: JobService | undefined;
@@ -518,6 +534,10 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     deliver: (jobId, text) => {
       if (!service) throw new Error("card service is not ready");
       return service.deliver(jobId, text);
+    },
+    onPurchase: async (jobId, p) => {
+      if (!service) throw new Error("card service is not ready");
+      await service.recordPurchase(jobId, p);
     },
     log,
   });
@@ -545,6 +565,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     ...(governedPorts ? { governed: { ...governedPorts, ...(delivery ? { delivery } : {}) } } : {}),
     worker: workerPort,
     ...(payout ? { payout } : {}),
+    ...(hcs ? { hcs } : {}),
     ...(judging === "anthropic" ? { judge: anthropicJudge() } : {}),
     recheckOperators: () => recheckUnchecked(operators, cfg.operators, cfg.agents, checks, log),
     now: () => Math.floor(Date.now() / 1000),
@@ -564,6 +585,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     `workers ${[...spendWallets].map(([p, w]) => `${p} (spend wallet ${w})`).join(", ")}`,
     `judge ${judging}`,
     `tip payout ${payoutFrom?.accountId ?? "off"}`,
+    `HCS ${cfg.hcsTopicId ?? "off"}`,
     `stake ${stack ? `governed (StakeVaultV2 ${stack.stakeVaultV2})` : cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "off-chain ledger"}`,
     `database ${cfg.dbFile}`,
     `MCP ${mcpUrl}`,

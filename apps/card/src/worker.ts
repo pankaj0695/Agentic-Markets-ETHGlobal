@@ -44,6 +44,8 @@ export function researchWorker(o: {
   merchants: Address[];
   /** `JobService.deliver`. */
   deliver(jobId: string, text: string): Promise<unknown>;
+  /** `JobService.recordPurchase`: each purchase the merchant was paid for, for the agent ledger (a failure is logged only). */
+  onPurchase?(jobId: string, p: { spendId: Hex; txId: string; merchant?: string; amountUsdc?: string }): Promise<void>;
   log?: Log;
   /** Unix seconds, the clock of the job's `deadline` (default the system clock). */
   now?: () => number;
@@ -83,7 +85,10 @@ export function researchWorker(o: {
     if (p.action === "commit") {
       try {
         const replay = await lane.worker.agent.buy(p.request);
-        if (replay.status === "committed") return { cleared: true, fields: { transactionId: replay.transactionId } };
+        if (replay.status === "committed") {
+          await report(p.jobId, replay);
+          return { cleared: true, fields: { transactionId: replay.transactionId } };
+        }
         return { cleared: false, fields: replay.status === "rejected" ? { stage: replay.stage, code: replay.code } : { reason: replay.reason } };
       } catch (err) {
         return { cleared: false, fields: { error: messageOf(err) } };
@@ -130,6 +135,17 @@ export function researchWorker(o: {
     }
   }
 
+  /** Reports a paid purchase for the ledger; never throws. */
+  async function report(jobId: string, outcome: Extract<PurchaseOutcome, { status: "committed" | "paid_uncommitted" }>): Promise<void> {
+    if (!o.onPurchase) return;
+    const p = outcome.status === "committed" ? { spendId: outcome.spendId, txId: outcome.transactionId, merchant: outcome.merchant, amountUsdc: outcome.price.toString() } : { spendId: outcome.spendId, txId: outcome.transactionId };
+    try {
+      await o.onPurchase(jobId, p);
+    } catch (err) {
+      log("card worker: recording the purchase failed", { jobId, spendId: outcome.spendId, error: messageOf(err) });
+    }
+  }
+
   /** Budget, then buy; resolves with the purchased body. */
   async function purchase(lane: Lane, job: Job, id: Hex, funded: bigint): Promise<unknown> {
     const worker = lane.worker.agent;
@@ -168,6 +184,7 @@ export function researchWorker(o: {
       }
       throw new Error(`research purchase rejected at ${outcome.stage}: ${outcome.code}`);
     }
+    await report(job.id, outcome);
     if (outcome.status === "committed") return outcome.body;
 
     // Paid but not committed: the body is in hand. Replay the same purchase to retry only the commit.
@@ -180,7 +197,10 @@ export function researchWorker(o: {
         log("card worker: commit retry failed", { jobId: job.id, spendId: paid.spendId, attempt, error: messageOf(err) });
         break;
       }
-      if (retry.status === "committed") return retry.body;
+      if (retry.status === "committed") {
+        await report(job.id, retry);
+        return retry.body;
+      }
       if (retry.status === "rejected") {
         log("card worker: commit retry rejected", { jobId: job.id, spendId: paid.spendId, attempt, stage: retry.stage, code: retry.code });
         break;

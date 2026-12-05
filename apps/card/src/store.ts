@@ -48,6 +48,11 @@ export type Job = {
     checks: { name: string; ok: boolean; detail: string }[];
     judge?: { pass: boolean; score: number; reason: string };
   };
+  /**
+   * The worker's x402 purchases for the job, as the worker reported them: the spend id, the merchant payment's Hedera
+   * transaction id and, once committed, the merchant and the amount (USDC base units).
+   */
+  purchases?: { spendId: Hex; txId: string; merchant?: string; amountUsdc?: string; at: number }[];
   rating?: number | null;
   capturedCents?: number;
   tip?: { operator: number; lenders: number; reserve: number };

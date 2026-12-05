@@ -74,6 +74,12 @@ export type CardConfig = {
   createKeys?: string[];
   /** `CARD_ADMIN_TOKEN`: enables the `/admin` API with this bearer token (at least 32 characters). */
   adminToken?: string;
+  /**
+   * `CARD_HCS_TOPIC_ID`: the HCS audit topic (`0.0.x`) the agent ledger's entries and the reconciliation reports are
+   * published to, signed by `HEDERA_OPERATOR_ID` / `HEDERA_OPERATOR_KEY` (the topic's submit key). Unset: nothing is
+   * published; both are still stored and served.
+   */
+  hcsTopicId?: string;
 };
 
 const opt = (env: Source, k: string) => {
@@ -257,6 +263,8 @@ export function loadCardConfig(env: Source): CardConfig {
   const keys = createKeys(opt(env, "CARD_CREATE_KEYS"));
   const adminToken = opt(env, "CARD_ADMIN_TOKEN");
   if (adminToken !== undefined && adminToken.length < 32) fail("CARD_ADMIN_TOKEN", "must be at least 32 characters");
+  const hcsTopicId = opt(env, "CARD_HCS_TOPIC_ID");
+  if (hcsTopicId !== undefined && !/^\d+\.\d+\.\d+$/.test(hcsTopicId)) fail("CARD_HCS_TOPIC_ID", "must be a Hedera topic id such as 0.0.12345");
   const explicitOperators = opt(env, "CARD_OPERATORS");
   const operators = parseOperators(explicitOperators, (opt(env, "CARD_SELLER") ?? "SELLER").toUpperCase());
   return {
@@ -277,5 +285,6 @@ export function loadCardConfig(env: Source): CardConfig {
     trustProxy: opt(env, "CARD_TRUST_PROXY") === "true",
     ...(keys ? { createKeys: keys } : {}),
     ...(adminToken ? { adminToken } : {}),
+    ...(hcsTopicId ? { hcsTopicId } : {}),
   };
 }

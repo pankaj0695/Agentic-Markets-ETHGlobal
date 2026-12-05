@@ -202,6 +202,15 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // Each catalogue agent's revenue and cost ledger (entries with their proofs, and totals).
+  app.get(
+    "/audit/agents/:id/ledger",
+    auditLimit,
+    wrap((req, res) => {
+      res.json(d.service.agentLedger(String(req.params.id)));
+    }),
+  );
+
   // Governed mode: the card stack's contract addresses, once (404 NOT_GOVERNED otherwise).
   app.get(
     "/audit/stack",

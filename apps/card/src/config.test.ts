@@ -48,6 +48,12 @@ describe("loadCardConfig", () => {
     expect(loadCardConfig({ CARD_TRUST_PROXY: "1" }).trustProxy).toBe(false);
   });
 
+  it("CARD_HCS_TOPIC_ID: a Hedera topic id publishes the ledger and reconciliation digests; unset publishes nothing", () => {
+    expect(loadCardConfig({}).hcsTopicId).toBeUndefined();
+    expect(loadCardConfig({ CARD_HCS_TOPIC_ID: " 0.0.12345 " }).hcsTopicId).toBe("0.0.12345");
+    expect(() => loadCardConfig({ CARD_HCS_TOPIC_ID: "topic" })).toThrow(/CARD_HCS_TOPIC_ID/);
+  });
+
   it("refuses short create keys, a short admin token and non-positive limits, naming the variable without the secret", () => {
     const short = "s".repeat(23);
     expect(() => loadCardConfig({ CARD_CREATE_KEYS: `${"k".repeat(24)},${short}` })).toThrow(/CARD_CREATE_KEYS.*24/);

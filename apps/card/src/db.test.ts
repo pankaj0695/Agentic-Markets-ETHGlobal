@@ -24,7 +24,7 @@ describe("CardDb", () => {
     expect(db.sql.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     expect(db.sql.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
     const tables = (db.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
-    expect(tables).toEqual(["events", "jobs", "ledger_entries", "ledger_lender_bonus", "ledger_reserve", "ledger_stakes", "meta", "operators"]);
+    expect(tables).toEqual(["agent_ledger", "events", "jobs", "ledger_entries", "ledger_lender_bonus", "ledger_reserve", "ledger_stakes", "meta", "operators"]);
     db.close();
   });
 
@@ -38,12 +38,12 @@ describe("CardDb", () => {
       INSERT INTO jobs VALUES ('job_1', 'settled', NULL, NULL, 1, 1, '{"id":"job_1"}');`);
     raw.close();
     const db = CardDb.open({ file });
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(db.meta("schema_version")).toBe("3");
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(db.meta("schema_version")).toBe("4");
     expect(db.sql.prepare("SELECT COUNT(*) AS n FROM operators").get()).toEqual({ n: 0 });
     expect(db.sql.prepare("SELECT id FROM jobs").all()).toEqual([{ id: "job_1" }]);
     db.close();
-    expect(CardDb.open({ file }).meta("schema_version")).toBe("3");
+    expect(CardDb.open({ file }).meta("schema_version")).toBe("4");
   });
 
   it("migrates a schema 2 database: operators gain removed_at, their rows kept", () => {
@@ -58,8 +58,24 @@ describe("CardDb", () => {
       INSERT INTO operators VALUES ('acme', 'Acme', NULL, 'SELLER', 'suspended', NULL, 1);`);
     raw.close();
     const db = CardDb.open({ file });
-    expect(db.meta("schema_version")).toBe("3");
+    expect(db.meta("schema_version")).toBe("4");
     expect(db.sql.prepare("SELECT id, status, removed_at FROM operators").all()).toEqual([{ id: "acme", status: "suspended", removed_at: null }]);
+    db.close();
+  });
+
+  it("migrates a schema 3 database: the agent_ledger table is added, the jobs kept", () => {
+    const file = join(tempDir(), "card.db");
+    const raw = new DatabaseSync(file);
+    raw.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, payment_intent TEXT UNIQUE, card_fingerprint TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema_version', '3');
+      INSERT INTO jobs VALUES ('job_1', 'settled', NULL, NULL, 1, 1, '{"id":"job_1"}');`);
+    raw.close();
+    const db = CardDb.open({ file });
+    expect(db.meta("schema_version")).toBe("4");
+    expect(db.sql.prepare("SELECT COUNT(*) AS n FROM agent_ledger").get()).toEqual({ n: 0 });
+    expect(db.sql.prepare("SELECT id FROM jobs").all()).toEqual([{ id: "job_1" }]);
     db.close();
   });
 

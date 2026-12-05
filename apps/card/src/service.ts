@@ -18,6 +18,7 @@ import {
 } from "@casheth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
+import { AgentLedger, agentLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, type AgentLedgerEntry, type HcsReceipt, type LedgerTotals } from "./agentLedger.js";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { JobError } from "./errors.js";
@@ -36,6 +37,21 @@ export interface WorkerPort {
 export interface PayoutPort {
   transfer(to: Address, usdc: bigint, memo: string): Promise<{ txId: string }>;
 }
+
+/** The HCS audit topic: one JSON message (at most 1024 bytes) per call; absent, nothing is published. */
+export interface HcsPort {
+  publish(message: Record<string, unknown>): Promise<HcsReceipt>;
+}
+
+/** A worker's x402 purchase for a job: the merchant payment's Hedera transaction and, once committed, merchant and amount. */
+export type PurchaseRecord = { spendId: Hex; txId: string; merchant?: string; amountUsdc?: string };
+
+/** `GET /audit/agents/:id/ledger`: an agent's ledger entries (with their digest and HCS message once published) and totals. */
+export type AgentLedgerView = {
+  agentId: string;
+  entries: (AgentLedgerEntry & { digest: Hex; hcs?: HcsReceipt })[];
+  totals: LedgerTotals;
+};
 
 export { JobError } from "./errors.js";
 
@@ -59,6 +75,8 @@ export type JobServiceDeps = {
   governed?: GovernedDeps;
   worker: WorkerPort;
   payout?: PayoutPort;
+  /** The HCS audit topic for the agent ledger's entries and the reconciliation reports; absent, they are only stored and audited. */
+  hcs?: HcsPort;
   judge?: JudgePort;
   /** Runs the checks of operators whose checks could not be read yet (`OperatorRegistry.recheck`); every sweep calls it first. */
   recheckOperators?(): Promise<void>;
@@ -246,9 +264,12 @@ export class JobService {
   private readonly background = new Set<Promise<void>>();
   /** Governed mode's steps (`governed/flow.ts`); undefined in ledger and vault mode. */
   private readonly gov: GovernedFlow | undefined;
+  /** The per-agent revenue and cost ledger (`agent_ledger` table). */
+  private readonly ledger: AgentLedger;
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
+    this.ledger = new AgentLedger(d.store.db);
     if (d.governed) {
       if (!d.stake) throw new Error("governed mode needs the stack's StakeVaultV2 as the stake port");
       this.gov = new GovernedFlow(d.governed, {
@@ -425,6 +446,74 @@ export class JobService {
         this.d.log?.("card sweep: job failed", { jobId: listed.id, error: errorMessage(err) });
       }
     }
+    try {
+      await this.ledgerStep();
+    } catch (err) {
+      this.d.log?.("card sweep: agent ledger step failed", { error: errorMessage(err) });
+    }
+  }
+
+  /**
+   * A worker reports an x402 purchase for a job (`researchWorker`'s `onPurchase`): kept once per spend id; a later
+   * report of the same spend (the commit after a paid, uncommitted purchase) adds its merchant and amount.
+   */
+  async recordPurchase(jobId: string, p: PurchaseRecord): Promise<void> {
+    await this.serial(jobId, async () => {
+      const job = this.load(jobId);
+      const purchases = job.purchases ?? [];
+      const known = purchases.find((q) => q.spendId.toLowerCase() === p.spendId.toLowerCase());
+      if (known) {
+        if (known.merchant !== undefined && known.amountUsdc !== undefined) return;
+        if (p.merchant !== undefined) known.merchant = p.merchant;
+        if (p.amountUsdc !== undefined) known.amountUsdc = p.amountUsdc;
+      } else {
+        purchases.push({ spendId: p.spendId, txId: p.txId, ...(p.merchant !== undefined ? { merchant: p.merchant } : {}), ...(p.amountUsdc !== undefined ? { amountUsdc: p.amountUsdc } : {}), at: this.d.now() });
+      }
+      job.purchases = purchases;
+      this.d.store.put(job);
+    });
+  }
+
+  /** The agent's ledger (`AgentLedgerView`); `NOT_FOUND` for an agent neither in the catalogue nor in the ledger. */
+  agentLedger(agentId: string): AgentLedgerView {
+    const entries = this.ledger.entries(agentId);
+    if (entries.length === 0 && !this.d.config.agents.some((a) => a.id === agentId)) throw new JobError("NOT_FOUND", 404, `no agent ${agentId}`);
+    return {
+      agentId,
+      entries: entries.map((e) => {
+        const hcs = this.ledger.hcsOf(e.entryId);
+        return { ...e, digest: entryDigest(e), ...(hcs ? { hcs } : {}) };
+      }),
+      totals: ledgerTotals(entries),
+    };
+  }
+
+  /**
+   * The sweep's ledger step: every finished job without an entry gets one (stored once, with an `agent_ledger_entry`
+   * audit line), then every entry not yet on HCS is published; a failed publish is tried again by the next sweep.
+   */
+  private async ledgerStep(): Promise<void> {
+    for (const job of this.d.store.list()) {
+      if (this.ledger.has(job.id)) continue;
+      const entry = agentLedgerEntry(job, { governed: this.gov !== undefined, operatorId: this.operatorIdOf(job) ?? "unknown" });
+      if (entry) this.storeLedgerEntry(entry);
+    }
+    const hcs = this.d.hcs;
+    if (!hcs) return;
+    for (const { entry, digest } of this.ledger.unpublished()) {
+      try {
+        this.ledger.markPublished(entry.entryId, await hcs.publish(ledgerHcsMessage(entry, digest, new Date(this.d.now() * 1000).toISOString())));
+      } catch (err) {
+        this.d.log?.("card ledger: HCS publish failed; the next sweep tries again", { entryId: entry.entryId, error: errorMessage(err) });
+        return;
+      }
+    }
+  }
+
+  private storeLedgerEntry(entry: AgentLedgerEntry): void {
+    if (!this.ledger.put(entry)) return;
+    const { agentId, operatorId, outcome, revenueUsdc, costsUsdc, netUsdc } = entry;
+    this.d.audit?.({ type: "agent_ledger_entry", jobId: entry.jobId, at: this.d.now(), fields: { entryId: entry.entryId, agentId, operatorId, outcome, revenueUsdc, costsUsdc, netUsdc, digest: entryDigest(entry) } });
   }
 
   view(jobId: string): PublicJob {

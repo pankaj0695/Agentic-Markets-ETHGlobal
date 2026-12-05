@@ -9,7 +9,7 @@ import { OperatorRegistry } from "../operators.js";
 import { ReserveLedger } from "../reserve.js";
 import { JobError, JobService } from "../service.js";
 import { JobStore } from "../store.js";
-import { FakeCredit, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./fakes.js";
+import { FakeCredit, FakeHcs, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./fakes.js";
 import { FakeGoverned } from "./governedFakes.js";
 
 export const T0 = 1_800_000_000;
@@ -62,6 +62,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
   const gov = new FakeGoverned({ now: clock.now, credit, stake, stripe });
   const worker = new FakeWorker();
   const payout = new FakePayout();
+  const hcs = new FakeHcs();
   let seq = 0;
   const audits: { type: string; jobId: string; at: number; fields: Record<string, unknown> }[] = [];
   const reserve = new ReserveLedger(undefined, { reserveUsdc: 0n, stakes: {} }, { now: clock.now });
@@ -76,6 +77,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
     governed: gov.deps(),
     worker,
     payout,
+    hcs,
     now: clock.now,
     randomBytes: (n: number) => Buffer.alloc(n, ++seq),
     audit: (e) => audits.push(e),
@@ -83,7 +85,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
   const service = new JobService(deps);
   /** The same ports without `governed`: the service as it was before governed mode. */
   const plain = () => new JobService({ ...deps, governed: undefined });
-  return { clock, config, store, stripe, credit, stake, gov, worker, payout, service, audits, reserve, plain };
+  return { clock, config, store, stripe, credit, stake, gov, worker, payout, hcs, service, audits, reserve, plain };
 }
 export type H = ReturnType<typeof setup>;
 

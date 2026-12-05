@@ -52,8 +52,10 @@ function fakes(
     maxWaitMs?: number;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    purchaseFails?: boolean;
   } = {},
 ) {
+  const purchases: { jobId: string; p: unknown }[] = [];
   const steps = Array.isArray(script) ? script : [script];
   const calls: string[] = [];
   const budgets: { id: Hex; budgets: WorkerBudget[] }[] = [];
@@ -92,6 +94,10 @@ function fakes(
       delivered.push({ jobId, text });
     },
     log: (message, fields) => logs.push({ message, ...(fields ? { fields } : {}) }),
+    onPurchase: async (jobId, p) => {
+      if (o.purchaseFails) throw new Error("store unavailable");
+      purchases.push({ jobId, p });
+    },
     ...(o.now ? { now: o.now } : {}),
     drain: {
       ...(o.everyMs !== undefined ? { everyMs: o.everyMs } : {}),
@@ -104,7 +110,7 @@ function fakes(
         }),
     },
   });
-  return { port, calls, budgets, buys, releases, delivered, logs, sleeps };
+  return { port, calls, budgets, buys, releases, delivered, logs, sleeps, purchases };
 }
 
 const JOB = "job_0123456789abcdef";
@@ -124,6 +130,30 @@ function deferred<T>() {
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("researchWorker: purchases reported for the agent ledger", () => {
+  it("reports a committed purchase with its merchant, amount and transaction", async () => {
+    const f = fakes(COMMITTED);
+    await f.port.start(financedJob());
+    expect(f.purchases).toEqual([{ jobId: JOB, p: { spendId: SPEND, txId: "0.0.5005@1.1", merchant: "0.0.5005", amountUsdc: "250000" } }]);
+  });
+
+  it("reports a paid, uncommitted purchase without an amount, then completes it when a replay commits", async () => {
+    const f = fakes([UNCOMMITTED("COMMIT_FAILED"), COMMITTED]);
+    await f.port.start(financedJob());
+    expect(f.purchases).toEqual([
+      { jobId: JOB, p: { spendId: SPEND, txId: "0.0.5005@1.1" } },
+      { jobId: JOB, p: { spendId: SPEND, txId: "0.0.5005@1.1", merchant: "0.0.5005", amountUsdc: "250000" } },
+    ]);
+  });
+
+  it("a report that fails is logged and never stops the delivery", async () => {
+    const f = fakes(COMMITTED, { purchaseFails: true });
+    await f.port.start(financedJob());
+    expect(f.delivered).toHaveLength(1);
+    expect(f.logs.some((l) => l.message.startsWith("card worker: recording the purchase failed"))).toBe(true);
+  });
+});
 
 describe("researchWorker", () => {
   it("sets the funded budget, buys research for the brief and delivers the composed report when committed", async () => {

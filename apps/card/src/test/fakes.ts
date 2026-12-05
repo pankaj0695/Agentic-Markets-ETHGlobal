@@ -589,3 +589,18 @@ export class FakeSignerChain implements ReceivableReader, VerdictReader, HoldRea
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const ZERO32: Hex = `0x${"00".repeat(32)}`;
+
+/** The HCS audit topic: records every message published; `fail` makes the next publishes throw. */
+export class FakeHcs {
+  readonly messages: Record<string, unknown>[] = [];
+  fail = 0;
+
+  async publish(message: Record<string, unknown>): Promise<{ sequenceNumber: number; txId: string }> {
+    if (this.fail > 0) {
+      this.fail--;
+      throw new Error("hcs: topic unreachable");
+    }
+    this.messages.push(structuredClone(message));
+    return { sequenceNumber: this.messages.length, txId: `0.0.2@1800000000.${String(this.messages.length).padStart(9, "0")}` };
+  }
+}
