@@ -1092,21 +1092,39 @@ describe("hold lost, sweep and view", () => {
     expect(h.reserve.entries().filter((e) => e.kind === "cover")).toHaveLength(1);
   });
 
-  it("collapses repeated identical errors into one history entry with a count", async () => {
-    const h = setup();
-    vi.spyOn(h.credit, "owed").mockRejectedValue(new Error("mirror node down"));
+  it("collapses repeated errors of one stage into one entry with the latest message and a count", async () => {
+    const judge = new FakeJudge();
+    const h = setup({ judge });
+    let n = 0;
+    vi.spyOn(judge, "judge").mockImplementation(async () => {
+      throw new Error(`judge 503 (request req_${++n})`); // the text differs on every attempt
+    });
     const { jobId } = await hire(h);
-    await h.service.deliver(jobId, BAD); // the first failure-path error
+    await expect(h.service.deliver(jobId, GOOD)).rejects.toThrow(/judge 503/);
     for (let i = 0; i < 99; i++) {
       h.clock.advance(30);
       await h.service.sweep();
     }
     const errors = job(h, jobId).history.filter((e) => e.event === "error");
-    expect(errors).toEqual([{ at: T0 + 99 * 30, event: "error", detail: "failure path: mirror node down", count: 100 }]);
-    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "delivered", "evaluatedFail", "released", "error"]);
-    vi.spyOn(h.credit, "owed").mockRejectedValueOnce(new Error("other"));
-    await h.service.sweep();
-    expect(job(h, jobId).history.filter((e) => e.event === "error")).toHaveLength(2);
+    expect(errors).toEqual([{ at: T0 + 99 * 30, event: "error", detail: "evaluation: judge 503 (request req_100)", count: 100 }]);
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "delivered", "error"]);
+  });
+
+  it("an error of another stage in between starts a new entry", async () => {
+    const h = setup();
+    h.credit.financeErrors = 99;
+    const { jobId } = await hire(h); // finance error 1
+    await h.service.sweep(); // lookup ok, finance error 2: same stage
+    h.credit.lookupErrors = 1;
+    await h.service.sweep(); // finance lookup error
+    await h.service.sweep(); // lookup ok, finance error 3: a new entry
+    await h.service.sweep(); // finance error 4: collapsed into it
+    const errors = job(h, jobId).history.filter((e) => e.event === "error");
+    expect(errors.map((e) => [e.detail?.slice(0, e.detail.indexOf(": ")), e.count])).toEqual([
+      ["finance", 2],
+      ["finance lookup", undefined],
+      ["finance", 2],
+    ]);
   });
 
   it("sweep cancels the hold of a job whose financing failed and whose cancel failed", async () => {

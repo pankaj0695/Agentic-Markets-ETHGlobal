@@ -1,7 +1,7 @@
 /**
- * Claude as the delivery judge: it answers by calling the `verdict` tool, or failing that with a JSON object in its
- * text; either is validated with zod. The tool choice is `auto` because a forced one (`tool`/`any`) is reported to be
- * rejected for the default model, and `max_tokens` leaves room for thinking, which counts toward it.
+ * Claude as the delivery judge: it answers by calling the `verdict` tool, or failing that with a reply whose whole
+ * text is one JSON object; either is validated with zod. The tool choice is `auto` because a forced one (`tool`/`any`)
+ * is reported to be rejected for the default model, and `max_tokens` leaves room for thinking, which counts toward it.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -42,7 +42,12 @@ const neutralise = (text: string) => text.replace(/<(\s*\/?\s*(?:deliverable|bri
 
 const invalid = (issues: z.core.$ZodIssue[]) => new Error(`judge verdict invalid: ${issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
 
-/** The verdict from a `verdict` tool call, else from the JSON object in the text (first `{` to last `}`); throws if neither. */
+const FENCED = /^```(?:json)?[ \t]*\n([\s\S]*)\n[ \t]*```$/i;
+
+/**
+ * The verdict from a `verdict` tool call, else from the text only when the whole text (trimmed, minus one optional
+ * ```json fence) is exactly one JSON object: an object quoted inside prose (say, from the deliverable) is never taken.
+ */
 function verdictOf(content: Anthropic.ContentBlock[]): z.infer<typeof verdictSchema> {
   const call = content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === "verdict");
   let input: unknown;
@@ -52,14 +57,14 @@ function verdictOf(content: Anthropic.ContentBlock[]): z.infer<typeof verdictSch
     const text = content
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
       .map((b) => b.text)
-      .join("\n");
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start < 0 || end < start) throw new Error("judge returned no verdict tool call and no JSON verdict");
+      .join("\n")
+      .trim();
+    const body = (FENCED.exec(text)?.[1] ?? text).trim();
+    if (!body.startsWith("{") || !body.endsWith("}")) throw new Error("judge returned no verdict tool call and its text is not exactly one JSON object");
     try {
-      input = JSON.parse(text.slice(start, end + 1));
+      input = JSON.parse(body);
     } catch {
-      throw new Error("judge returned no verdict tool call and its text is not a JSON verdict");
+      throw new Error("judge returned no verdict tool call and its text is not exactly one JSON object");
     }
   }
   const parsed = verdictSchema.safeParse(input);

@@ -46,7 +46,7 @@ export type Job = {
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; repayTx?: Hex };
   disputed?: boolean;
   failure?: string;
-  /** `count` is set on an `error` entry that repeated: identical consecutive errors are kept as one entry. */
+  /** `count` is set on an `error` entry that repeated: consecutive errors of one stage are kept as one entry (latest message). */
   history: { at: number; event: string; detail?: string; count?: number }[];
 };
 

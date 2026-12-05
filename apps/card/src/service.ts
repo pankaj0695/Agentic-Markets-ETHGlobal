@@ -620,14 +620,18 @@ export class JobService {
     for (const h of hops) this.d.audit?.({ type: h.event, jobId: job.id, at, fields: { from: h.from, to: h.to } });
   }
 
-  /** Appends an `error` entry; the same error as the last entry only updates that entry's time and count. */
+  /**
+   * Appends an `error` entry. An error of the same stage as the last entry (messages often differ per attempt, such as
+   * request ids) only updates that entry: its time, its message to the latest, and its count.
+   */
   private recordError(job: Job, stage: string, err: unknown): void {
     const message = errorMessage(err);
     const detail = `${stage}: ${message}`;
     const at = this.d.now();
     const last = job.history.at(-1);
-    if (last?.event === "error" && last.detail === detail) {
+    if (last?.event === "error" && last.detail?.startsWith(`${stage}: `)) {
       last.at = at;
+      last.detail = detail;
       last.count = (last.count ?? 1) + 1;
     } else {
       job.history.push({ at, event: "error", detail });
