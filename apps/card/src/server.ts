@@ -24,6 +24,8 @@ export type CardAppDeps = {
 
 /** The public audit view's own per-client rate. */
 export const AUDIT_RATE_PER_MIN = 60;
+/** `GET /operator/jobs`'s own per-client rate; it also bounds operator-token guessing. */
+export const OPERATOR_JOBS_RATE_PER_MIN = 60;
 
 const JOB_STATES: ReadonlySet<string> = new Set<JobState>([
   "requested",
@@ -119,6 +121,7 @@ export function createCardApp(d: CardAppDeps): express.Express {
   const now = d.now ?? Date.now;
   const createLimit = rateLimit(new TokenBucket(d.config.createRatePerMin, now));
   const auditLimit = rateLimit(new TokenBucket(AUDIT_RATE_PER_MIN, now));
+  const operatorJobsLimit = rateLimit(new TokenBucket(OPERATOR_JOBS_RATE_PER_MIN, now));
   const createKeyDigests = d.config.createKeys?.map(sha256);
   const adminDigest = d.config.adminToken ? sha256(d.config.adminToken) : undefined;
 
@@ -271,7 +274,7 @@ export function createCardApp(d: CardAppDeps): express.Express {
     next();
   };
 
-  app.get("/operator/jobs", (req, res) => {
+  app.get("/operator/jobs", operatorJobsLimit, (req, res) => {
     const op = d.service.operatorByToken(bearer(req));
     if (!op) throw new Unauthorized();
     res.json(d.service.operatorJobs(op.id));

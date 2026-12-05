@@ -2364,7 +2364,7 @@ describe("operators", () => {
     expect(job(h, jobId).state).toBe("settled");
   });
 
-  it("operatorJobs lists only that operator's jobs, with no customer secret, brief or deliverable", async () => {
+  it("operatorJobs lists only that operator's jobs, with brief and criteria but no customer secret or deliverable", async () => {
     const h = setup();
     const a = await hire(h);
     await h.service.deliver(a.jobId, BAD);
@@ -2380,6 +2380,8 @@ describe("operators", () => {
         acceptBy: T0 + 3_600 + DAY,
         priceCents: 2_000,
         maxTipCents: 600,
+        brief: BRIEF,
+        criteria: agent.criteria,
         fundedUsdc: "8000000",
         failure: "EVALUATION_FAILED",
       },
@@ -2387,7 +2389,7 @@ describe("operators", () => {
     expect(h.service.operatorJobs("big").map((j) => j.id)).toEqual([b.jobId]);
     const j = job(h, a.jobId);
     const json = JSON.stringify(list);
-    for (const secret of [j.tokenHash, "fp_card_1", a.pi, BRIEF, BAD]) expect(json).not.toContain(secret);
+    for (const secret of [j.tokenHash, "fp_card_1", a.pi, BAD]) expect(json).not.toContain(secret);
   });
 
   it("a held record written before operators existed is financed through the operator whose seller it names", async () => {

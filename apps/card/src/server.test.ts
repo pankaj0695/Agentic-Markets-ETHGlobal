@@ -236,20 +236,39 @@ describe("operators", () => {
     expect(res.body).toEqual({ state: "passed", verdict: "pass" });
   });
 
-  it("GET /operator/jobs lists the operator's own jobs without customer secrets, and needs its token", async () => {
+  it("GET /operator/jobs lists the operator's own jobs with brief and criteria but no customer secret, and needs its token", async () => {
     const h = setup();
     const f = await financed(h);
     const res = await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME));
     expect(res.status).toBe(200);
-    expect(res.body).toEqual([expect.objectContaining({ id: f.jobId, agentId: "research-bot", state: "financed", priceCents: 2_000, fundedUsdc: "8000000" })]);
+    expect(res.body).toEqual([
+      expect.objectContaining({ id: f.jobId, agentId: "research-bot", state: "financed", priceCents: 2_000, fundedUsdc: "8000000", brief: BRIEF, criteria: agent.criteria }),
+    ]);
     const j = h.store.get(f.jobId)!;
-    for (const secret of [j.tokenHash, "fp_1", j.paymentIntentId!, BRIEF]) expect(JSON.stringify(res.body)).not.toContain(secret);
+    for (const secret of [j.tokenHash, "fp_1", j.paymentIntentId!]) expect(JSON.stringify(res.body)).not.toContain(secret);
+    expect(JSON.stringify(res.body)).not.toMatch(/tokenHash|cardFingerprint|paymentIntentId|clientRef/);
     expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_BETA))).body).toEqual([]);
     for (const auth of [undefined, "Bearer wrong", `Bearer ${agent.operatorToken}`]) {
       const r = request(h.app).get("/operator/jobs");
       if (auth) r.set("Authorization", auth);
       expect((await r).status).toBe(401);
     }
+  });
+
+  it("GET /operator/jobs is rate-limited per client at 60 a minute, in its own bucket", async () => {
+    const h = setup();
+    const c = await create(h);
+    for (let i = 0; i < 60; i++) expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME))).status).toBe(200);
+    const limited = await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME));
+    expect(limited.status).toBe(429);
+    expect(limited.body).toMatchObject({ error: "RATE_LIMITED" });
+    expect(limited.headers["retry-after"]).toBe("1");
+    // a wrong token also spends the bucket, so guessing tokens is limited
+    expect((await request(h.app).get("/operator/jobs").set(bearer("guess-0123456789abcdefghij"))).status).toBe(429);
+    expect((await request(h.app).get(`/audit/jobs/${c.jobId}`)).status).toBe(200);
+    expect((await request(h.app).post("/jobs").send({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 })).status).toBe(201);
+    h.clock.advance(60);
+    expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME))).status).toBe(200);
   });
 
   it("the admin API lists operators without tokens, and suspends and activates them", async () => {

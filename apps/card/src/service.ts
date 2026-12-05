@@ -116,7 +116,10 @@ export type AuditJob = {
   failure?: string;
 };
 
-/** An operator's view of one of its jobs (`GET /operator/jobs`): no customer secret, brief or deliverable. */
+/**
+ * An operator's view of one of its jobs (`GET /operator/jobs`): what it must deliver (brief and criteria), never a
+ * customer secret (token hash, card fingerprint, payment intent id) or the deliverable.
+ */
 export type OperatorJob = {
   id: string;
   agentId: string;
@@ -126,6 +129,8 @@ export type OperatorJob = {
   acceptBy?: number;
   priceCents: number;
   maxTipCents: number;
+  brief: string;
+  criteria: Job["criteria"];
   capturedCents?: number;
   fundedUsdc?: string;
   failure?: string;
@@ -474,7 +479,16 @@ export class JobService {
       .list()
       .filter((j) => this.operatorIdOf(j) === operatorId)
       .map((j) => {
-        const out: OperatorJob = { id: j.id, agentId: j.agentId, state: j.state, createdAt: j.createdAt, priceCents: j.priceCents, maxTipCents: j.maxTipCents };
+        const out: OperatorJob = {
+          id: j.id,
+          agentId: j.agentId,
+          state: j.state,
+          createdAt: j.createdAt,
+          priceCents: j.priceCents,
+          maxTipCents: j.maxTipCents,
+          brief: j.brief,
+          criteria: j.criteria,
+        };
         if (j.deadline !== undefined) out.deadline = j.deadline;
         if (j.acceptBy !== undefined) out.acceptBy = j.acceptBy;
         if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
