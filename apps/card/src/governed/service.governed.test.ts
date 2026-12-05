@@ -2,115 +2,13 @@
  * `JobService` in governed mode (`governed` deps wired): every step goes through the card stack's fakes
  * (`test/governedFakes.ts`) and the signer quorums, and nothing in ledger or vault mode changes.
  */
-import { holdRef } from "../commitment.js";
-import { computeReceivableId, cardTypedData, verdictsDomain } from "@casheth/shared";
-import { keccak256, toHex, type Address, type Hex } from "viem";
+import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { keccak256, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import type { AgentOffer, CardConfig, OperatorConfig } from "../config.js";
-import { OperatorRegistry } from "../operators.js";
-import { ReserveLedger } from "../reserve.js";
-import { JobError, JobService } from "../service.js";
-import { JobStore } from "../store.js";
-import { FakeCredit, FakePayout, FakeStake, FakeStripe, FakeWorker } from "../test/fakes.js";
-import { FakeGoverned, RELAYER, STACK, TIMEOUT, WINDOW } from "../test/governedFakes.js";
-
-const T0 = 1_800_000_000;
-const DAY = 86_400;
-const SELLER_KEY: Hex = `0x${"5e".repeat(32)}`;
-const sellerAccount = privateKeyToAccount(SELLER_KEY);
-const seller: Address = sellerAccount.address;
-const TOKEN_ACME = "acme-operator-token-0123456789";
-const operators: OperatorConfig[] = [{ id: "acme", name: "Acme", seller: "SELLER", token: TOKEN_ACME }];
-const agent: AgentOffer = {
-  id: "research-bot",
-  name: "Research Bot",
-  description: "researches things",
-  operatorId: "acme",
-  worker: "WORKER_RESEARCH",
-  priceCents: 2_000,
-  maxDurationSec: 3_600,
-  criteria: { minChars: 40, minSources: 1, mustInclude: ["hedera"] },
-  stakeUsdc: "0",
-};
-const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
-const BRIEF = "Summarise USDC payments on Hedera";
-
-function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint } = {}) {
-  let t = T0;
-  const clock = { now: () => t, advance: (s: number) => void (t += s) };
-  const config: CardConfig = {
-    port: 0,
-    dbFile: ":memory:",
-    dataFile: "unused.json",
-    publicUrl: "https://app.test",
-    corsOrigins: [],
-    reserveUsdc: "0",
-    createRatePerMin: 6,
-    maxUnpaidPerClient: 5,
-    trustProxy: false,
-    agents: [agent],
-    operators,
-  };
-  const store = new JobStore();
-  const registry = new OperatorRegistry(store.db, { now: clock.now });
-  registry.load(operators, { acme: { address: seller } });
-  const stripe = new FakeStripe();
-  const credit = new FakeCredit();
-  const stake = new FakeStake(credit);
-  stake.mirrorNow = clock.now;
-  stake.bond(seller, o.stake ?? 10_000_000n);
-  stake.reserve = o.reserve ?? 50_000_000n;
-  stake.allowances.set(seller.toLowerCase(), o.allowance ?? 20_000_000n);
-  const gov = new FakeGoverned({ now: clock.now, credit, stake, stripe });
-  const worker = new FakeWorker();
-  const payout = new FakePayout();
-  let seq = 0;
-  const audits: { type: string; jobId: string; at: number; fields: Record<string, unknown> }[] = [];
-  const reserve = new ReserveLedger(undefined, { reserveUsdc: 0n, stakes: {} }, { now: clock.now });
-  const deps: ConstructorParameters<typeof JobService>[0] = {
-    config,
-    store,
-    operators: registry,
-    stripe,
-    credit,
-    reserve,
-    stake,
-    governed: gov.deps(),
-    worker,
-    payout,
-    now: clock.now,
-    randomBytes: (n: number) => Buffer.alloc(n, ++seq),
-    audit: (e) => audits.push(e),
-  };
-  const service = new JobService(deps);
-  return { clock, store, stripe, credit, stake, gov, worker, payout, service, audits, reserve };
-}
-type H = ReturnType<typeof setup>;
-
-async function hire(h: H, o: { captureBefore?: number } = {}) {
-  const created = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 600 });
-  const event = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: o.captureBefore ?? T0 + 7 * DAY, fingerprint: "fp_card_1" });
-  if (event.type !== "hold_placed") throw new Error("expected a hold_placed event");
-  await h.service.onCardEvent(event);
-  await h.service.idle();
-  return { ...created, pi: event.paymentIntentId };
-}
-
-const job = (h: H, id: string) => h.store.get(id)!;
-const events = (h: H, id: string) => job(h, id).history.map((e) => e.event);
-const audited = (h: H, type: string) => h.audits.filter((a) => a.type === type);
-const rid = (h: H, pi: string) => computeReceivableId(h.credit.guarantor, holdRef(pi));
-
-async function expectJobError(p: Promise<unknown>, code: string, status: number) {
-  const err = await p.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
-  expect(err).toBeInstanceOf(JobError);
-  expect((err as JobError).code).toBe(code);
-  expect((err as JobError).status).toBe(status);
-}
+import { holdRef } from "../commitment.js";
+import { RELAYER, STACK, TIMEOUT, WINDOW } from "../test/governedFakes.js";
+import { BRIEF, DAY, GOOD, T0, agent, audited, events, expectJobError, hire, job, rid, seller, sellerAccount, setup, type H } from "../test/governedHarness.js";
 
 describe("governed mode: create, attest and the guarded finance", () => {
   it("refuses a job when the operator's USDC allowance to the vault is below its price (OPERATOR_RECAPTURE_NOT_APPROVED)", async () => {
@@ -340,5 +238,107 @@ describe("governed mode: deliveries and the evaluators' verdict", () => {
     await h.service.sweep();
     expect(job(h, jobId)).toMatchObject({ state: "passed", verdict: { outcome: 1, signers: [] } });
     expect(job(h, jobId).history.find((e) => e.event === "verdict_submitted")!.detail).toBe("found on chain");
+  });
+});
+
+describe("governed mode: disputes", () => {
+  it("the customer disputes a passed job's Pending verdict: the relayer posts the bond; accept waits, one dispute per job", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    h.clock.advance(60);
+    const view = await h.service.disputeAsCustomer(jobId);
+    expect(view.state).toBe("passed");
+    const j = job(h, jobId);
+    expect(j.dispute).toEqual({ by: "customer", status: "open", disputedAt: T0 + 60, tx: expect.stringMatching(/^0x/), approveTx: expect.stringMatching(/^0x/) });
+    expect(h.gov.status(rid(h, pi))).toMatchObject({ status: "disputed", challenger: RELAYER });
+    expect(audited(h, "dispute_opened").at(-1)!.fields).toMatchObject({ kind: "verdict", by: "customer" });
+    await expectJobError(h.service.accept(jobId, 5), "DISPUTE_OPEN", 409);
+    await expectJobError(h.service.disputeAsCustomer(jobId), "ALREADY_DISPUTED", 409);
+    // The automatic accept at acceptBy waits for the ruling (the arbiters cannot be reached).
+    h.gov.quorumFails["/rule"] = 99;
+    h.clock.advance(3_600 + DAY);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("passed");
+  });
+
+  it("a Pass overturned to Fail by the arbiters fails the job (DISPUTE_UPHELD) and the vault covers from stake; the bond is claimed", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    await h.service.disputeAsCustomer(jobId);
+    h.gov.rulingOutcome = 2;
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(h.gov.asked.find((a) => a.path === "/rule")!.body).toEqual({
+      receivableId: rid(h, pi),
+      spec: { id: jobId, agentId: agent.id, brief: BRIEF, criteria: agent.criteria, priceCents: 2_000, maxTipCents: 600 },
+      deliverable: GOOD,
+      deliverySignature: j.deliverySignature,
+    });
+    expect(j.dispute).toMatchObject({ status: "resolved", outcome: 2, overturned: true, resolveTx: expect.stringMatching(/^0x/) });
+    expect(j.failure).toBe("DISPUTE_UPHELD");
+    expect(events(h, jobId)).toEqual(expect.arrayContaining(["dispute_opened", "dispute_resolved", "verdictOverturned", "released", "hold_voided", "covered"]));
+    expect(j.cover).toMatchObject({ fromStake: "8000000" });
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    // The overturned verdict credited the bond back to the relayer: the next sweep claims it.
+    await h.service.sweep();
+    expect(h.gov.writes.filter((w) => w === "VerdictRegistry.claim")).toHaveLength(1);
+  });
+
+  it("an upheld Pass changes nothing: the customer can accept and the job settles", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    await h.service.disputeAsCustomer(jobId);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "passed", dispute: { status: "resolved", outcome: 1, overturned: false } });
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId).state).toBe("settled");
+  });
+
+  it("a dispute the arbiters leave unruled past the ruling timeout expires: the verdict stands", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    await h.service.disputeAsCustomer(jobId);
+    h.gov.quorumFails["/rule"] = 99;
+    await h.service.sweep();
+    expect(job(h, jobId).dispute?.status).toBe("open");
+    h.clock.advance(TIMEOUT + 1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.dispute).toMatchObject({ status: "expired", outcome: 1, expireTx: expect.stringMatching(/^0x/) });
+    expect(events(h, jobId)).toContain("dispute_expired");
+    // acceptBy has passed: the sweep accepted for the customer, with no tip.
+    expect(j.state).toBe("settled");
+    await h.service.sweep();
+    expect(h.gov.writes).toContain("VerdictRegistry.claim");
+  });
+
+  it("refuses a dispute once the window has closed", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    h.clock.advance(WINDOW + 1);
+    await expectJobError(h.service.disputeAsCustomer(jobId), "DISPUTE_WINDOW_CLOSED", 409);
+  });
+
+  it("the operator is told what to send to dispute its Fail verdict; the sweep sees its dispute and an overturn makes the job passed", async () => {
+    const h = setup();
+    h.gov.evaluatorOutcome = () => 2;
+    const { jobId, pi } = await delivered(h);
+    const call = await h.service.operatorDispute(jobId);
+    expect(call).toEqual({ to: STACK.verdictRegistry, data: expect.stringMatching(/^0x/), bondUsdc: "1000000", approveSpender: STACK.verdictRegistry, usdc: expect.stringMatching(/^0x/) });
+    expect(call.data.slice(-64)).toBe(rid(h, pi).slice(2));
+    h.gov.operatorDisputes(rid(h, pi), seller);
+    h.gov.rulingOutcome = 1;
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.dispute).toMatchObject({ by: "operator", status: "resolved", outcome: 1, overturned: true });
+    expect(j.state).toBe("passed");
+    await expectJobError(h.service.operatorDispute(jobId), "BAD_STATE", 409);
+  });
+
+  it("disputes do not exist outside governed mode", async () => {
+    const h = setup();
+    const { jobId } = await delivered(h);
+    // The governed service answers; a plain service (no governed deps) refuses NOT_GOVERNED.
+    await expectJobError(h.plain().disputeAsCustomer(jobId), "NOT_GOVERNED", 404);
   });
 });

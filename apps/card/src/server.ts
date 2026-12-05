@@ -72,7 +72,8 @@ const CreateJobBody = z.object({
   maxTipCents: z.number().int(),
 });
 const AcceptBody = z.object({ rating: z.number().int().min(1).max(5).nullable() });
-const DeliverBody = z.object({ text: z.string().min(1) });
+/** `deliverySignature`: governed mode's seller signature over `Delivery(id, deliverableHash)` (65-byte hex); ignored otherwise. */
+const DeliverBody = z.object({ text: z.string().min(1), deliverySignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/, "must be a 65-byte hex signature").optional() });
 
 class Unauthorized extends Error {}
 class BadRequest extends Error {}
@@ -284,9 +285,28 @@ export function createCardApp(d: CardAppDeps): express.Express {
     "/jobs/:id/deliver",
     operator,
     wrap(async (req, res) => {
-      const { text } = parse(DeliverBody, req.body);
-      const job = await d.service.deliver(String(req.params.id), text);
+      const { text, deliverySignature } = parse(DeliverBody, req.body);
+      const job = await d.service.deliver(String(req.params.id), text, { external: true, ...(deliverySignature ? { deliverySignature: deliverySignature as `0x${string}` } : {}) });
       res.json({ state: job.state, verdict: job.evaluation?.verdict });
+    }),
+  );
+
+  // Governed mode: the customer disputes a passed job's verdict (the relayer posts the bond); the operator is told what
+  // to send itself to dispute a Fail verdict. Either token; anything else is 401.
+  app.post(
+    "/jobs/:id/dispute",
+    wrap(async (req, res) => {
+      const id = String(req.params.id);
+      const token = bearer(req);
+      if (d.service.checkToken(id, token)) {
+        res.json(await d.service.disputeAsCustomer(id));
+        return;
+      }
+      if (d.service.checkOperatorToken(id, token)) {
+        res.json(await d.service.operatorDispute(id));
+        return;
+      }
+      throw new Unauthorized();
     }),
   );
 

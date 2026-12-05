@@ -283,9 +283,10 @@ export class GovernedFlow {
   /**
    * Drives the job's dispute: records one first seen on chain (the operator's), collects the arbiters' ruling and
    * resolves it, or after the ruling timeout expires it (the verdict stands; the bond is credited back). Returns the
-   * verdict's state after that.
+   * verdict's state after that. With `drive: false` it only records what the chain shows (a request path such as
+   * `accept` never waits on the arbiters).
    */
-  async disputes(job: Job): Promise<VerdictState> {
+  async disputes(job: Job, o: { drive: boolean } = { drive: true }): Promise<VerdictState> {
     const id = job.receivableId!;
     let s = await this.g.verdicts.status(id);
     if (!job.dispute && s.disputedAt !== 0) {
@@ -293,7 +294,7 @@ export class GovernedFlow {
       this.note(job, "dispute_opened", { kind: "verdict", by: job.dispute.by, receivableId: id }, `by the ${job.dispute.by}`);
     }
     const d = job.dispute;
-    if (d?.status !== "open") return s;
+    if (d?.status !== "open" || !o.drive) return s;
     const original = s.outcome;
     if (s.status === "disputed") {
       const body = { receivableId: id, spec: { id: job.id, agentId: job.agentId, brief: job.brief, criteria: job.criteria, priceCents: job.priceCents, maxTipCents: job.maxTipCents }, deliverable: job.deliverable!.text, deliverySignature: job.deliverySignature };
@@ -377,7 +378,7 @@ export class GovernedFlow {
 
   /** `accept` (and the automatic accept) needs the on-chain outcome Pass and no open dispute. */
   async requireAcceptable(job: Job): Promise<void> {
-    const s = await this.disputes(job);
+    const s = await this.disputes(job, { drive: false });
     if (s.status === "disputed" || job.dispute?.status === "open") throw new JobError("DISPUTE_OPEN", 409, "a dispute on this job's verdict is open");
     if (s.outcome !== PASS) throw new JobError("NOT_PASSED", 409, "the job's verdict on chain is not Pass");
   }
