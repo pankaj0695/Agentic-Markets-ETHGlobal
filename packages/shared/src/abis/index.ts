@@ -10657,6 +10657,25 @@ export const SettlementVaultAbi = [
   },
   {
     "type": "function",
+    "name": "capturedAt",
+    "inputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "chargeUsed",
     "inputs": [
       {
@@ -10837,6 +10856,56 @@ export const SettlementVaultAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "noteCapture",
+    "inputs": [
+      {
+        "name": "c",
+        "type": "tuple",
+        "internalType": "struct SettlementVault.Capture",
+        "components": [
+          {
+            "name": "id",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "chargeHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "priceUsdc",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "tipUsdc",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "capturedAt",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "vault",
+            "type": "address",
+            "internalType": "address"
+          }
+        ]
+      },
+      {
+        "name": "sigs",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -11101,6 +11170,37 @@ export const SettlementVaultAbi = [
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "CaptureNoted",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "chargeHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "priceUsdc",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "tipUsdc",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",
@@ -11646,6 +11746,23 @@ export const StakeVaultV2Abi = [
         "internalType": "uint256"
       },
       {
+        "name": "hold_",
+        "type": "tuple",
+        "internalType": "struct StakeVaultV2.Hold",
+        "components": [
+          {
+            "name": "lockBufferBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "withdrawHold",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      },
+      {
         "name": "maxReservePerCover_",
         "type": "uint256",
         "internalType": "uint256"
@@ -11778,6 +11895,19 @@ export const StakeVaultV2Abi = [
         "name": "",
         "type": "address",
         "internalType": "contract HoldAttestor"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "LOCK_BUFFER_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -11928,6 +12058,19 @@ export const StakeVaultV2Abi = [
   {
     "type": "function",
     "name": "WITHDRAW_DELAY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "WITHDRAW_HOLD",
     "inputs": [],
     "outputs": [
       {
@@ -12217,6 +12360,25 @@ export const StakeVaultV2Abi = [
         "name": "",
         "type": "address",
         "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "lastReleaseAt",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -13295,6 +13457,17 @@ export const StakeVaultV2Abi = [
   },
   {
     "type": "error",
+    "name": "BAD_BPS",
+    "inputs": [
+      {
+        "name": "bps",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "BAD_STATUS",
     "inputs": []
   },
@@ -13304,6 +13477,17 @@ export const StakeVaultV2Abi = [
     "inputs": [
       {
         "name": "delay",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "BAD_WITHDRAW_HOLD",
+    "inputs": [
+      {
+        "name": "hold",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -13547,6 +13731,17 @@ export const StakeVaultV2Abi = [
     "type": "error",
     "name": "VERDICT_NOT_FINAL",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "WITHDRAW_HELD",
+    "inputs": [
+      {
+        "name": "until",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",
