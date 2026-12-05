@@ -179,3 +179,41 @@ describe("the chargeback notice is checked against the service's own read of Str
     expect(job(h, jobId).chargeback?.slashedUsdc).toBeUndefined();
   });
 });
+
+describe("bounded chargeback re-checks (S3 re-review 2 N-4, N-5)", () => {
+  it("a closed inquiry, or one older than 120 days, is not looked at again", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    const hold = h.stripe.holds.get(pi)!;
+    hold.dispute = { id: "dp_1", status: "warning_closed", amountCents: 2_600 };
+    await h.service.onCardEvent(opened(pi));
+    expect(job(h, jobId).chargebackCheckAt).toBeUndefined();
+    hold.dispute.status = "warning_needs_response";
+    h.clock.advance(121 * 86_400);
+    await h.service.onCardEvent({ ...opened(pi), id: "evt_late" });
+    expect(job(h, jobId).chargebackCheckAt).toBeUndefined();
+    expect(job(h, jobId).chargebackDue).toBeUndefined();
+  });
+
+  it("attestors that keep a status the service no longer reads: retried for an hour, then one audit line and a 12-hourly re-ask", async () => {
+    const h = setup();
+    const { jobId, pi } = await settled(h);
+    h.stripe.holds.get(pi)!.dispute = { id: "dp_1", status: "needs_response", amountCents: 2_600 };
+    h.gov.tamper = (path, s) => (path === "/attest/chargeback" ? { ...s, status: 3 } : s);
+    await h.service.onCardEvent(opened(pi));
+    expect(job(h, jobId).chargebackDue).toBe(true);
+    h.clock.advance(3_601);
+    await h.service.sweep();
+    expect(audited(h, "chargeback_disagreement")).toEqual([expect.objectContaining({ fields: expect.objectContaining({ serviceStatus: 1, attestorStatus: 3 }) })]);
+    expect(job(h, jobId).chargebackDue).toBeUndefined();
+    const asked = h.gov.asked.filter((a) => a.path === "/attest/chargeback").length;
+    await h.service.sweep();
+    expect(h.gov.asked.filter((a) => a.path === "/attest/chargeback")).toHaveLength(asked);
+    h.gov.tamper = undefined;
+    h.clock.advance(13 * 3_600);
+    await h.service.sweep();
+    expect(job(h, jobId).chargeback?.status).toBe("open");
+    expect(job(h, jobId).chargebackDisagreement).toBeUndefined();
+    expect(audited(h, "chargeback_disagreement")).toHaveLength(1);
+  });
+});

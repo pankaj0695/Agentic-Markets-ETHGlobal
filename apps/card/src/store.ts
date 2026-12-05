@@ -114,6 +114,8 @@ export type Job = {
    * been missed, or an inquiry that may escalate.
    */
   chargebackCheckAt?: number;
+  /** Governed mode: the attestors' notice names another status than the service reads, since when (and whether audited). */
+  chargebackDisagreement?: { serviceStatus: number; attestorStatus: number; since: number; audited?: boolean };
   /** Governed mode: the one `chargeback_inquiry` audit line was written. */
   chargebackInquiryAudited?: boolean;
   // --- governed mode (CARD_STACK_FILE) ---

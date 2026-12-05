@@ -67,6 +67,10 @@ export const CLOCK_MARGIN_SEC = 30;
 export const SIGNER_TIME_REUSE_SEC = 240;
 /** An open chargeback (its close may be missed) or an inquiry (it may escalate) is looked at again this often. */
 export const CHARGEBACK_RECHECK_SEC = 12 * 3_600;
+/** An inquiry is no longer looked at this long after its job was created (card networks allow disputes for about 120 days). */
+export const CHARGEBACK_HORIZON_SEC = 120 * 86_400;
+/** The attestors disagreeing with the service's stable read of a dispute this long stops the per-sweep retries. */
+export const CHARGEBACK_DISAGREEMENT_SEC = 3_600;
 /**
  * The automatic accept waits for the verdict to be Final, but no later than this long before the hold's
  * `capture_before` (half the engine's `HOLD_BUFFER_SEC`): the capture and the settlement must still fit.
@@ -619,7 +623,9 @@ export class GovernedFlow {
         job.chargebackInquiryAudited = true;
         this.h.audit("chargeback_inquiry", job, { receivableId: id, status: dispute.status });
       }
-      return this.chargebackDone(job, true);
+      // Looked at again only while it may still escalate: not once the inquiry closed, nor past the dispute horizon.
+      const over = dispute?.status === "warning_closed" || this.h.now() > job.createdAt + CHARGEBACK_HORIZON_SEC;
+      return this.chargebackDone(job, !over);
     }
     let on = await stake.chargebackOf(id);
     if (on && !on.open) return this.chargebackFoundResolved(job, id, on);
@@ -631,7 +637,9 @@ export class GovernedFlow {
       { paymentIntentId: job.paymentIntentId, issuedAt },
       { primaryType: "ChargebackNotice", domain: stakeVaultDomain(vault, this.g.stack.chainId) },
     );
+    if (q.struct.status !== expected.status) return this.chargebackDisagrees(job, id, expected.status, q.struct.status);
     this.expectStruct("ChargebackNotice", q.struct, { id, vault, issuedAt: BigInt(issuedAt), ...expected });
+    if (job.chargebackDisagreement) delete job.chargebackDisagreement;
     const n = q.struct;
     let txHash: Hex | undefined;
     try {
@@ -664,6 +672,28 @@ export class GovernedFlow {
       await this.refreshOn(err, "attestors");
       throw err;
     }
+  }
+
+  /**
+   * The attestors signed another status than the service reads from Stripe: an attestor keeps its first final
+   * decision, so a dispute whose facts changed after it decided (a refund after a `prevented` close) can disagree for
+   * good. Retried on every sweep while the service's own read is less than an hour old; once it has held that long, one
+   * `chargeback_disagreement` audit line is written and the attestors are asked afresh only on the 12-hourly re-check.
+   */
+  private chargebackDisagrees(job: Job, id: Hex, serviceStatus: number, attestorStatus: number): void {
+    const now = this.h.now();
+    const d = job.chargebackDisagreement;
+    if (!d || d.serviceStatus !== serviceStatus) job.chargebackDisagreement = { serviceStatus, attestorStatus, since: now };
+    const since = job.chargebackDisagreement!.since;
+    if (now - since >= CHARGEBACK_DISAGREEMENT_SEC) {
+      if (!job.chargebackDisagreement!.audited) {
+        job.chargebackDisagreement!.audited = true;
+        this.h.audit("chargeback_disagreement", job, { receivableId: id, serviceStatus, attestorStatus, since });
+      }
+      return this.chargebackDone(job, true);
+    }
+    this.h.put(job);
+    throw new Error(`the ChargebackNotice the signers returned names status ${attestorStatus}, not ${serviceStatus} (the service's read of the dispute)`);
   }
 
   /** A chargeback the vault shows resolved by another transaction: won or lost, slash and shortfall from its event. */
