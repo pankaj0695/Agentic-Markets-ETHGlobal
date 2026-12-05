@@ -20,8 +20,8 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 | SQLite store, access control, robustness fixes | Built and reviewed; review fix applied |
 | Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
 | Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
-| Governed mode in the service | Built (653 service tests) and run live; review found four issues, fixes in progress |
-| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Being built |
+| Governed mode in the service | Built and run live; two review rounds, all Critical and Important findings fixed; last fix being re-checked |
+| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Built (730 service tests); review running; not yet run live |
 | Frontend: who checked the job, dispute button, public audit page | Built and reviewed (424 frontend tests, production build clean) |
 | Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
 | Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
@@ -141,6 +141,14 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - **Why it matters:** a customer or a judge can verify a job's outcome without trusting us or reading logs.
 - **To deploy:** the frontend's origin must be listed in the card service's `CARD_CORS_ORIGINS`.
 
+## 2h. Chargebacks, reconciliation, governance CLI and the agent ledger (`apps/card`, `scripts/card-governance.ts`)
+
+- **Agent revenue and cost ledger:** one entry per finished job and agent: what the operator earned (price and tip share), what it cost (each paid API purchase, the lenders' fee, the platform fee, any stake lost to a chargeback), the net, and the transaction that proves each line. Anything that cannot be proven is listed as unproven, never estimated. Stored in the database, served at `GET /audit/agents/:id/ledger`, and published to a Hedera Consensus Service topic when `CARD_HCS_TOPIC_ID` is set. The live failed job shows a net of minus 0.260849 USDC for its operator. *Why:* it shows whether an agent is actually profitable, with evidence; the Hedera "Most Profitable Agent" track asks for exactly this.
+- **Reconciliation and proof of reserves:** a daily report (also `pnpm card:reconcile`) of the float, the stake vault, open holds and what lenders are still owed, and every card capture of the last 30 days against its on-chain settlement, with mismatches. Two lists make stranded money visible: jobs covered and then captured, and jobs captured and later failed. Served at `GET /audit/reserves`; its hash is published to the topic. *Why:* card dollars and on-chain dollars are two ledgers; this is the check that they agree.
+- **Chargebacks:** in governed mode a Stripe dispute is reported to the vault by the attestors' quorum; the operator's stake is frozen and, if the dispute is lost, pays the float back. *Why:* the operator who took the job bears the chargeback, not the lenders.
+- **Governance CLI (`pnpm card:gov`):** propose, sign, send and execute owner changes through the council and the time lock; shows members, threshold and pending operations. *Why:* without it the council that owns the contracts could not practically change a cap or a fee.
+- **How:** built test-first on fakes and an in-memory chain; the council message format is pinned against values computed independently. None of this has run against the live stack yet.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -189,3 +197,4 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - 2026-12-05: Contract and signer re-reviews passed; governance stack deployed to testnet and its wiring verified on chain.
 - 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
 - 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
+- 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
