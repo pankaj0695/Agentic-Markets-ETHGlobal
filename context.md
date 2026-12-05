@@ -15,13 +15,15 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 |---|---|
 | Card jobs service, customer pages, engine state machine | Built, reviewed, run live on testnet |
 | StakeVault (v1): stake, reserve and loss cover on chain | Built, reviewed, deployed and tested live on testnet |
-| Signer sets, Council and Timelock, HoldAttestor, VerdictRegistry | Built and reviewed (401 contract tests); review changes being applied |
-| SettlementVault, StakeVaultV2, deploy script | Built (543 contract tests); security review running |
+| Signer sets, Council and Timelock, HoldAttestor, VerdictRegistry | Built, reviewed, deployed to testnet |
+| SettlementVault, StakeVaultV2, deploy script | Built, reviewed three times (572 contract tests), deployed to testnet |
 | SQLite store, access control, robustness fixes | Built and reviewed; review fix applied |
-| Multiple operators, one worker per agent | Built (436 service tests); under review |
-| Attestor, evaluator and arbiter services | Being built |
-| Governed mode in the service, chargebacks, reconciliation, agent revenue and cost ledger | Specified, queued |
-| Testnet deployment and live run of the full stack | Not started |
+| Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
+| Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
+| Governed mode in the service | Being built |
+| Chargebacks, reconciliation, agent revenue and cost ledger | Specified, queued |
+| Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
+| Live run of the full stack | Not started |
 
 ## 1. Card jobs service (`apps/card`)
 
@@ -78,6 +80,43 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 
 **Why they matter.** These two contracts are where the money rules live. After them, the platform's own key can only relay signed facts; it cannot decide who is paid.
 
+**What the security review changed.** It found no way to take funds with forged signatures, through the relayer or with one bad signer. It found four ways a dishonest operator could make the reserve overpay, all now closed: a covered job can never be settled afterwards; a refund the vault could not take back becomes the operator's debt; the protection for passed jobs needs a final verdict; and only the relayer can lock, for the full funded amount or all free stake. A capture confirmation also expires after six hours.
+
+## 2d. Signer services (`apps/card/src/signers/`)
+
+**What they do.** Three small independent services, each with its own key and its own view of the facts.
+- The attestor reads Stripe itself and signs four statements: a hold exists, a hold was cancelled, a card was captured, a chargeback was opened, won or lost.
+- The evaluator checks the job spec against the commitment in the on-chain receivable, judges the delivered work itself and signs a verdict.
+- The arbiter re-judges a disputed job and signs a ruling bound to that dispute.
+- A collector asks all signers in parallel, checks every signature and assembles exactly the quorum the contract will accept.
+
+**How they were built.** The signed message formats are defined once in `packages/shared` and were compared character by character with the Solidity. A signer never trusts the caller's numbers: amounts come from Stripe and the chain.
+
+**What the security review changed.** An attestor now refuses a refunded or disputed charge. Each signer remembers its first decision per job, so nobody can ask again until the answer suits them. The seller must sign the hash of what it delivered, so the service cannot feed evaluators different text. Signers load only their own environment file, so the service they check cannot read their keys.
+
+**Why they matter.** The contracts are only as honest as the facts signed into them. These services are where "independent" is made real.
+
+## 2e. Testnet deployment of the governance stack
+
+All nine contracts were deployed in one run on Hedera testnet (chain 296, block 43970397), beside the live credit stack. The record is `deployments/testnet/card-stack.json`.
+
+| Contract | Address |
+|---|---|
+| Council | `0xD5d977E6703f76AC8387f8Ea863797CFf8F2f7e9` |
+| Timelock (owner of everything) | `0xEc0B4735267D97EbB09B08EFbc0F1dD2205E59F9` |
+| Attestor set | `0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C` |
+| Evaluator set | `0x44C4d6718EcE3D1cC888e6Eb0020BCc6fd247C59` |
+| Arbiter set | `0xc5b12967Ff468897f090e51311D084ac38f40Ad7` |
+| HoldAttestor | `0xfb172aE6537caec7558414c8edfba03ee6936224` |
+| VerdictRegistry | `0xe11Ba28e6c81Cd53aea1bC701307a07F0Aea9f6b` |
+| SettlementVault | `0xb86Ca7Be3B9d16229f46bf24B693Ec9A251977d8` |
+| StakeVaultV2 | `0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4` |
+
+- **Roles:** the council is three demo identities with a threshold of two; each signer set is two of three, with keys generated for this deployment and kept in a git-ignored file. The relayer (vault controller and the customer's dispute relay) is the co-signer identity; the guardian can only pause.
+- **Testnet timings:** time lock 120 seconds, dispute window 300 seconds, ruling timeout one hour, stake withdrawal delay one day. These are short so a demo can show a dispute; production values would be days.
+- **Checked on chain after deploying:** owners, controller, the cross-references between the four contracts, the live router address, fee, thresholds and delays all read back as intended.
+- **Why it matters:** the claims in section 3 are now verifiable by anyone on HashScan, not only in tests.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -120,4 +159,7 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 - 2026-12-05: Signer sets, Council, HoldAttestor and VerdictRegistry built and reviewed; dispute rules tightened after review.
 - 2026-12-05: SQLite store, access control and robustness fixes built and reviewed; one-time import made safe after review.
 - 2026-12-05: Multiple operators and per-worker purchase lanes built; review found three isolation problems, fixes in progress.
-- 2026-12-05: SettlementVault, StakeVaultV2, voidHold and the deploy script built; security review started.
+- 2026-12-05: SettlementVault, StakeVaultV2, voidHold and the deploy script built; security review found four reserve-overpayment paths, all fixed.
+- 2026-12-05: Signer services built; review found one critical and five important issues, all fixed.
+- 2026-12-05: Contracts and platform branches merged on `card-feat`; service integration started.
+- 2026-12-05: Contract and signer re-reviews passed; governance stack deployed to testnet and its wiring verified on chain.
