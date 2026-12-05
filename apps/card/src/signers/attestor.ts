@@ -23,7 +23,7 @@ import type express from "express";
 import { getAddress, isAddress, keccak256, toHex, type Address, type Hex, type LocalAccount } from "viem";
 import { z } from "zod";
 import { holdRef } from "../commitment.js";
-import type { ReceivableReader } from "./chain.js";
+import type { HoldReader, ReceivableReader } from "./chain.js";
 import { RECEIVABLE_NONE } from "./chain.js";
 import { Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
 import type { CardStack } from "./stack.js";
@@ -33,6 +33,8 @@ import type { PaymentIntentFacts, StripeReader } from "./stripeReader.js";
 const CENT_USDC = 10_000n;
 /** A hold must stay capturable at least this long after it is attested. */
 export const MIN_HOLD_LEFT_SEC = 3_600;
+/** The latest a hold may expire, counted from the attestation (HoldAttestor refuses more: `HOLD_TOO_LONG`). */
+export const MAX_HOLD_SEC = 31 * 86_400;
 /** How long a `Hold` attestation may wait to be submitted. */
 export const HOLD_DEADLINE_SEC = 600;
 
@@ -41,6 +43,8 @@ export type AttestorDeps = {
   authToken: string;
   stripe: StripeReader;
   receivables: ReceivableReader;
+  /** HoldAttestor: a capture is signed only for a hold attested there (not void) with the same hold hash. */
+  holds: HoldReader;
   /** The buyer of every card receivable: a hold's receivable id is `computeReceivableId(guarantor, keccak256(pi id))`. */
   guarantor: Address;
   stack: Pick<CardStack, "chainId" | "holdAttestor" | "settlementVault" | "stakeVaultV2">;
@@ -136,9 +140,11 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     if (pi.captureMethod !== "manual") throw new Refusal("NOT_MANUAL_CAPTURE", "the payment intent does not use manual capture");
     if (pi.currency.toLowerCase() !== "usd") throw new Refusal("NOT_USD", "the payment intent is not in USD");
     if (BigInt(pi.amountCapturableCents) * CENT_USDC < b.amountUsdc) throw new Refusal("AMOUNT_TOO_LOW", "the capturable amount does not cover amountUsdc");
+    // Measured on the attestor's own clock, never the caller's issuedAt.
     if (pi.captureBefore === undefined || pi.captureBefore < nowSec + MIN_HOLD_LEFT_SEC) {
       throw new Refusal("HOLD_EXPIRES_SOON", `the hold must stay capturable at least ${MIN_HOLD_LEFT_SEC} s more`);
     }
+    if (pi.captureBefore > nowSec + MAX_HOLD_SEC) throw new Refusal("HOLD_TOO_LONG", `the hold expires more than ${MAX_HOLD_SEC} s ahead`);
     if (!pi.cardFingerprint) throw new Refusal("NO_FINGERPRINT", "the card has no fingerprint");
     const existing = await receivable(id);
     if (existing.state !== RECEIVABLE_NONE) {
@@ -169,12 +175,23 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     const capturedAt = nowSec - (nowSec % CAPTURED_AT_STEP_SEC);
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "succeeded") throw new Refusal("NOT_CAPTURED", `the payment intent is ${pi.status}, not succeeded`);
+    if (pi.currency.toLowerCase() !== "usd") throw new Refusal("NOT_USD", "the payment intent is not in USD");
     if (!pi.latestChargeId) throw new Refusal("NO_CHARGE", "the payment intent has no charge to read");
     // amount_received never goes down: the money that went back to the card is on the charge.
     if ((pi.amountRefundedCents ?? 0) > 0 || pi.chargeRefunded) throw new Refusal("CHARGE_REFUNDED", "the charge was refunded, in full or in part");
     if (pi.dispute && chargebackStatus(pi.dispute.status, pi) !== 2) throw new Refusal("CHARGE_DISPUTED", "the charge has an open or lost dispute");
     const r = await receivable(id);
     if (r.state === RECEIVABLE_NONE) throw new Refusal("NO_RECEIVABLE", "no receivable exists for this hold");
+    // The capture rides on the attested hold, so it is covered by the hold's checks and caps.
+    let h;
+    try {
+      h = await d.holds.hold(id);
+    } catch {
+      throw new Unavailable("CHAIN_UNAVAILABLE", "the attested hold cannot be read from the chain now");
+    }
+    if (/^0x0+$/.test(h.holdHash)) throw new Refusal("HOLD_NOT_ATTESTED", "no hold was attested for this receivable");
+    if (h.void_) throw new Refusal("HOLD_VOID", "the attested hold was voided");
+    if (h.holdHash.toLowerCase() !== holdHash.toLowerCase()) throw new Refusal("HOLD_MISMATCH", "the attested hold is for another payment intent");
     const received = BigInt(pi.amountReceivedCents) * CENT_USDC;
     if (received < r.amount) throw new Refusal("CAPTURE_TOO_LOW", "the amount received does not cover the receivable's amount");
     return cardTypedData("Capture", settlementDomain(d.stack.settlementVault, d.stack.chainId), {

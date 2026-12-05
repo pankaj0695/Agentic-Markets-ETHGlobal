@@ -14,7 +14,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { anthropicJudge } from "../judge.js";
 import { createArbiterApp } from "./arbiter.js";
 import { createAttestorApp } from "./attestor.js";
-import { SIGNER_SET_READ_ABI, liveReceivables, liveVerdicts } from "./chain.js";
+import { SIGNER_SET_READ_ABI, liveHolds, liveReceivables, liveVerdicts } from "./chain.js";
 import { loadSignerConfig, type SignerRole } from "./config.js";
 import { createEvaluatorApp } from "./evaluator.js";
 import type { SignerLog } from "./http.js";
@@ -62,7 +62,7 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
   const receivables = liveReceivables(client, receivableRegistry);
   let app: express.Express;
   if (cfg.role === "attestor") {
-    app = createAttestorApp({ account, authToken: cfg.authToken, stripe: liveStripeReader({ key: cfg.stripeKey }), receivables, guarantor: cfg.guarantor, stack, log });
+    app = createAttestorApp({ account, authToken: cfg.authToken, stripe: liveStripeReader({ key: cfg.stripeKey }), receivables, holds: liveHolds(client, stack.holdAttestor), guarantor: cfg.guarantor, stack, log });
   } else {
     const judge = cfg.anthropicApiKey ? anthropicJudge({ model: cfg.model, client: new Anthropic({ apiKey: cfg.anthropicApiKey }) }) : undefined;
     if (!judge) log("ANTHROPIC_API_KEY is not set: deliverables are judged by the deterministic checks only");

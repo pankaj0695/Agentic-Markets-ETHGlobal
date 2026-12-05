@@ -46,6 +46,7 @@ function setup() {
     authToken: TOKEN,
     stripe,
     receivables: chain,
+    holds: chain,
     guarantor: GUARANTOR,
     stack,
     now: () => ms,
@@ -167,6 +168,23 @@ describe("POST /attest/hold", () => {
     });
   }
 
+  it("refuses a hold whose capture_before is more than 31 days ahead (HOLD_TOO_LONG)", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ captureBefore: T0 + 31 * 86_400 + 1 }));
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).body.error).toBe("HOLD_TOO_LONG");
+    h.stripe.intents.set(PI, held({ captureBefore: T0 + 31 * 86_400 }));
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).status).toBe(200);
+  });
+
+  it("measures the hold's remaining hour on the attestor's own clock, whatever issuedAt the caller sends", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ captureBefore: T0 + 3_500 }));
+    const early = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 - 300 });
+    expect(early.body.error).toBe("HOLD_EXPIRES_SOON");
+    h.stripe.intents.set(PI, held({ captureBefore: T0 + 3_650 }));
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 + 300 })).status).toBe(200);
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
@@ -223,9 +241,35 @@ describe("POST /attest/void", () => {
 
 describe("POST /attest/capture", () => {
   const receivable = { seller: OPERATOR, buyer: GUARANTOR, amount: 20_000_000n, state: 2, detailsCommitment: keccak256(toHex("spec")) };
+  const attested = { operator: OPERATOR, cardHash: keccak256(toHex("fp_card_1")), holdHash: HOLD_HASH, amount: 20_000_000n, holdExpiry: BigInt(T0 + 7 * 86_400), open: true, void_: false };
+  const setupCapture = () => {
+    const h = setup();
+    h.chain.holds.set(ID.toLowerCase() as Hex, attested);
+    return h;
+  };
+
+  it("refuses a non-USD payment intent (NOT_USD): its minor units are not cents", async () => {
+    const h = setupCapture();
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    h.stripe.intents.set(PI, held({ status: "succeeded", currency: "vnd", amountReceivedCents: 4_000 }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("NOT_USD");
+  });
+
+  it("requires the hold to be attested on chain (HOLD_NOT_ATTESTED), not void (HOLD_VOID), with this hold hash (HOLD_MISMATCH)", async () => {
+    const h = setup();
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("HOLD_NOT_ATTESTED");
+    h.chain.holds.set(ID.toLowerCase() as Hex, { ...attested, open: false, void_: true });
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("HOLD_VOID");
+    h.chain.holds.set(ID.toLowerCase() as Hex, { ...attested, holdHash: keccak256(toHex("pi_other")) });
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("HOLD_MISMATCH");
+    h.chain.holds.set(ID.toLowerCase() as Hex, { ...attested, open: false }); // closed after repayment is still attested
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).status).toBe(200);
+  });
 
   it("signs a Capture with the receivable's amount as the price and the rest of what was received as the tip", async () => {
-    const h = setup();
+    const h = setupCapture();
     h.stripe.intents.set(PI, held({ status: "succeeded", amountCapturableCents: 0, amountReceivedCents: 2_300 }));
     h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
     const res = await h.post("/attest/capture", { paymentIntentId: PI });
@@ -237,7 +281,7 @@ describe("POST /attest/capture", () => {
   });
 
   it("refuses a charge with any refund, full or partial (CHARGE_REFUNDED), signing nothing", async () => {
-    const h = setup();
+    const h = setupCapture();
     h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
     for (const over of [{ chargeRefunded: true, amountRefundedCents: 2_300 }, { amountRefundedCents: 100 }, { chargeRefunded: true, amountRefundedCents: 0 }]) {
       h.stripe.intents.set(PI, held({ status: "succeeded", amountCapturableCents: 0, amountReceivedCents: 2_300, ...over }));
@@ -249,7 +293,7 @@ describe("POST /attest/capture", () => {
   });
 
   it("refuses a charge with an open or lost dispute (CHARGE_DISPUTED); a won dispute leaves the money in place", async () => {
-    const h = setup();
+    const h = setupCapture();
     h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
     for (const status of ["needs_response", "warning_under_review", "lost"]) {
       h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300, dispute: { id: "dp_1", status, amountCents: 2_300 } }));
@@ -260,7 +304,7 @@ describe("POST /attest/capture", () => {
   });
 
   it("stamps capturedAt from the attestor's own clock (to the minute), never from the caller", async () => {
-    const h = setup();
+    const h = setupCapture();
     h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
     h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));
     expect((await h.post("/attest/capture", { paymentIntentId: PI, issuedAt: T0 - 200 })).status).toBe(400);
@@ -269,7 +313,7 @@ describe("POST /attest/capture", () => {
   });
 
   it("refuses an intent not captured, a missing receivable, and less received than the price", async () => {
-    const h = setup();
+    const h = setupCapture();
     h.stripe.intents.set(PI, held());
     expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("NOT_CAPTURED");
     h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_000 }));

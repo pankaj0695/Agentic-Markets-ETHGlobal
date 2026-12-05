@@ -15,6 +15,26 @@ export interface ReceivableReader {
   receivable(id: Hex): Promise<OnChainReceivable>;
 }
 
+/** `HoldAttestor.holdOf`: all zero when no hold was attested for the id. */
+export type OnChainHold = { operator: Address; cardHash: Hex; holdHash: Hex; amount: bigint; holdExpiry: bigint; open: boolean; void_: boolean };
+
+export interface HoldReader {
+  hold(id: Hex): Promise<OnChainHold>;
+}
+
+export const HOLD_ATTESTOR_READ_ABI = parseAbi([
+  "function holdOf(bytes32 id) view returns (address operator, bytes32 cardHash, bytes32 holdHash, uint256 amount, uint64 holdExpiry, bool open, bool void_)",
+]);
+
+export function liveHolds(client: PublicClient, holdAttestor: Address): HoldReader {
+  return {
+    async hold(id) {
+      const [operator, cardHash, holdHash, amount, holdExpiry, open, void_] = await client.readContract({ address: holdAttestor, abi: HOLD_ATTESTOR_READ_ABI, functionName: "holdOf", args: [id] });
+      return { operator, cardHash, holdHash, amount, holdExpiry, open, void_ };
+    },
+  };
+}
+
 export type OnChainVerdict = {
   specHash: Hex;
   deliverableHash: Hex;

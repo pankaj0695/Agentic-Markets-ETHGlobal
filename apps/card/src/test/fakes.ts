@@ -18,7 +18,7 @@ import {
 } from "../stake.js";
 import type { Job } from "../store.js";
 import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
-import type { OnChainReceivable, OnChainVerdict, ReceivableReader, VerdictReader } from "../signers/chain.js";
+import type { HoldReader, OnChainHold, OnChainReceivable, OnChainVerdict, ReceivableReader, VerdictReader } from "../signers/chain.js";
 import type { PaymentIntentFacts, StripeReader } from "../signers/stripeReader.js";
 
 export type FakeHold = {
@@ -513,14 +513,20 @@ export class FakeStripeReader implements StripeReader {
 }
 
 /** The signer services' chain: receivables and verdicts by id (absent: all zero); `fail` makes every read throw. */
-export class FakeSignerChain implements ReceivableReader, VerdictReader {
+export class FakeSignerChain implements ReceivableReader, VerdictReader, HoldReader {
   readonly receivables = new Map<Hex, OnChainReceivable>();
+  readonly holds = new Map<Hex, OnChainHold>();
   readonly verdicts = new Map<Hex, OnChainVerdict>();
   fail: Error | undefined;
 
   async receivable(id: Hex): Promise<OnChainReceivable> {
     if (this.fail) throw this.fail;
     return this.receivables.get(id.toLowerCase() as Hex) ?? { seller: ZERO, buyer: ZERO, amount: 0n, state: 0, detailsCommitment: ZERO32 };
+  }
+
+  async hold(id: Hex): Promise<OnChainHold> {
+    if (this.fail) throw this.fail;
+    return this.holds.get(id.toLowerCase() as Hex) ?? { operator: ZERO, cardHash: ZERO32, holdHash: ZERO32, amount: 0n, holdExpiry: 0n, open: false, void_: false };
   }
 
   async verdict(id: Hex): Promise<OnChainVerdict> {
