@@ -6,9 +6,10 @@ import { StakeVaultHandler } from "./StakeVaultHandler.sol";
 
 /// @title StakeVault invariants
 /// @notice `StakeVaultBase` (real registry, facility and RepaymentRouter, a StakeVault on top) with four funded
-///         receivables of the same seller, due in 30, 45, 60 and 90 days, and a reserve cap of 3 USDC per
-///         receivable (so it binds in some runs). `StakeVaultHandler` bonds, funds the reserve, requests / cancels /
-///         takes withdrawals, registers and releases jobs, covers (controller any time, stranger once Overdue or
+///         receivables of the same seller, due in 30, 45, 60 and 90 days, a reserve cap of 2 USDC per
+///         receivable and a debt ceiling of 2.5 USDC per operator: the cap binds on a first reserve-paid cover and
+///         the ceiling on a second one. `StakeVaultHandler` bonds, funds the reserve, requests / cancels / takes
+///         withdrawals, registers and releases jobs, covers (controller any time, stranger once Overdue or
 ///         Defaulted), marks overdue / default, repays as the buyer (also after Repaid) and warps.
 ///
 ///  1. invariant_balanceEqualsStakesPlusReserve
@@ -26,20 +27,27 @@ import { StakeVaultHandler } from "./StakeVaultHandler.sol";
 ///
 ///  4. invariant_coversMatchWaterfall
 ///     Every cover paid the lenders exactly `fromStake + fromReserve` from `previewCover`, left `lenderLoss`
-///     owed and no allowance behind, added `fromReserve` to the seller's debt, and kept the reserve's total for
-///     the receivable within `maxReservePerCover`.
+///     owed and no allowance behind, added `fromReserve` to the seller's debt, kept the reserve's total for the
+///     receivable within `maxReservePerCover`, and kept the seller's debt within `maxDebtPerOperator`. Every
+///     operator's debt is within the ceiling at all times, so the reserve pays at most the ceiling for an
+///     operator until a bond repays it.
 ///
 ///  5. invariant_debtorHasNoWithdrawalOrNewLock
 ///     An operator with debt has no stake (a bond repays the debt first), no pending withdrawal request, and no
-///     lock holding stake; its lock, withdrawal-request and withdrawal attempts were all refused.
+///     lock holding stake. These state checks are what carries the property. The handler's probes (a debtor's
+///     lock, withdrawal request and withdrawal) are refused, but they would be refused by the free-stake and
+///     request checks even without the vault's `HAS_DEBT` checks, so they do not show those checks work; the
+///     unit tests pin the `HAS_DEBT` selector.
 contract StakeVaultInvariantsTest is StakeVaultBase {
-    uint256 internal constant INV_MAX_RESERVE = 3_000_000;
+    uint256 internal constant INV_MAX_RESERVE = 2_000_000;
+    uint256 internal constant INV_MAX_DEBT = 2_500_000;
 
     StakeVaultHandler internal handler;
 
     function setUp() public override {
         super.setUp();
         _setMaxReserve(INV_MAX_RESERVE);
+        _setMaxDebt(INV_MAX_DEBT);
         bytes32[4] memory ids;
         ids[0] = id;
         ids[1] = _registerReceivable(keccak256("PO-2001"), uint64(_now() + 45 days));
@@ -108,6 +116,10 @@ contract StakeVaultInvariantsTest is StakeVaultBase {
     function invariant_coversMatchWaterfall() public view {
         assertEq(handler.coverMismatch(), 0, "cover differed from the capped waterfall or its debt");
         assertEq(usdc.allowance(address(vault), address(router)), 0, "allowance left to the router");
+        address[2] memory ops = handler.operatorList();
+        for (uint256 i; i < ops.length; ++i) {
+            assertLe(vault.debtOf(ops[i]), vault.maxDebtPerOperator(), "debt above the per-operator ceiling");
+        }
     }
 
     function invariant_debtorHasNoWithdrawalOrNewLock() public view {

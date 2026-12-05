@@ -43,8 +43,8 @@ contract StakeVaultHandler is Test {
 
     uint256 public currentTime;
 
-    /// @dev Covers whose lender payout, leftover allowance, remaining due, debt or reserve cap differed from the
-    ///      preview and the rules.
+    /// @dev Covers whose lender payout, leftover allowance, remaining due, debt, per-receivable reserve cap or
+    ///      per-operator debt ceiling differed from the preview and the rules.
     uint256 public coverMismatch;
     uint256 public acceptedBadProbe;
     uint256 public covers;
@@ -227,6 +227,7 @@ contract StakeVaultHandler is Test {
         if (router.lenderDue(id) != loss) ++coverMismatch;
         if (vault.debtOf(holder) != debtBefore + fromReserve) ++coverMismatch;
         if (vault.reserveUsedOf(id) > vault.maxReservePerCover()) ++coverMismatch;
+        if (vault.debtOf(holder) > vault.maxDebtPerOperator()) ++coverMismatch;
     }
 
     function markOverdue(uint256 idSeed) external useTime {
