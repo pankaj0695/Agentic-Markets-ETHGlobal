@@ -163,7 +163,8 @@ describe("workerAgent.buy", () => {
       pay_x402: new ToolCallError("pay_x402", { code: "COSIGNER_REFUSED", reason: "wrong_payee" }),
     });
     const outcome = await agent.buy({ id: facilityId, service: "research", budgetHint: 500_000n, purchaseId: "p-1" });
-    expect(outcome).toEqual({ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED" });
+    // The reservation exists from the pay stage on: the rejection names it, so the caller can release it later.
+    expect(outcome).toEqual({ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED", spendId: SPEND_ID });
     expect(calls.map((c) => c.tool)).toEqual(["reserve_spend", "pay_x402"]);
   });
 
@@ -275,7 +276,7 @@ describe("workerAgent.buy from an external x402 merchant (casheth-paid-apis)", (
     expect(calls[0]!.args).toMatchObject({ merchant: longZeroEvmAddress(PAYEE), amount: "500000" });
     expect(calls[1]!.args).toMatchObject({ url: "https://paid.example.run.app/premium-data" });
     expect(calls.map((c) => c.tool)).toEqual(["reserve_spend", "pay_x402"]);
-    expect(outcome).toEqual({ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED" });
+    expect(outcome).toEqual({ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED", spendId: SPEND_ID });
   });
 });
 

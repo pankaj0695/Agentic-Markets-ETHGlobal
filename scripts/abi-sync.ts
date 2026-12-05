@@ -24,6 +24,15 @@ const CONTRACTS = [
   "CashEthOrderBuilder",
   "TestStablecoin",
   "CashEthTaker",
+  "StakeVault",
+  // Cash2ETH card governance (contracts/src/card) and the OZ timelock it is governed through.
+  "SignerSet",
+  "Council",
+  "HoldAttestor",
+  "VerdictRegistry",
+  "SettlementVault",
+  "StakeVaultV2",
+  "TimelockController",
   // From the aqua submodule (lib/aqua/contracts/AquaRouter.sol), compiled into the same out/ tree.
   "AquaRouter",
 ] as const;

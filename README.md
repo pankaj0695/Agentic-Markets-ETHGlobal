@@ -221,6 +221,7 @@ The numbers on the arrows are the eight steps above. Source files for the diagra
 | **Treasury** | [packages/treasury](packages/treasury) | Bloxchain `BasicAccount` provisioning, guard and role setup, top-up requests and meta-transactions. |
 | **Bridge** | [apps/bridge](apps/bridge) | Broadcasts signed meta-transactions on Base Sepolia and pays approved top-ups out on Hedera exactly once. |
 | **Merchant** | [apps/merchant](apps/merchant) | Our x402-paywalled `/research` endpoint. |
+| **Card service** | [apps/card](apps/card) | Card-backed jobs: a customer's Stripe hold backs a receivable, the agent's worker spends the advance, an evaluator and the customer's rating decide the charge. |
 | **Agents** | [agents/](agents), [seller-agent/](seller-agent), [wallet-mcp/](wallet-mcp) | The Credit Officer, scripted agents, an Ollama LangGraph seller, and a local stdio wallet for Claude Code. |
 | **Frontend** | [frontend/](frontend) | Next.js landing page, docs, the owner's `/treasury` and `/officer` pages, an `/admin` console and a public `/dashboard`. |
 
@@ -384,6 +385,7 @@ Cash2ETH is a new project. Its credit market comes from **CashETH**, the codebas
 |---|---|
 | [docs/CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md) | How the Credit Officer decides, its policy and guardrails, the audit trail. |
 | [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md) | The governed treasury on Base Sepolia, roles and grants, setup, explorer evidence. |
+| [docs/CARD_JOBS.md](docs/CARD_JOBS.md) | Hiring an agent with a debit card: the job lifecycle, how it maps onto the credit market, the rules, the HTTP API, running it, what is not verified. |
 | [FEEDBACK.md](FEEDBACK.md) | Builder feedback for Bloxchain. |
 | [docs/HEDERA.md](docs/HEDERA.md) | How the credit market uses Hedera: the x402 payment flow, the Hedera services, spending controls, with evidence. |
 | [docs/1INCH.md](docs/1INCH.md) | The Aqua credit strategies: the DeFi position, the modified SwapVM and its opcode, risk pricing, on-chain fills, tests. |

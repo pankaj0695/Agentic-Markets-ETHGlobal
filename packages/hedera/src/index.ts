@@ -1,4 +1,4 @@
-export { evmClients, hederaTestnet, hieroClient } from "./client.js";
+export { RELAY_REQUEST_MAX_MS, RELAY_RETRY_COUNT, RELAY_RETRY_DELAY_MS, RELAY_TIMEOUT_MS, evmClients, hederaTestnet, hieroClient } from "./client.js";
 export { createEcdsaAccount, createThresholdAccount } from "./accounts.js";
 export type { CreatedAccount } from "./accounts.js";
 export { associateUsdc, transferUsdc } from "./tokens.js";

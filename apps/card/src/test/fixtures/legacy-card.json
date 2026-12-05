@@ -1,0 +1,97 @@
+{
+  "jobs": {
+    "job_0101010101010101": {
+      "id": "job_0101010101010101",
+      "agentId": "research-bot",
+      "seller": "0x1111111111111111111111111111111111111111",
+      "brief": "Summarise USDC payments on Hedera",
+      "criteria": { "minChars": 40, "minSources": 1, "mustInclude": ["hedera"] },
+      "priceCents": 2000,
+      "maxTipCents": 600,
+      "state": "settled",
+      "tokenHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "createdAt": 1800000000,
+      "checkoutSessionId": "cs_1",
+      "paymentIntentId": "pi_1",
+      "cardFingerprint": "fp_card_1",
+      "captureBefore": 1800604800,
+      "deadline": 1800003600,
+      "acceptBy": 1800090000,
+      "receivableId": "0x5d2c9a58e0f1d1a1d0a8f3d0f9c0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c",
+      "fundedUsdc": "8000000",
+      "financeTx": "0x9a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f",
+      "workerStartedAt": 1800000000,
+      "deliverable": {
+        "text": "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.",
+        "hash": "0x1f2e3d4c5b6a79880716253443526170819fa8b7c6d5e4f30211203f4e5d6c7b",
+        "deliveredAt": 1800000600
+      },
+      "evaluation": {
+        "verdict": "pass",
+        "checks": [
+          { "name": "not_empty", "ok": true, "detail": "88 characters" },
+          { "name": "sources", "ok": true, "detail": "1 distinct source(s), need 1" }
+        ]
+      },
+      "rating": 5,
+      "capturedCents": 2600,
+      "tip": { "operator": 480, "lenders": 60, "reserve": 60 },
+      "repayTx": "0x0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "tipTx": "0.0.9999@1800000000.000000000",
+      "history": [
+        { "at": 1800000000, "event": "created" },
+        { "at": 1800000000, "event": "holdConfirmed" },
+        { "at": 1800000000, "event": "financed" },
+        { "at": 1800000600, "event": "delivered" },
+        { "at": 1800000600, "event": "evaluatedPass" },
+        { "at": 1800000700, "event": "accepted" },
+        { "at": 1800000700, "event": "captured" },
+        { "at": 1800000700, "event": "repaid" }
+      ]
+    },
+    "job_0202020202020202": {
+      "id": "job_0202020202020202",
+      "agentId": "research-bot",
+      "seller": "0x1111111111111111111111111111111111111111",
+      "brief": "Compare HTS stablecoins on Hedera",
+      "criteria": { "minChars": 40, "minSources": 1, "mustInclude": ["hedera"] },
+      "priceCents": 2000,
+      "maxTipCents": 0,
+      "state": "financed",
+      "tokenHash": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
+      "createdAt": 1800001000,
+      "checkoutSessionId": "cs_2",
+      "paymentIntentId": "pi_2",
+      "cardFingerprint": "fp_card_1",
+      "captureBefore": 1800605800,
+      "deadline": 1800004600,
+      "acceptBy": 1800091000,
+      "receivableId": "0x6e3d0b69f1020e2b2e1b9f4e1a0d1f2e3d4c5b6a7988796a5b4c3d2e1f0a9b8c",
+      "fundedUsdc": "8000000",
+      "workerStartedAt": 1800001000,
+      "financeUnconfirmed": true,
+      "history": [
+        { "at": 1800001000, "event": "created" },
+        { "at": 1800001000, "event": "holdConfirmed" },
+        { "at": 1800001010, "event": "error", "detail": "finance: upstream unavailable", "count": 2 },
+        { "at": 1800001040, "event": "finance_recovered", "detail": "receivable 0x6e3d" },
+        { "at": 1800001040, "event": "financed" }
+      ]
+    },
+    "job_0303030303030303": {
+      "id": "job_0303030303030303",
+      "agentId": "research-bot",
+      "seller": "0x1111111111111111111111111111111111111111",
+      "brief": "Hedera fee schedule, explained",
+      "criteria": { "minChars": 40, "minSources": 1, "mustInclude": ["hedera"] },
+      "priceCents": 2000,
+      "maxTipCents": 600,
+      "state": "requested",
+      "tokenHash": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+      "createdAt": 1800002000,
+      "checkoutSessionId": "cs_3",
+      "history": [{ "at": 1800002000, "event": "created" }]
+    }
+  },
+  "events": ["evt_1", "evt_2", "evt_3"]
+}

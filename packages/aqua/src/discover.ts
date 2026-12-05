@@ -61,19 +61,143 @@ async function aquaLogs(client: Pick<Reader, "getLogs">, aqua: Address, from: bi
   return out;
 }
 
+/** One log of the mirror node's `GET /api/v1/contracts/{address}/results/logs`. */
+export type MirrorLog = {
+  address: string;
+  data: string | null;
+  topics: string[];
+  block_number: number;
+  block_hash: string;
+  timestamp: string;
+  transaction_hash: string;
+  transaction_index: number;
+  index: number;
+};
+
 /**
- * Remembers the Aqua logs already read, so a long-running server rescans only the blocks produced since its last
- * discovery instead of the whole history (about a minute through Hashio for 15k blocks).
+ * A GET on the mirror node REST API returning the parsed JSON body. It is given either a path relative to
+ * `/api/v1` (`/contracts/...`) or a `links.next` value, which starts with `/api/v1`.
+ */
+export type MirrorGet = <T>(path: string) => Promise<T>;
+
+/** A mirror-node log in the viem shape discovery reads (block hashes are cut to 32 bytes, as the relay does). */
+export function fromMirrorLog(l: MirrorLog): Log {
+  return {
+    address: getAddress(l.address),
+    data: (l.data ?? "0x") as Hex,
+    topics: l.topics as [Hex, ...Hex[]],
+    blockNumber: BigInt(l.block_number),
+    blockHash: l.block_hash.slice(0, 66) as Hex,
+    transactionHash: l.transaction_hash as Hex,
+    transactionIndex: l.transaction_index,
+    logIndex: l.index,
+    removed: false,
+  };
+}
+
+const isLifecycle = (l: MirrorLog) => {
+  const t = l.topics[0]?.toLowerCase();
+  return t === SHIPPED || t === DOCKED;
+};
+
+/**
+ * A contract's logs from the mirror node after the consensus timestamp `opts.after` (all of them when undefined), in
+ * chain order, keeping those `opts.keep` accepts (all without it), and the timestamp of the last log read. Topics
+ * are filtered here, not by the mirror: its `topic0` filter demands a timestamp range of at most 7 days, while the
+ * unfiltered histories of our contracts are small (Aqua: about 120 logs a month on testnet).
+ */
+export async function mirrorContractLogs(
+  get: MirrorGet,
+  address: Address,
+  opts: { after?: string; keep?: (l: MirrorLog) => boolean } = {},
+): Promise<{ logs: Log[]; cursor: string | undefined }> {
+  const { after, keep } = opts;
+  const out: Log[] = [];
+  let cursor = after;
+  let next: string | null = `/contracts/${address}/results/logs?order=asc&limit=100${after ? `&timestamp=gt:${after}` : ""}`;
+  while (next) {
+    const body: { logs: MirrorLog[]; links?: { next?: string | null } } = await get(next);
+    for (const l of body.logs) {
+      if (!keep || keep(l)) out.push(fromMirrorLog(l));
+      cursor = l.timestamp;
+    }
+    next = body.links?.next ?? null;
+  }
+  return { logs: out, cursor };
+}
+
+/** Aqua's `Shipped` and `Docked` logs after `after` (see `mirrorContractLogs`). */
+const mirrorAquaLogs = (get: MirrorGet, aqua: Address, after: string | undefined) => mirrorContractLogs(get, aqua, { ...(after ? { after } : {}), keep: isLifecycle });
+
+/**
+ * Remembers the Aqua logs already read, so a long-running server reads only what is new since its last discovery
+ * instead of the whole history. With a `mirror`, logs come from the mirror node and later reads ask only for logs
+ * after the last consensus timestamp seen; if a mirror read fails, the blocks after the last mirror log are scanned
+ * through the relay for that call (with a warning). Without one, the relay is scanned in 1,000-block ranges. Either
+ * way, concurrent calls share one read.
  */
 export type AquaLogCache = {
-  logs(client: Pick<Reader, "getLogs">, aqua: Address, from: bigint, to: bigint): Promise<Log[]>;
+  /** Lifecycle logs in `[from, to]` in chain order; `to` defaults to the relay head (unbounded with a mirror). */
+  logs(client: Pick<Reader, "getBlockNumber" | "getLogs">, aqua: Address, from: bigint, to?: bigint): Promise<Log[]>;
   /** A strategy's kind never changes (its bytes are hashed), so it is decoded once per process. */
   kindOf<K>(strategyHash: Hex, decode: () => Promise<K | undefined>): Promise<K | undefined>;
 };
 
-export function createAquaLogCache(): AquaLogCache {
-  let state: { aqua: Address; from: bigint; scannedTo: bigint; logs: Log[] } | undefined;
+type CacheState = {
+  aqua: Address;
+  from: bigint;
+  logs: Log[];
+  /** Relay source: last block scanned. */
+  scannedTo: bigint;
+  /** Mirror source: consensus timestamp of the last log read. */
+  cursor?: string;
+  /** The read in flight, shared by concurrent callers. */
+  inflight?: Promise<void>;
+};
+
+export function createAquaLogCache(opts: { mirror?: MirrorGet; warn?: (message: string) => void } = {}): AquaLogCache {
+  const { mirror } = opts;
+  const warn = opts.warn ?? ((m: string) => console.warn(m));
+  let state: CacheState | undefined;
   const kinds = new Map<string, Promise<unknown>>();
+
+  /** Runs `read` unless one is already in flight for `s`, in which case callers share it. */
+  const shared = (s: CacheState, read: () => Promise<void>) => (s.inflight ??= read().finally(() => (s.inflight = undefined)));
+
+  const relayHead = async (client: Pick<Reader, "getBlockNumber">, to: bigint | undefined) => to ?? (await client.getBlockNumber({ cacheTime: 0 }));
+
+  async function viaRelay(s: CacheState, client: Pick<Reader, "getBlockNumber" | "getLogs">, to: bigint | undefined): Promise<void> {
+    const head = await relayHead(client, to);
+    while (head > s.scannedTo) {
+      await shared(s, async () => {
+        const logs = await aquaLogs(client, s.aqua, s.scannedTo + 1n, head);
+        s.logs.push(...logs);
+        s.scannedTo = head;
+      });
+    }
+  }
+
+  /** Mirror read, or on failure the relay blocks after the last mirror log (returned, not cached). */
+  async function viaMirror(s: CacheState, get: MirrorGet, client: Pick<Reader, "getBlockNumber" | "getLogs">, to: bigint | undefined): Promise<Log[]> {
+    try {
+      await shared(s, async () => {
+        // Committed only once every page is read: a partial read would move the cursor past logs that share a
+        // consensus timestamp with the last one kept.
+        const { logs, cursor } = await mirrorAquaLogs(get, s.aqua, s.cursor);
+        s.logs.push(...logs);
+        s.cursor = cursor;
+      });
+      return [];
+    } catch (err) {
+      // The mirror serves a block's logs together, so nothing in the last mirror log's block can be missing.
+      const last = s.logs.at(-1)?.blockNumber;
+      const start = last != null ? last + 1n : s.from;
+      const head = await relayHead(client, to);
+      warn(`Aqua logs: mirror node read failed (${err instanceof Error ? err.message : String(err)}); scanning blocks ${start}..${head} through the relay`);
+      return start <= head ? aquaLogs(client, s.aqua, start, head) : [];
+    }
+  }
+
   return {
     kindOf<K>(strategyHash: Hex, decode: () => Promise<K | undefined>) {
       const key = strategyHash.toLowerCase();
@@ -84,11 +208,8 @@ export function createAquaLogCache(): AquaLogCache {
       const reusable = state && state.aqua.toLowerCase() === aqua.toLowerCase() && state.from <= from;
       if (!reusable) state = { aqua, from, scannedTo: from - 1n, logs: [] };
       const current = state!;
-      if (to > current.scannedTo) {
-        current.logs.push(...(await aquaLogs(client, aqua, current.scannedTo + 1n, to)));
-        current.scannedTo = to;
-      }
-      return current.logs.filter((l) => l.blockNumber === null || (l.blockNumber >= from && l.blockNumber <= to));
+      const extra = mirror ? await viaMirror(current, mirror, client, to) : (await viaRelay(current, client, to), []);
+      return [...current.logs, ...extra].filter((l) => l.blockNumber === null || (l.blockNumber >= from && (to === undefined || l.blockNumber <= to)));
     },
   };
 }
@@ -188,9 +309,11 @@ export async function discoverStrategies(
   addrs: Pick<AquaAddresses, "aqua" | "swapRouter" | "orderBuilder" | "usdc" | "rcn" | "tUsdt">,
   opts: { fromBlock?: bigint; toBlock?: bigint; cache?: AquaLogCache } = {},
 ): Promise<{ strategies: LenderStrategy[]; skipped: DiscoverySkip[] }> {
-  const to = opts.toBlock ?? (await client.getBlockNumber({ cacheTime: 0 }));
   const from = opts.fromBlock ?? 0n;
-  const logs = opts.cache ? await opts.cache.logs(client, addrs.aqua, from, to) : await aquaLogs(client, addrs.aqua, from, to);
+  // A cache reads the relay head itself when it needs it (a mirror-backed one does not).
+  const logs = opts.cache
+    ? await opts.cache.logs(client, addrs.aqua, from, opts.toBlock)
+    : await aquaLogs(client, addrs.aqua, from, opts.toBlock ?? (await client.getBlockNumber({ cacheTime: 0 })));
   const app = getAddress(addrs.swapRouter);
 
   // Open strategies are inspected a few at a time (each needs several relay round trips); results keep shipping order.

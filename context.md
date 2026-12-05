@@ -1,0 +1,255 @@
+# Card-backed jobs: what was built, how, and why it matters
+
+This file is the running record of the card work on branch `card-feat`. It is updated as each piece lands.
+For the rules of the repository see `AGENTS.md`; for the full behaviour of the card service see `docs/CARD_JOBS.md`.
+
+Last updated: 2026-12-05.
+
+## The idea in one paragraph
+
+A customer hires an AI agent and pays with a card. Stripe places a hold for the price plus the largest tip. That hold backs a receivable on the existing Hedera credit market, so lenders advance USDC to the agent before the customer is charged. The agent's worker spends the advance on paid APIs over x402 and delivers the work. If the work passes, the card is captured and the lenders are repaid. If it fails, the hold is released and the lenders are repaid from the operator's stake and a reserve. The customer never pays for failed work, and the lenders never depend on trusting our server.
+
+## Status at a glance
+
+| Piece | State |
+|---|---|
+| Card jobs service, customer pages, engine state machine | Built, reviewed, run live on testnet |
+| StakeVault (v1): stake, reserve and loss cover on chain | Built, reviewed, deployed and tested live on testnet |
+| Signer sets, Council and Timelock, HoldAttestor, VerdictRegistry | Built, reviewed, deployed to testnet |
+| SettlementVault, StakeVaultV2, deploy script | Built, reviewed three times (572 contract tests), deployed to testnet |
+| SQLite store, access control, robustness fixes | Built and reviewed; review fix applied |
+| Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
+| Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
+| Governed mode in the service | Built and run live; two review rounds, all Critical and Important findings fixed; last fix being re-checked |
+| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Built and reviewed twice (764 service tests); ledger and reserves report verified live |
+| Financing-only redesign (no work verification, four loopholes closed) | Built, contract change reviewed, redeployed to testnet; accept and reject run live (section 2j) |
+| Frontend: who checked the job, dispute button, public audit page | Built and reviewed (424 frontend tests, production build clean) |
+| Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
+| Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
+
+## 1. Card jobs service (`apps/card`)
+
+**What it does.** Runs the whole job: create, hold, finance, work, evaluate, accept, capture, repay, or fail and cover.
+
+**How it was built.**
+- A pure state machine in `packages/engine/src/job.ts` and the money rules in `jobPolicy.ts` (price floor, tip by rating, tip split, loss order, customer limits). The service can only move a job through that machine.
+- `JobService` (`src/service.ts`) orchestrates. Every step is written to the store before the next external call, and a sweep every 30 seconds resumes anything that stopped halfway.
+- Ports isolate the outside world: Stripe (`stripe.ts`), the credit market over the MCP tools (`credit.ts`), stake (`stake.ts`), the worker (`worker.ts`). Tests replace every port with a fake.
+- One Stripe hold maps to exactly one receivable: the receivable id is derived from the payment intent id, so a retry can never open a second loan against the same hold.
+- Write-ahead markers cover the calls whose outcome can be lost (financing, the loss cover). After a lost response the service looks the result up on chain instead of repeating the call.
+- An evaluator runs deterministic checks first, then an optional Claude judge that treats the brief and the deliverable as untrusted text.
+- Customer pages in `frontend/src/app/hire`: pick an agent, pay through Stripe Checkout, follow the job, rate and accept.
+
+**Why it matters.** It connects card payments, which customers already have, to on-chain agent credit, which agents need. The customer's risk is zero for failed work, and the agent gets working capital without holding any.
+
+## 2. StakeVault v1 (`contracts/src/core/StakeVault.sol`)
+
+**What it does.** Puts the operator's stake, the shared reserve and the loss waterfall on chain. Operators bond USDC. Each job locks part of that stake against its receivable. When a job fails, one transaction pays the lenders: the operator's stake first, then the reserve within caps, and the rest is the lenders' loss. Withdrawals wait seven days.
+
+**How it was built.**
+- Test-first in Foundry with fuzz tests and an invariant suite (the vault's USDC always equals all stakes plus the reserve).
+- Two security reviews changed the design: a cover is only possible for a job the vault registered, a lock is bound to the receivable's real seller, the reserve has a cap per receivable and per operator, and what the reserve pays becomes the operator's debt.
+- The card service drives it through a stake port with local signing, so the transaction hash is known before it is sent.
+
+**Why it matters.** Before this, stake and reserve were numbers in a JSON file. Now a lender can read the collateral on chain, and the slash happens in a contract rather than by our decision.
+
+**Live result (Hedera testnet, 2026-12-05).** Vault `0x012184cF6BEd85aCc41cd482e545E617a29eCFBA`. A job built to fail was funded for 4.00 USDC, 3.00 USDC of stake was locked, the hold was cancelled at Stripe, and one cover transaction repaid the lenders 4.025643 USDC (3.00 from stake, 1.025643 from the reserve) with no loss to them. The next job for that operator was refused because it owed the reserve.
+
+## 2a. Governance contracts, part one (`contracts/src/card/`)
+
+**What they do.**
+- `SignerSet`: a list of independent signers with a threshold. Three are deployed: attestors, evaluators, arbiters.
+- `Council` and an OpenZeppelin `TimelockController`: several people must sign an owner action, and it then waits a public delay before it can run.
+- `Guarded`: a guardian can pause new business; only the owner can resume; neither can move funds.
+- `HoldAttestor`: records that a quorum of attestors checked a card hold, and enforces caps per job, per card, per day and on the open total.
+- `VerdictRegistry`: stores the evaluators' signed verdict with hashes of the job spec and the deliverable, and runs a bonded dispute decided by arbiters.
+
+**How they were built.** Test-first with fuzz and invariant tests. Every signature is an EIP-712 message under the consuming contract's own domain, so a signature for one contract is useless at another, and signatures must arrive in ascending signer order so nobody can be counted twice.
+
+**What the review changed.** A dispute could be opened by anyone for one USDC, block a settlement for a week and get its bond back. Now only the operator or the platform's relay may dispute, a dispute that times out expires by itself, and bonds are claimed rather than pushed so a recipient that cannot receive USDC never blocks a ruling.
+
+**Why they matter.** They replace "trust our server" with "trust a quorum that anyone can inspect", for the three decisions that move money: is there a real hold, did the work pass, was the card charged.
+
+## 2c. Governance contracts, part two (`contracts/src/card/`)
+
+**What they do.**
+- `SettlementVault`: a capped USDC float. When a quorum of attestors confirms that Stripe captured the card, it repays the lenders through the live router, pays the tip shares (operator, lenders, reserve), keeps a platform fee and records the charge hash. It tracks how many captured dollars it has fronted and not yet been topped up for.
+- `StakeVaultV2`: the stake vault with the limits of v1 closed. A lock needs an attested hold. Nobody has a privileged path over funds. A cover takes back the refund the router sends the seller, so it costs only the lenders' real shortfall. A job that passed evaluation never costs the operator its stake. Chargebacks freeze stake and, if lost, pay the float.
+- `HoldAttestor.voidHold`: attestors confirm a hold was cancelled, which makes the job coverable at once.
+- `05_DeployCardStack`: deploys everything under the council-run time lock in one run, with all settings fixed in constructors so no owner transaction is needed afterwards.
+
+**How they were built.** Test-first against the real router and facility code, with fuzz tests proving a settlement neither creates nor loses a unit of USDC, and invariant suites for both vaults. Largest contract: 15,458 bytes of the 24,576 allowed.
+
+**Why they matter.** These two contracts are where the money rules live. After them, the platform's own key can only relay signed facts; it cannot decide who is paid.
+
+**What the security review changed.** It found no way to take funds with forged signatures, through the relayer or with one bad signer. It found four ways a dishonest operator could make the reserve overpay, all now closed: a covered job can never be settled afterwards; a refund the vault could not take back becomes the operator's debt; the protection for passed jobs needs a final verdict; and only the relayer can lock, for the full funded amount or all free stake. A capture confirmation also expires after six hours.
+
+## 2d. Signer services (`apps/card/src/signers/`)
+
+**What they do.** Three small independent services, each with its own key and its own view of the facts.
+- The attestor reads Stripe itself and signs four statements: a hold exists, a hold was cancelled, a card was captured, a chargeback was opened, won or lost.
+- The evaluator checks the job spec against the commitment in the on-chain receivable, judges the delivered work itself and signs a verdict.
+- The arbiter re-judges a disputed job and signs a ruling bound to that dispute.
+- A collector asks all signers in parallel, checks every signature and assembles exactly the quorum the contract will accept.
+
+**How they were built.** The signed message formats are defined once in `packages/shared` and were compared character by character with the Solidity. A signer never trusts the caller's numbers: amounts come from Stripe and the chain.
+
+**What the security review changed.** An attestor now refuses a refunded or disputed charge. Each signer remembers its first decision per job, so nobody can ask again until the answer suits them. The seller must sign the hash of what it delivered, so the service cannot feed evaluators different text. Signers load only their own environment file, so the service they check cannot read their keys.
+
+**Why they matter.** The contracts are only as honest as the facts signed into them. These services are where "independent" is made real.
+
+## 2e. Testnet deployment of the governance stack
+
+All nine contracts were deployed in one run on Hedera testnet (chain 296, block 43970397), beside the live credit stack. The record is `deployments/testnet/card-stack.json`.
+
+| Contract | Address |
+|---|---|
+| Council | `0xD5d977E6703f76AC8387f8Ea863797CFf8F2f7e9` |
+| Timelock (owner of everything) | `0xEc0B4735267D97EbB09B08EFbc0F1dD2205E59F9` |
+| Attestor set | `0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C` |
+| Evaluator set | `0x44C4d6718EcE3D1cC888e6Eb0020BCc6fd247C59` |
+| Arbiter set | `0xc5b12967Ff468897f090e51311D084ac38f40Ad7` |
+| HoldAttestor | `0xfb172aE6537caec7558414c8edfba03ee6936224` |
+| VerdictRegistry | `0xe11Ba28e6c81Cd53aea1bC701307a07F0Aea9f6b` |
+| SettlementVault | `0xb86Ca7Be3B9d16229f46bf24B693Ec9A251977d8` |
+| StakeVaultV2 | `0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4` |
+
+- **Roles:** the council is three demo identities with a threshold of two; each signer set is two of three, with keys generated for this deployment and kept in a git-ignored file. The relayer (vault controller and the customer's dispute relay) is the co-signer identity; the guardian can only pause.
+- **Testnet timings:** time lock 120 seconds, dispute window 300 seconds, ruling timeout one hour, stake withdrawal delay one day. These are short so a demo can show a dispute; production values would be days.
+- **Checked on chain after deploying:** owners, controller, the cross-references between the four contracts, the live router address, fee, thresholds and delays all read back as intended.
+- **Why it matters:** the claims in section 3 are now verifiable by anyone on HashScan, not only in tests.
+
+## 2f. Live run of the governed stack (testnet, 2026-12-05)
+
+Run with nine real signer processes (three attestors, three evaluators, three arbiters), Stripe in test mode and the deployed contracts. Funding: the seller bonded 3 USDC of stake and approved the vault for 20 USDC; the reserve got 5 USDC and the settlement float 15 USDC; the relayer got 2 USDC for dispute bonds.
+
+| Step | Passing job `job_428cfd4e06f4538e` | Failing job `job_6c31741726b50b57` |
+|---|---|---|
+| Hold attested by 2 of 3 attestors | `0x2707a57cf471539a00c72fc31aaa7f0216f01cce837d2a1c7c040c594ba11f8c` | `0x235f48d8781ba60ce86fd8d1fefd53b8fc8b1e7d2685ecff4e90af02f28484d7` |
+| Lenders fund 4 USDC, stake locked | lock `0x6907e4bcb904545295f4f8e4704bb01630a4e4bc82a10c5a61fdd6263f642e39` (3 USDC) | lock `0xb9912477e887be3d3005a36be25f5f3773f3f10b6caa687d99667a185c955847` (2 USDC) |
+| Verdict by 2 of 3 evaluators | Pass, `0x5babaa96ba4eb93d1981bd6ce6557f1ea8c226e242adb982d9b70acc40c6c129` | Fail, `0x8cb7c2b9cb2fd8de07334ebfd238aaef203ebbe3127fedfd07b2d14ef510b9d7` |
+| Outcome | Card captured ($5 + $1.50 tip); settlement vault repaid the lenders 4.023671 USDC, kept a 0.10 fee, sent 0.15 of the tip to lenders and 0.20 to the reserve: `0x10816bd1373f6d2e40ddc2640800de887160ec3d7992ea84b73759440c837d73`; stake released, hold closed | After the 300 second dispute window the card hold was cancelled, the attestors voided it on chain (`0x7244904933d113a1f66a59a76934c400a28f7370400130e6bc4bd4799351ab4e`) and the vault covered the lenders: the seller's refund (1.75 USDC) was taken back through its allowance, its stake fell from 3.0 to 2.739151 USDC, and the reserve paid nothing |
+
+- **Why it matters:** this is the proof that the governance design works outside tests: no single key decided either outcome, and the failing operator, not the lenders or the reserve, bore the loss.
+- **Not run live:** a customer dispute with an arbiter ruling, a chargeback, and a cover that draws on the reserve.
+- **What stopped the dispute run:** the lenders would not fund a third job. Every card job has the same buyer on chain (the guarantor), and each lender strategy caps its lifetime exposure per buyer; that counter never falls in the live credit contracts. Lender A has reached its cap and lender B's strategy is spent. New card jobs need either a lender to ship a strategy with more room, or a new guarantor identity. Both change the live demo set-up, so they wait for the owner.
+- **Gas:** the coordinator account needed 10 test HBAR from the KYA issuer account to open facilities after paying for the deployment.
+
+## 2g. Frontend for governed jobs (`frontend/`)
+
+- **What:** the customer's job page now shows who checked the job (how many attestors confirmed the card hold, the evaluators' verdict, any dispute, how the money was settled or covered), each with a HashScan link. A "Dispute this result" button appears while the verdict can still be disputed. A new public page, `/audit/<job id>`, shows the same record, the job's history and the contracts with what each enforces; it needs no login.
+- **How:** types brought in line with the service's real responses, new client calls for the dispute and the audit views, one shared component for both pages; built test-first and reviewed, with the review's wording and polish issues fixed.
+- **Why it matters:** a customer or a judge can verify a job's outcome without trusting us or reading logs.
+- **To deploy:** the frontend's origin must be listed in the card service's `CARD_CORS_ORIGINS`.
+
+## 2h. Chargebacks, reconciliation, governance CLI and the agent ledger (`apps/card`, `scripts/card-governance.ts`)
+
+- **Agent revenue and cost ledger:** one entry per finished job and agent: what the operator earned (price and tip share), what it cost (each paid API purchase, the lenders' fee, the platform fee, any stake lost to a chargeback), the net, and the transaction that proves each line. Anything that cannot be proven is listed as unproven, never estimated. Stored in the database, served at `GET /audit/agents/:id/ledger`, and published to a Hedera Consensus Service topic when `CARD_HCS_TOPIC_ID` is set. The live failed job shows a net of minus 0.260849 USDC for its operator. *Why:* it shows whether an agent is actually profitable, with evidence; the Hedera "Most Profitable Agent" track asks for exactly this.
+- **Reconciliation and proof of reserves:** a daily report (also `pnpm card:reconcile`) of the float, the stake vault, open holds and what lenders are still owed, and every card capture of the last 30 days against its on-chain settlement, with mismatches. Two lists make stranded money visible: jobs covered and then captured, and jobs captured and later failed. Served at `GET /audit/reserves`; its hash is published to the topic. *Why:* card dollars and on-chain dollars are two ledgers; this is the check that they agree.
+- **Chargebacks:** in governed mode a Stripe dispute is reported to the vault by the attestors' quorum; the operator's stake is frozen and, if the dispute is lost, pays the float back. *Why:* the operator who took the job bears the chargeback, not the lenders.
+- **Governance CLI (`pnpm card:gov`):** propose, sign, send and execute owner changes through the council and the time lock; shows members, threshold and pending operations. *Why:* without it the council that owns the contracts could not practically change a cap or a fee.
+- **How:** built test-first on fakes and an in-memory chain; the council message format is pinned against values computed independently. None of this has run against the live stack yet.
+
+## 2i. Financing-only redesign (2026-12-06): the layer funds agents, it does not judge their work
+
+The owner's direction: this project is agent financing, not work evaluation. The stack was changed so that no third party judges a delivery.
+
+- **What the layer needs to know:** only two facts, both confirmed on chain by the attestors who read Stripe: the card was captured (lenders are repaid from the card money) or the hold is gone without a capture (lenders are repaid from the operator's unspent advance and stake, then the reserve).
+- **Flow:** customer pays by card hold, attestors confirm it, lenders fund the agent, the agent delivers. The customer accepts (or stays silent until the deadline) and the card is captured, or rejects (`POST /jobs/:id/reject`) and the hold is released. Works for any kind of agent with no new code.
+- **Lenders are backed by stake, not by quality:** a job is refused at creation unless the operator's free stake covers the largest possible advance plus a fee buffer.
+- **Loopholes closed in the contracts:**
+
+| Loophole | Fix |
+|---|---|
+| Chargebacks arrive weeks later, after an operator could withdraw its stake | Withdrawals are held for a period after the operator's last settled job (`WITHDRAW_HOLD`; 10 minutes on testnet for the demo, about 120 days in production) |
+| A short float could leave a paid job unsettled, go overdue, and get an honest operator's stake cut | An attested capture can be noted on chain without moving money (`noteCapture`); the vault then leaves the operator's stake alone for 7 days while the float is refilled |
+| Lenders' fee was not covered by the lock, so failed jobs bled the reserve | The lock is the advance plus a buffer (`LOCK_BUFFER_BPS`, 5%) |
+| An advance could exceed the operator's stake | Under-staked jobs are refused at creation and again before the guarantor signs |
+
+- **Left open, by design or for later:** a customer can reject good work for free (the operator's commercial risk); all three attestor keys are run by us today; a small race remains between funding and the stake lock (closing it needs the lock inside the funding transaction).
+- **Verdict mode** (evaluators, arbiters, disputes) stays in the code as an option; this deployment has it off.
+- **How:** contracts, service and docs built in parallel by separate agents against an interface fixed up front; the contract change was reviewed before the redeploy and two findings fixed (a noted capture must respect a verdict when verdicts are on; the shield is limited to 7 days). 598 contract tests, 764 service tests.
+- **Deployed (chain 296, block 43974674), record `deployments/testnet/card-stack.json`** (the first stack's record is kept as `card-stack-v1-verdicts.json`):
+
+| Contract | Address |
+|---|---|
+| Council | `0x8D813d9199E8311dd4f1848ABF31cc5E04030598` |
+| Timelock | `0x5004C9679eF08D84D120030f0d35819A16d37371` |
+| Attestor set | `0x43F0D9Ad4Df58212B8a17CeE3BbcAb74De5894DB` |
+| HoldAttestor | `0x99f9B42c0451c350781F901bd8877b8EDfD97486` |
+| SettlementVault | `0x127A4ACeCeF5760E9768a9ce3D261c84CD78E734` |
+| StakeVaultV2 | `0x0C17a6E314E2998cB516a9ae28D71b3D183B5D79` |
+| VerdictRegistry (deployed, not wired) | `0x59fB27189aBb213379462057dB5Dd22440755ecD` |
+
+- **Funds left in the first stack:** 2.739151 USDC of seller stake (withdrawable after its one-day delay), 5.2 USDC reserve and 8.55 USDC float (recoverable by the council through the time lock with `pnpm card:gov`).
+- **Lender liquidity:** `pnpm card:liquidity` ships one extra credit strategy for a lender with a larger per-buyer cap, without touching existing strategies; this is the workaround for the per-buyer exposure limit in the live credit contracts.
+- **Frontend:** owned by Pankaj from here; `frontend-notes.md` at the repo root describes the screens and the API for him.
+
+## 2j. Live run of the financing-only stack (testnet, 2026-12-06)
+
+Run on the redeployed stack with three attestors only (no evaluators or arbiters), Stripe in test mode, financing through the newly shipped lender strategy, and the Hedera audit topic switched on.
+
+| Step | Accepted job `job_cefd67b4f8014c09` | Rejected job `job_b059bfa1406995eb` |
+|---|---|---|
+| Hold attested by 2 of 3 attestors | `0xc5f2f16f9a80252501af5bc7c35639d4725ffdc57ecdfeed08742ef7cfa933ee` | on the audit topic, sequence 216 |
+| Lenders fund 4 USDC; stake locked with the 5% buffer | 4.2 USDC locked | 4.2 USDC locked, `0x282e20b07a050d4ddc27716cfb0567fcd83e5823f86c1f670cfa7de03099d281` |
+| Customer's decision | Accepted: card captured ($5 + $1.50 tip) | Rejected: card never charged |
+| Outcome | Settlement vault repaid lenders 4.019726 USDC, kept a 0.10 fee, 0.15 of the tip to lenders and 0.20 to the reserve: `0x663ba114b4e8eb6aadf3f21edebb2c67ef97f1ca20f9e578042d80d885e5f084`; stake released, hold closed | Hold voided on chain (`0xe6e0ca63206f822e557b2918cbd2fc2734de6db0e546052b0bd0c265a2e183ac`), lenders covered: 3.75 USDC of unspent advance taken back through the operator's allowance, stake cut from 6.0 to 5.730274 USDC, reserve untouched |
+| Operator's ledger entry | net +5.830274 USDC | net -0.269726 USDC (its data purchase and the lenders' fee) |
+
+- **Audit trail on Hedera Consensus Service:** topic `0.0.11338927` now carries both sides of each job, interleaved by time: the credit side from the MCP server (receivable uploaded, confirmed, NFT minted, facility funded, spend reserved and committed) and the card side from the card service (`CardHoldAttested`, `CardFunded`, `CardStakeLocked`, `CardCustomerRejected`, `CardHoldVoided`, `CardCovered`, and the settlement events for the accepted job). The job's public audit view lists the sequence numbers. It is enabled by setting `CARD_HCS_TOPIC_ID`; for this run it was set in the run script only, not in `.env`.
+- **What the run showed about operations:** gas is the fragile part. The coordinator (opens facilities) and the relayer (sends card-stack transactions) each ran out of test HBAR once; the service waited and completed the cover by itself after the top-up. Test HBAR across the demo accounts is now low (2.5 to 10 per account) and needs a faucet refill before a longer demo.
+- **Not run live on this stack:** a chargeback, the captured shield (settlement with a short float), and the withdrawal hold. All three are covered by contract and service tests only.
+
+## 2b. Platform work (`apps/card`)
+
+**What it does.**
+- Jobs, the ledger and operators are stored in SQLite (built into Node, no extra dependency), with indexed lookups and transactions. The old JSON files are imported once and marked so they can never be imported again.
+- Job creation is rate-limited per client, can require a key, and unpaid jobs are capped and expire after a day.
+- An admin API replaces editing the data file by hand, and a public audit view shows a job's hashes and transactions without any private data.
+- Operators are records with their own seller identity and token. Each agent has its own worker, so jobs of different agents buy in parallel.
+- Fixes: a lost hold after acceptance now covers the lenders instead of retrying forever; financing no longer runs inside the Stripe webhook request; a failed worker is retried.
+
+**Why it matters.** The chain holds the money facts. The database holds only what cannot go on chain: private text, secrets, and the notes the service writes before each transaction so that a crash never sends one twice.
+
+## 3. Limits found, and what closes each
+
+| Limit | Fix | Where |
+|---|---|---|
+| After a cover the router returned the undrawn advance to the seller, so the operator lost less than the reserve paid | The vault takes that refund back in the same transaction through the operator's allowance, and anyone can sweep later payments against the debt | StakeVaultV2 |
+| The vault's controller could cover or release at will | No privileged path over funds: a cover needs an overdue receivable, a voided hold or a final failed verdict; a release needs a repaid receivable | StakeVaultV2 |
+| The platform key could register any receivable | A quorum of independent attestors must confirm the card hold on chain before stake can back it, with caps per job, per card, per day and in total | HoldAttestor |
+| Our server alone decided who passed | Two of three independent evaluators sign the verdict; either side can dispute within a window by posting a bond; arbiters decide | VerdictRegistry |
+| Card dollars never visibly repaid the lenders | A capped on-chain float repays the lenders against an attested Stripe capture, and records the charge | SettlementVault |
+| One key owned the contracts | A council of signers behind a time lock owns everything; a guardian can pause new business but cannot move funds | Council, TimelockController |
+| A chargeback after capture was only logged | Attestors report the dispute; the vault freezes the operator's stake and, if the dispute is lost, pays it to the float | StakeVaultV2 |
+| Jobs lived in one JSON file; job creation was open to anyone | SQLite store, rate limits, optional creation keys, an admin API | Platform task |
+| One seller identity and one worker for every agent | Operators as records with their own seller identity; one worker per agent; parallel purchases | Platform task |
+| A stalled mirror node stalled waiting covers | Fall back to the JSON-RPC node for receipts and freshness | Service task |
+| A lender's exposure counter per buyer only grows in the live opcode | Not changed: it needs a redeploy of the whole live credit stack. This limit is binding in practice: all card jobs share one buyer, so lenders stop funding once their per-buyer cap is used (seen live, section 2f). Until the credit contracts are redeployed, lenders must ship strategies with larger caps or the guarantor must be rotated | Open |
+
+## 4. How the work is done
+
+- Each task has a written brief, a builder that works test-first, an independent review, and fix rounds until the review is clean. Briefs, reports and reviews are in `.superpowers/sdd/` (not committed).
+- New contracts are deployed beside the live stack and only read it. Nothing in `contracts/src/core`, `contracts/src/aqua` or `deployments/testnet/addresses.json` is changed.
+- Nothing is pushed. Work stays on `card-feat`.
+
+## 5. Change log
+
+- 2026-12-05: Card jobs service, customer pages and docs complete.
+- 2026-12-05: StakeVault v1 built, reviewed (two fix rounds), wired into the service (three fix rounds).
+- 2026-12-05: StakeVault v1 deployed to testnet; lock, failure and cover verified live.
+- 2026-12-05: Governance stack specified; contracts and platform tasks started.
+- 2026-12-05: Signer sets, Council, HoldAttestor and VerdictRegistry built and reviewed; dispute rules tightened after review.
+- 2026-12-05: SQLite store, access control and robustness fixes built and reviewed; one-time import made safe after review.
+- 2026-12-05: Multiple operators and per-worker purchase lanes built; review found three isolation problems, fixes in progress.
+- 2026-12-05: SettlementVault, StakeVaultV2, voidHold and the deploy script built; security review found four reserve-overpayment paths, all fixed.
+- 2026-12-05: Signer services built; review found one critical and five important issues, all fixed.
+- 2026-12-05: Contracts and platform branches merged on `card-feat`; service integration started.
+- 2026-12-05: Contract and signer re-reviews passed; governance stack deployed to testnet and its wiring verified on chain.
+- 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
+- 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
+- 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
+- 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
+- 2026-12-06: Lender strategy with a larger per-buyer cap shipped; accepted and rejected jobs run end to end on the financing-only stack; card events published to the Hedera audit topic; financing-only review fixes landed (779 service tests).
+- 2026-12-06: Run guide for other laptops (`docs/CARD_RUN.md`), portable helper scripts (`scripts/card-demo/`: attestors, card service, command-line job, status) and usage instructions in `CLAUDE.md`.

@@ -480,8 +480,10 @@ export function createLiveAqua(env: Env, cfg: McpConfig, keys: AgentKey[]): Aqua
     if (!k || !k.prefix.startsWith("LENDER_") || !cfg.lenderKeysInProcess) throw new ToolError("KEY_NOT_HELD", `the server does not sign for ${lender}`);
     return evmClients(env, k.key).wallet as LenderWallet;
   };
-  // One scan of the Aqua history per process; later discoveries only read the blocks produced since.
-  const logCache = createAquaLogCache();
+  // The Aqua history is read once per process from the mirror node (a relay scan of the whole chain span takes
+  // close to an hour); later discoveries ask only for logs after the last one seen, and concurrent ones share a
+  // read. Hashio serves eth_getLogs from a mirror node too, so this is no staler than the relay scan it replaces.
+  const logCache = createAquaLogCache({ mirror: (path) => mirrorGet(env, path) });
   return {
     addresses,
     async discover() {
