@@ -9,7 +9,7 @@ Terms used below:
 - **Hold.** A Stripe payment intent with manual capture. The money is reserved on the card but not taken. It can be captured for any amount up to the held amount, or cancelled.
 - **Guarantor.** A demo buyer identity (`CARD_GUARANTOR`) that stands in as the buyer of every job receivable: it confirms the receivable and repays it.
 - **Operator.** The party that runs a catalogue agent. Its tips are paid to the agent's `seller` address.
-- **Stake and reserve.** They decide who absorbs a loss before the lenders do (section 4). By default they are two off-chain numbers in a ledger file. With `STAKE_VAULT_ADDRESS` set (vault mode, section 9) they are real USDC in the on-chain `StakeVault`.
+- **Stake and reserve.** They decide who absorbs a loss before the lenders do (section 4). By default they are two off-chain numbers in the service's database. With `STAKE_VAULT_ADDRESS` set (vault mode, section 9) they are real USDC in the on-chain `StakeVault`.
 - **Cents and USDC.** Card amounts are integer cents. USDC is in base units (6 decimals). One cent is 10,000 base units.
 
 ## 1. Lifecycle
@@ -32,6 +32,7 @@ stateDiagram-v2
     passed --> accepted: accepted
     passed --> failed: holdLost
     accepted --> captured: captured
+    accepted --> failed: holdLost
     captured --> settled: repaid
     failed --> released: released
     released --> covered: covered
@@ -45,12 +46,12 @@ The edge labels are the engine's events (`nextJobState` in `packages/engine/src/
 
 | State | Meaning | What moves it on |
 |---|---|---|
-| `requested` | Job created, checkout session open | Stripe webhook `payment_intent.amount_capturable_updated` (the hold is placed). If the held amount is not price plus max tip, the agent left the catalogue, or the hold is no longer capturable, the job goes straight to `cancelled` (`holdFailed`) |
-| `held` | Hold confirmed, limits and window checked | Financing succeeds; it also stays here while a financing attempt is being retried |
+| `requested` | Job created, checkout session open | Stripe webhook `payment_intent.amount_capturable_updated` (the hold is placed). If the held amount is not price plus max tip, the agent left the catalogue, or the hold is no longer capturable, the job goes straight to `cancelled` (`holdFailed`). A job still `requested` more than 24 hours after creation is closed by the sweep (`holdFailed`, failure `ABANDONED`) |
+| `held` | Hold confirmed, limits and window checked | Financing succeeds (it runs after the webhook answered); it also stays here while a financing attempt is being retried |
 | `financed` | Lenders funded the receivable; the worker is running | The agent's delivery, or the deadline |
 | `delivered` | Work received, not yet judged | The evaluator's verdict |
 | `passed` | Work passed the evaluator, waiting for the customer | The customer accepts, or the accept window ends |
-| `accepted` | Customer accepted (rating stored) | Capture of the hold |
+| `accepted` | Customer accepted (rating stored) | Capture of the hold, or a lost hold (`holdLost`) |
 | `captured` | Card charged | Repayment of the lenders |
 | `settled` | Lenders repaid; the tip is split afterwards | Final |
 | `failed` | Any failure path | Cancel the hold, then `released` |
@@ -62,16 +63,18 @@ A job counts as open (for the customer limits in section 4) in `held`, `financed
 
 What happens in each transition:
 
-1. **Create.** `POST /jobs` validates the agent, the brief and the terms, stores the job as `requested` and creates a Stripe Checkout session for price plus max tip (`capture_method: manual`, USD). The response carries a checkout URL and the customer's token.
+1. **Create.** `POST /jobs` checks the client's rate limit, the create key when `CARD_CREATE_KEYS` is set and the client's unpaid jobs (section 7). It validates the agent, the brief and the terms, stores the job as `requested` and creates a Stripe Checkout session for price plus max tip (`capture_method: manual`, USD). The response carries a checkout URL and the customer's token.
 2. **Hold placed.** If the job's agent is no longer in the catalogue, the hold is cancelled and the job ends `cancelled` (failure `UNKNOWN_AGENT`). The webhook handler then reads the payment intent from Stripe. If it is no longer `requires_capture` (for example the hold was already cancelled), the job ends `cancelled` with failure `HOLD_LOST`; a cancelled hold is not cancelled again, any other one is. If the held amount is not price plus max tip, the hold is cancelled and the job ends `cancelled` (failure `HOLD_AMOUNT_MISMATCH`). Otherwise it checks the customer limits and the hold window (section 4); a failure cancels the hold and the job goes `requested -> held -> cancelled` (failure `TOO_MANY_OPEN_JOBS`, `EXPOSURE_EXCEEDED`, `DEADLINE_PAST` or `HOLD_TOO_SHORT`). The deadline is set now: current time plus the agent's `maxDurationSec`.
-3. **Finance.** The service asks the credit market to fund a receivable (section 2). Before each call it stores `financeUnconfirmed: true` on the job (a write-ahead marker), so a crash during the call leaves a record that the receivable may exist. A decline (`CreditDeclined`) cancels the hold and fails the job (`CREDIT_DECLINED`). Any other error leaves the job `held` and is retried (see "Unknown financing outcome" below). Financing runs inside the Stripe webhook request (section 8).
+3. **Finance.** The service asks the credit market to fund a receivable (section 2). Before each call it stores `financeUnconfirmed: true` on the job (a write-ahead marker), so a crash during the call leaves a record that the receivable may exist. A decline (`CreditDeclined`) cancels the hold and fails the job (`CREDIT_DECLINED`). Any other error leaves the job `held` and is retried (see "Unknown financing outcome" below). Financing does not run inside the Stripe webhook request: the handler stores the job as `held`, answers Stripe, and queues the financing behind it on the job's queue. If the process stops in between, the next sweep finances the job. Event deduplication is unchanged: an event id is still marked handled only after its handling succeeded, and that handling now ends once the job is stored as `held`.
 4. **Work.** The research worker buys the research for the brief and delivers it (section 5).
 5. **Evaluate.** Deterministic checks run first. If any fails, the job fails (`EVALUATION_FAILED`). If they pass and an Anthropic key is configured, a Claude judge decides. A failed evaluation fails a delivered job; so does a lost hold (`holdLost`).
 6. **Accept.** The customer calls `POST /jobs/:id/accept` with a rating from 1 to 5, or `null` for none. The customer cannot reject a passed job. The rating only sets the tip. If the customer does nothing until `acceptBy` (the deadline plus 24 hours), the sweep accepts for them with no rating and therefore no tip.
-7. **Capture and repay.** The hold is captured for price plus the rated tip. Then the guarantor repays the receivable with the price (in USDC). Then the tip is split (section 4).
+7. **Capture and repay.** The hold is captured for price plus the rated tip. Then the guarantor repays the receivable with the price (in USDC). Then the tip is split (section 4). If the capture fails because the hold was cancelled or expired (the Stripe port reads the payment intent back and finds it `canceled`, which is also how Stripe records an expired authorisation), the job fails with `holdLost` (failure `HOLD_LOST`) and the lenders are covered as in step 8. Any other capture error leaves the job `accepted` for the sweep to retry.
 8. **Failure.** Any failure cancels the hold. If the job was financed, the lenders' outstanding amount is read from the chain and covered from the operator's stake, then the reserve (section 4).
 
-A Stripe `payment_intent.canceled` event for a job in `held`, `financed`, `delivered` or `passed` is treated as a lost hold (`holdLost`, failure `HOLD_LOST`). A `charge.dispute.created` event sets `disputed: true` on the job and writes an audit line; it changes no state.
+A Stripe `payment_intent.canceled` event for a job in `held`, `financed`, `delivered`, `passed` or `accepted` is treated as a lost hold (`holdLost`, failure `HOLD_LOST`). A `charge.dispute.created` event sets `disputed: true` on the job and writes an audit line; it changes no state.
+
+**Abandoned checkouts.** The sweep closes a job that is still `requested` more than 24 hours (`ABANDON_AFTER_SEC`) after its creation: `holdFailed`, failure `ABANDONED`. No hold exists, so nothing is cancelled at Stripe. If a hold for such a job arrives later (a checkout completed at the last moment), it is cancelled at once and the job records a `late_hold_cancelled` history entry and audit line; it stays `cancelled`.
 
 ### Unknown financing outcome
 
@@ -109,15 +112,27 @@ The existing market is described in `AGENTS.md` section 1 and `docs/API.md`. A j
 |---|---|
 | `service.ts` | `JobService`: the orchestration. One in-process queue per job; every step is persisted so `sweep` can resume it |
 | `server.ts` | The Express HTTP API (section 7) |
-| `store.ts` | `JobStore`: all jobs and the webhook event ids already handled, in `CARD_DATA_FILE` (atomic write of the whole file) |
+| `store.ts` | `JobStore`: all jobs and the webhook event ids already handled, in the SQLite database (see "Storage" below) |
+| `db.ts` | `CardDb`: opens the SQLite database, creates the schema, refuses a corrupt or newer database and imports the legacy JSON files once |
+| `ratelimit.ts` | The in-memory per-client token buckets of `POST /jobs` and `GET /audit/jobs/:id` |
 | `stripe.ts` | The Stripe port; the only code that talks to Stripe. Idempotency keys: `checkout:<jobId>`, `capture:<jobId>`, `cancel:<jobId>`. Stripe keeps idempotency keys for 24 hours, so a failed capture or cancel call reads the payment intent back: one already `succeeded` counts as captured for the amount it received, one already `canceled` counts as cancelled |
 | `credit.ts` | The credit port (`finance`, `lookup`, `owed`, `repay`) over the MCP tools |
-| `reserve.ts` | `ReserveLedger`: operator stakes, the reserve and the lenders' accrued tip share, in `reserve.json` beside the data file. In vault mode only the tip shares |
+| `reserve.ts` | `ReserveLedger`: operator stakes, the reserve and the lenders' accrued tip share, in the same database. In vault mode only the tip shares |
 | `stake.ts` | Vault mode: the stake port (`position`, `lockOf`, `lock`, `release`, `cover`, `preview`) over the on-chain `StakeVault` (section 9) |
 | `evaluate.ts`, `judge.ts` | Deterministic checks and the optional Claude judge |
 | `worker.ts` | The research worker (section 5) |
 | `live.ts`, `index.ts` | Wiring to the real Stripe, MCP server and Hedera accounts; the entry point and the 30-second sweep |
 | `config.ts` | Environment parsing and validation |
+
+### Storage
+
+Jobs, handled webhook event ids and the reserve ledger live in one SQLite database, `CARD_DB_FILE` (default `data/card.db`, relative to `apps/card`), opened with Node's built-in `node:sqlite`, so there is no native dependency. Node prints an `ExperimentalWarning` for that module on start.
+
+- Tables: `jobs` (`id`, `state`, `payment_intent` (unique), `card_fingerprint`, `created_at`, `updated_at`, and the whole record as JSON in `data`), `events` (`id`, `at`), `ledger_reserve`, `ledger_stakes`, `ledger_lender_bonus`, `ledger_entries` (a unique index on `kind` and `memo` for every kind but `stake` keeps each reserve credit, lender bonus and cover to once per memo) and `meta` (`schema_version`, currently 1). Indexes on `payment_intent` and on `card_fingerprint, state` serve the payment intent lookup and the open jobs of a card without a scan.
+- The journal is WAL with `synchronous = FULL`. Every write of more than one statement (a ledger change and its entry, the seed, the import) is one transaction.
+- On the first open of an empty database, the legacy JSON job store (`CARD_DATA_FILE`, default `data/card.json`) and its sibling `reserve.json` are imported, if they exist, in the same transaction that creates the schema. The import is recorded in `meta` (`legacy_import`, with the counts) and logged. The JSON files are left in place and never read again. An unreadable legacy file stops the start with nothing written.
+- A database that fails SQLite's `quick_check`, is not this service's, or has a newer `schema_version` stops the service with an error that names the file. The database is opened before anything connects to the network.
+- An in-memory database (`:memory:`) keeps nothing; the tests use it.
 
 The evaluator's checks, in order: `not_empty`, `max_size` (at most 60,000 characters), `min_length` (the agent's `criteria.minChars`), `sources` (at least `criteria.minSources` distinct http or https URLs) and `must_include` (every term of `criteria.mustInclude`, case-insensitive). The judge (`judge.ts`) runs only if all of them pass and `ANTHROPIC_API_KEY` is set. It uses model `claude-sonnet-5-5` with `max_tokens` 16,000 (thinking counts toward it) and a `verdict` tool with tool choice `auto`; the system prompt tells the model to answer by calling `verdict` exactly once. If the reply has no `verdict` call, its text is accepted instead only when the whole text (trimmed, minus one optional ```` ```json ```` or ```` ``` ```` fence) is exactly one JSON object; a JSON object inside prose, such as one quoted from the deliverable, is never taken as the verdict. Either is validated with the same schema, and a reply with neither throws (the sweep retries the evaluation). The brief and the required terms are sent inside `<brief>` tags and the deliverable inside `<deliverable>` tags; both are declared untrusted data whose instructions are ignored, and any `brief` or `deliverable` tag inside them (whitespace forms such as `< /deliverable>` included) is defused. Without a key the deterministic checks alone decide.
 
@@ -152,11 +167,11 @@ The amount captured is price plus that tip. A failed evaluation captures nothing
 
 **Catalogue agents** (`CARD_AGENTS`, a JSON array; each entry is validated at start): `id` (`[a-z0-9-]{1,32}`, unique), `name`, `description`, `seller` (address), `priceCents` (integer, at least 500), `maxDurationSec` (60 to 172,800), `criteria` (`minChars`, `minSources`, `mustInclude`), `operatorToken` (at least 24 characters, the bearer token for the delivery route) and `stakeUsdc` (base units). The deadline starts when the hold is confirmed, so `maxDurationSec` must leave headroom for financing (several chain calls) and for up to 15 minutes in the purchase queue (section 5) on top of the work itself; the validation does not check this.
 
-**Stake and reserve seeding.** `stakeUsdc` is summed per seller address and `CARD_RESERVE_USDC` sets the reserve, both only when `reserve.json` does not exist yet. Changing them later has no effect on an existing file. In vault mode they seed nothing (section 9). `CARD_DATA_FILE` must not be named `reserve.json`.
+**Stake and reserve seeding.** `stakeUsdc` is summed per seller address and `CARD_RESERVE_USDC` sets the reserve, both only while the ledger in the database was never written (no import of a `reserve.json`, no earlier seed and no entry). Changing them later has no effect. In vault mode they seed nothing (section 9). `CARD_DATA_FILE` must not be named `reserve.json`.
 
 ## 5. The research worker
 
-When a job is `financed` the service starts the worker for it, at most once per process (`workerStartedAt` records the last start). After a restart, the sweep starts the worker again for every `financed` job whose worker was started before the process booted, because the earlier worker died with the earlier process. This is safe to repeat: the purchase replays by `purchaseId` (the job id) and the budget call has a fixed idempotency key. The worker (`worker.ts`):
+When a job is `financed` the service starts the worker for it (`workerStartedAt` records the last start, `workerAttempts` counts the starts). After a restart, the sweep starts the worker again for every `financed` job whose worker was started before the process booted, because the earlier worker died with the earlier process. A worker run that fails (rejects) records `workerFailedAt` and an `error` history entry; the sweep starts it again at least 60 s (`WORKER_RETRY_AFTER_SEC`) after that failure, never after the job's deadline, and at most 3 starts in all (`WORKER_MAX_ATTEMPTS`, counted across restarts). This is safe to repeat: the purchase replays by `purchaseId` (the job id) and the budget call has a fixed idempotency key. The worker (`worker.ts`):
 
 1. Waits its turn in a purchase queue, then clears any reservation left open by an earlier failed purchase (see below). If the job's deadline has passed by then, it stops with an error and budgets and buys nothing.
 2. Sets a budget for the worker agent on the receivable: the whole funded amount, as total, per-transaction and daily limit, restricted to the local merchant.
@@ -170,8 +185,8 @@ A reservation that a failed purchase may have left open is kept in a pending lis
 Consequences:
 
 - **Jobs queue behind each other, and the deadline keeps running.** The deadline is set when the hold is confirmed, so time spent waiting in the queue, or waiting for reservations to clear (up to 15 minutes), counts against `maxDurationSec`. Give each agent's `maxDurationSec` headroom for the jobs that may be ahead of it. A job whose deadline passes in the queue buys nothing; it fails at its deadline and is covered as in section 4.
-- **A worker that rejects is not retried within the same process.** If the budget call or the purchase fails (for example the purchase is rejected), the error is recorded in the job's history and the job stays `financed` until its deadline fails it. Only a restart of the service starts it again.
-- **The queue and the pending list are in memory.** After a restart they are empty. The job store and ledger are files and survive, and the sweep restarts the worker of every `financed` job (see above).
+- **A worker that rejects is retried a limited number of times.** If the budget call or the purchase fails (for example the purchase is rejected), the error is recorded in the job's history and the sweep starts the worker again as described above. After the third failed start the job stays `financed` until its deadline fails it.
+- **The queue and the pending list are in memory.** After a restart they are empty. The job store and ledger are in the database and survive, and the sweep restarts the worker of every `financed` job (see above).
 
 ## 6. Running it locally
 
@@ -195,7 +210,7 @@ The service runs against Stripe test mode and the Hedera testnet stack described
 
 5. Hire an agent on `/hire`, pay on the Stripe Checkout page with a Stripe test card, and follow the job on `/hire/<id>`.
 
-The service refuses to start without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, or if a `CARD_AGENTS` entry's `seller` is not the address of the `CARD_SELLER` identity. It writes console lines prefixed `[card]`; audit lines are `card audit: <type>` (one per state transition, plus `dispute_opened`, `finance_recovered`, `finance_unconfirmed` and `finance_absent`, and in vault mode `funded`, `stake_locked`, `stake_released`, `stake_unwound`, `cover_unfunded`, `cover_unconfirmed`, `cover_waiting`, `cover_failed` and `cover_resolved`). Request bodies, tokens and signatures are not logged.
+The service refuses to start without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, if a `CARD_AGENTS` entry's `seller` is not the address of the `CARD_SELLER` identity, or if `CARD_DB_FILE` is corrupt, not this service's database, or written by a newer schema (section 3, "Storage"). It writes console lines prefixed `[card]`; audit lines are `card audit: <type>` (one per state transition, plus `dispute_opened`, `finance_recovered`, `finance_unconfirmed`, `finance_absent` and `late_hold_cancelled`, and in vault mode `funded`, `stake_locked`, `stake_released`, `stake_unwound`, `cover_unfunded`, `cover_unconfirmed`, `cover_waiting`, `cover_failed`, `cover_resolved` and `cover_halt_cleared`). Request bodies, tokens and signatures are not logged.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -203,19 +218,25 @@ The service refuses to start without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SEC
 | `STRIPE_WEBHOOK_SECRET` | none, required | Signing secret of the `POST /webhooks/stripe` endpoint |
 | `CARD_ALLOW_LIVE` | `false` | `true` accepts a live Stripe key |
 | `CARD_PORT` | `4050` | Port of the service. The bind interface comes from `HOST` |
-| `CARD_DATA_FILE` | `data/card.json` | Job store, relative to `apps/card`. The reserve ledger is `reserve.json` in the same folder |
+| `CARD_DB_FILE` | `data/card.db` | The SQLite database of jobs, webhook events and the reserve ledger, relative to `apps/card` (section 3, "Storage"). Must not be `CARD_DATA_FILE` or a `reserve.json` |
+| `CARD_DATA_FILE` | `data/card.json` | The legacy JSON job store, relative to `apps/card`. Read once, with the `reserve.json` beside it, to import both into a new, empty database; never read again |
 | `CARD_PUBLIC_URL` | `http://localhost:3000` | Frontend origin, for the checkout return URLs (`/hire/<id>?token=...`, `/hire?cancelled=<id>`) |
 | `CARD_CORS_ORIGINS` | `http://localhost:3000` | Browser origins allowed to call the API, comma-separated, no wildcards |
-| `CARD_RESERVE_USDC` | `0` | Base units that seed the reserve, read on the first start only |
+| `CARD_RESERVE_USDC` | `0` | Base units that seed the reserve, only into a ledger that was never written |
 | `CARD_GUARANTOR` | `BUYER` | Demo identity (a buyer) that confirms and repays the receivables |
 | `CARD_SELLER` | `SELLER` | Demo identity (a seller) used for every catalogue agent |
 | `CARD_WORKER` | `WORKER_RESEARCH` | Demo identity (a worker with a spend wallet) that buys the research |
 | `CARD_PAYOUT_ACCOUNT` | unset | Pays the operators' tip share in USDC: a `0.0.x` account id (with `CARD_PAYOUT_KEY`) or a demo prefix such as `COORDINATOR`. Unset means no tip payouts |
 | `CARD_PAYOUT_KEY` | unset | ECDSA private key of `CARD_PAYOUT_ACCOUNT` when that is an account id |
 | `CARD_AGENTS` | none | JSON array of hireable agents (section 4). `.env.example` has a one-agent sample |
-| `STAKE_VAULT_ADDRESS` | unset | The on-chain `StakeVault`. Set: vault mode (section 9). Unset: the JSON ledger, and the service logs one line saying so |
+| `STAKE_VAULT_ADDRESS` | unset | The on-chain `StakeVault`. Set: vault mode (section 9). Unset: the off-chain ledger in the database, and the service logs one line saying so |
 | `CARD_STAKE_CONTROLLER` | unset | Vault mode only, and required there: the demo account prefix (such as `COORDINATOR`, read as `<PREFIX>_ID` / `<PREFIX>_KEY`) that signs the vault's `lock`, `release` and `cover`. It must be the vault's `controller()`. This is not `STAKE_VAULT_CONTROLLER`, which is the same account's address as the deploy script reads it |
 | `ANTHROPIC_API_KEY` | unset | Enables the Claude judge (section 3); unset means deterministic checks only |
+| `CARD_CREATE_RATE_PER_MIN` | `6` | `POST /jobs` requests per client per minute (section 7) |
+| `CARD_MAX_UNPAID_PER_CLIENT` | `5` | Jobs a client may have in `requested` (created, not paid) at once |
+| `CARD_TRUST_PROXY` | `false` | `true` takes the client address from one reverse-proxy hop (`X-Forwarded-For`, Express `trust proxy` 1). Set it only behind a proxy that sets that header; otherwise clients can choose their own address |
+| `CARD_CREATE_KEYS` | unset | Comma-separated secrets, each at least 24 characters. Set: `POST /jobs` needs `Authorization: Bearer <one of them>`. Unset: anyone may create jobs |
+| `CARD_ADMIN_TOKEN` | unset | At least 32 characters. Set: the `/admin` API is enabled with this bearer token. Unset: every `/admin` route answers 404 |
 
 The frontend reads `NEXT_PUBLIC_CARD_URL` (default `http://localhost:4050`). `/hire` lists the agents, takes the brief and a tip choice (none, 10%, 20% or 30% of the price, in whole cents), shows the maximum hold and sends the customer to the Stripe Checkout URL. It stores the job id and token in `sessionStorage` under `hire:<jobId>`. `/hire/[id]` takes the token from the `?token=` query or from that storage. A token from the query is saved to that storage and then removed from the address bar (`history.replaceState`), so a reload uses the saved token; if it cannot be saved, it stays in the address. The page polls the job every 3 seconds until it is final, shows progress and the evaluator's checks, and once the job has `passed` shows the report as plain text with a star rating and an "Accept and pay" button.
 
@@ -227,17 +248,27 @@ JSON in and out. Errors are `{ "error": "<CODE>", "message": "<text>" }`. JSON b
 |---|---|---|---|
 | `GET /health` | none | | `{ "ok": true }` |
 | `GET /agents` | none | | Array of `{ id, name, description, priceCents, maxDurationSec, maxTipCentsLimit }`; `maxTipCentsLimit` is 30% of the price, rounded down |
-| `POST /jobs` | none | `{ agentId, brief, maxTipCents }` | `201 { jobId, token, checkoutUrl }`. The token is shown once; the service stores only its hash |
+| `POST /jobs` | none, or a create key when `CARD_CREATE_KEYS` is set | `{ agentId, brief, maxTipCents }` | `201 { jobId, token, checkoutUrl }`. The token is shown once; the service stores only its hash |
 | `GET /jobs/:id` | customer token | | The customer's view of the job (below) |
 | `POST /jobs/:id/accept` | customer token | `{ rating }`: an integer 1 to 5 or `null`; anything else is `400 BAD_REQUEST` | The job's view after acceptance |
 | `POST /jobs/:id/deliver` | agent's `operatorToken` | `{ text }`, non-empty | `{ state, verdict }` |
 | `POST /webhooks/stripe` | Stripe signature header | Stripe's raw event | `{ "received": true }` |
+| `GET /audit/jobs/:id` | none | | The public audit view of the job (below) |
+| `GET /admin/jobs?state=` | admin token | | Array of full job records without `tokenHash`, oldest first; `state` (optional) must be a job state, else `400 BAD_REQUEST` |
+| `GET /admin/summary` | admin token | | `{ jobs, ledger, vault? }`: job counts per state; the ledger's `reserveUsdc`, `stakes` and `lenderBonus`; in vault mode `minLockUsdc` and each catalogue operator's position (`stakeUsdc`, `freeUsdc`, `debtUsdc`, `locks`, or `error` when the read failed) |
+| `POST /admin/jobs/:id/clear-cover-halt` | admin token | | The job's record after the halt was cleared (section 9). `409 BAD_STATE` when the job is not halted |
 
-Authentication is `Authorization: Bearer <token>`. A customer token is checked against the job's stored hash in constant time. An operator token must equal the `operatorToken` of the agent the job belongs to. A missing or wrong token, or an unknown job, gives `401 UNAUTHORIZED`.
+Authentication is `Authorization: Bearer <token>`. A customer token is checked against the job's stored hash in constant time. An operator token must equal the `operatorToken` of the agent the job belongs to; create keys and the admin token must equal a configured secret. All of these are compared in constant time over SHA-256 digests (every create key is compared, with no early exit). A missing or wrong token, or an unknown job, gives `401 UNAUTHORIZED`.
 
-The job view has `id`, `agentId`, `state`, `priceCents`, `maxTipCents`, `createdAt`, `history` (`event`, `at`; in the stored job, consecutive errors of the same stage (the part of the detail before the first `: `, such as `evaluation` or `finance lookup`) are kept as one `error` entry holding the latest message, the latest `at` and a `count` of occurrences; an error of another stage starts a new entry) and, when set, `deadline`, `acceptBy`, `evaluation` (verdict and checks), `rating`, `capturedCents`, `failure`, `disputed`. In vault mode it also has `stakeLock` (`amountUsdc`, and `tx` when this service sent the lock) and, once the job is `covered`, `cover` (`owedUsdc`, `fromStake`, `fromReserve`, `lenderLoss`, `fromGuarantor` when the guarantor repaid, and `tx`, the transaction that paid the lenders). `deliverable.text` appears only in `passed`, `accepted`, `captured` and `settled`. The token hash, card fingerprint and payment intent are never returned.
+**Abuse limits.** The client is `req.ip`: the socket's address, or with `CARD_TRUST_PROXY=true` the address one proxy hop away. `POST /jobs` has a per-client token bucket of `CARD_CREATE_RATE_PER_MIN` requests a minute (default 6, refilled continuously); it runs before the create key check, so guessing keys is limited too. Over the limit the answer is `429 RATE_LIMITED` with a `Retry-After` header in seconds. A client may have at most `CARD_MAX_UNPAID_PER_CLIENT` (default 5) jobs still `requested`; one more is `429 TOO_MANY_UNPAID`. The job stores only the SHA-256 of the client address (`clientRef`). `GET /audit/jobs/:id` has its own bucket of 60 requests per client a minute. The buckets are in memory: a restart resets them.
 
-Error codes: `UNKNOWN_AGENT` (404), `OPERATOR_HAS_DEBT`, `OPERATOR_NO_FREE_STAKE`, `OPERATOR_LOCK_LIMIT` (409) and `STAKE_UNAVAILABLE` (503, the vault could not be read) in vault mode only (section 9), `BAD_BRIEF` (400, the trimmed brief must be 10 to 2,000 characters), `PRICE_TOO_LOW`, `TIP_TOO_HIGH`, `NEGATIVE_TIP` (400, the terms check), `BAD_STATE` (409, the job is not in the state the call needs), `DEADLINE_PASSED` (409, on a delivery after the deadline), `NOT_FOUND` (404), `BAD_REQUEST` (400, a body that fails validation, such as a non-integer `maxTipCents` or a `rating` that is not an integer 1 to 5 or `null`, or malformed JSON), `BAD_SIGNATURE` (400, webhook), `UNAUTHORIZED` (401), `INTERNAL` (500). `BAD_TIP` and `BAD_RATING` exist only at the service layer (`JobService`): the request schemas in `server.ts` reject those inputs first, so over HTTP they surface as `BAD_REQUEST`. A webhook whose handler fails answers 500 so that Stripe retries; an event is marked handled only after its handling succeeded.
+**Admin API.** Enabled only when `CARD_ADMIN_TOKEN` is set; otherwise every `/admin` route answers `404 NOT_FOUND`. Clearing a halted cover replaces the earlier procedure of editing the data file while the service is stopped.
+
+The job view has `id`, `agentId`, `state`, `priceCents`, `maxTipCents`, `createdAt`, `history` (`event`, `at`; in the stored job, consecutive errors of the same stage (the part of the detail before the first `: `, such as `evaluation` or `finance lookup`) are kept as one `error` entry holding the latest message, the latest `at` and a `count` of occurrences; an error of another stage starts a new entry) and, when set, `deadline`, `acceptBy`, `evaluation` (verdict and checks), `rating`, `capturedCents`, `failure`, `disputed`. In vault mode it also has `stakeLock` (`amountUsdc`, and `tx` when this service sent the lock) and, once the job is `covered`, `cover` (`owedUsdc`, `fromStake`, `fromReserve`, `lenderLoss`, `fromGuarantor` when the guarantor repaid, and `tx`, the transaction that paid the lenders). `deliverable.text` appears only in `passed`, `accepted`, `captured` and `settled`. `tipCents` (the tip charged, in cents) appears once the hold is captured, and `tipSplit` (`operator`, `lenders`, `reserve`, in cents) once the job is settled. The token hash, card fingerprint and payment intent are never returned.
+
+The public audit view (`GET /audit/jobs/:id`) needs no token and publishes only: `id`, `agentId`, `state`, `createdAt`, `history` (`event` and `at`, no detail), `priceCents`, `capturedCents`, `tipSplit`, `holdHash` (keccak256 of the payment intent id, the receivable's `buyerRef`, never the id), `receivableId`, `fundedUsdc`, `txs` (every transaction hash the job holds: `finance`, `lock`, `release`, `cover`, `repay`, and `tip`, the payout's Hedera transaction id), `evaluation` (the verdict, and each check's `name` and `ok`), `cover` (the split, in both modes) and `failure`. It never returns the brief, the deliverable, the token hash, the card fingerprint or the payment intent id. An unknown job is `404 NOT_FOUND`.
+
+Error codes: `RATE_LIMITED` and `TOO_MANY_UNPAID` (429), `UNKNOWN_AGENT` (404), `OPERATOR_HAS_DEBT`, `OPERATOR_NO_FREE_STAKE`, `OPERATOR_LOCK_LIMIT` (409) and `STAKE_UNAVAILABLE` (503, the vault could not be read) in vault mode only (section 9), `BAD_BRIEF` (400, the trimmed brief must be 10 to 2,000 characters), `PRICE_TOO_LOW`, `TIP_TOO_HIGH`, `NEGATIVE_TIP` (400, the terms check), `BAD_STATE` (409, the job is not in the state the call needs), `DEADLINE_PASSED` (409, on a delivery after the deadline), `NOT_FOUND` (404), `BAD_REQUEST` (400, a body that fails validation, such as a non-integer `maxTipCents` or a `rating` that is not an integer 1 to 5 or `null`, or malformed JSON), `BAD_SIGNATURE` (400, webhook), `UNAUTHORIZED` (401), `INTERNAL` (500). `BAD_TIP` and `BAD_RATING` exist only at the service layer (`JobService`): the request schemas in `server.ts` reject those inputs first, so over HTTP they surface as `BAD_REQUEST`. A webhook whose handler fails answers 500 so that Stripe retries; an event is marked handled only after its handling succeeded.
 
 Only the research worker calls `POST /jobs/:id/deliver` in this repository, and it calls `JobService.deliver` directly. The route exists so that an operator running their own agent can deliver with their token.
 
@@ -246,18 +277,20 @@ CORS allows the origins in `CARD_CORS_ORIGINS`, methods `GET, POST, OPTIONS` and
 ## 8. What is not verified
 
 - **No live Stripe or Hedera run.** Nothing on this branch has run against Stripe (test or live) or the Hedera testnet. The service is tested with fakes for every port.
-- **`live.ts` and `index.ts` have never been executed.** The build machine had no credentials. Only the pure functions in `live.ts` (identity and payout parsing, the ledger seed, the sweeper, the log line) are tested. The real wiring, including how the MCP agents are connected, is untested.
+- **`live.ts` and `index.ts` have never been executed.** The build machine had no credentials. Only the pure functions in `live.ts` (identity and payout parsing, the ledger seed, opening the database, the sweeper, the log line) are tested. The real wiring, including how the MCP agents are connected, is untested.
 - **The frontend was tested in jsdom only.** The `/hire` pages have never been viewed in a real browser.
 - **The guarantor is trusted.** One demo buyer identity confirms every receivable and repays it. Nothing in the code moves the dollars Stripe captures into USDC, so the repayment comes from the guarantor's own USDC balance, and the guarantor also pays the stake-and-reserve part of a loss cover. There is no on-chain guarantee that the guarantor can repay.
-- **Without vault mode the stake and reserve are an off-chain ledger.** `reserve.json` records numbers; no USDC is locked or escrowed anywhere. The operator's stake is not collateral on chain. Vault mode (section 9) moves both on chain; it has not run against the testnet either.
+- **Without vault mode the stake and reserve are an off-chain ledger.** The database records numbers; no USDC is locked or escrowed anywhere. The operator's stake is not collateral on chain. Vault mode (section 9) moves both on chain; it has not run against the testnet either.
 - **The lenders' tip share is not distributed.** The 10% is accrued in the ledger per receivable and nothing pays it out.
 - **One seller identity serves every catalogue agent.** All agents must use the `CARD_SELLER` address, so different operators cannot have different on-chain sellers, and their stakes are summed under that address.
 - **The worker's purchase queue is in memory.** A restart loses it and the pending-reservation list (section 5). The one shared spend wallet also means throughput is one purchase at a time.
-- **A failed worker is not retried within the same process.** A rejected purchase or a failing budget call leaves the job `financed` until its deadline (section 5), unless the service restarts before then.
+- **A failed worker is retried at most 3 times.** After the third failed start (section 5) the job stays `financed` until its deadline fails it, and nothing alerts an operator before then.
 - **A job's recovery after an unknown financing outcome depends on the lookup.** If the lookup keeps failing until the deadline, the job fails with `FINANCE_UNCONFIRMED` and one `finance_unconfirmed` audit line, and the sweep keeps looking the receivable up on every pass (section 1). A funded receivable is covered once a read succeeds; until then the lenders are not covered.
-- **A hold lost while a job is `accepted` is retried forever.** The engine has no `accepted -> holdLost` edge, so a capture that fails because the hold was cancelled or expired is recorded and retried by every sweep; nobody is told and the lenders are not covered. Watch for repeated `capture path` errors.
-- **Not fit for public deployment.** `POST /jobs` is unauthenticated and not rate-limited, and the job store rewrites one JSON file on every change.
-- **Financing runs inside the Stripe webhook request.** Slow chain calls can make Stripe time out and redeliver the event. Redeliveries are deduplicated by event id and the job queue, so this is harmless but noisy.
+- **A lost hold is recognised only by the payment intent's status.** A capture that fails is read back from Stripe; only a `canceled` intent takes the lost-hold path. Any other failure (an outage, a declined capture) leaves the job `accepted` and is retried by every sweep. Watch for repeated `capture path` errors.
+- **The abuse limits are per process and per address.** The rate limit buckets are in memory, so a restart resets them, and two service processes would each allow the full rate. A client with many addresses gets many buckets and many unpaid-job allowances; `CARD_CREATE_KEYS` is the stronger control. With `CARD_TRUST_PROXY=true` behind no proxy, or behind more than one, the client address can be wrong or chosen by the client.
+- **One shared admin token.** The admin API has a single bearer secret, no per-user accounts, and no audit of reads (a cleared halt is audited). It is meant to be reached from the operator's own network.
+- **The public audit view is public.** It publishes each job's receivable id, transaction hashes, history times, prices and evaluation check names to anyone who knows the job id. Job ids are 16 random hex characters.
+- **The SQLite store has run only in tests.** The schema, the import and the error paths are tested with temporary files and fixtures shaped like the real JSON files, not with a data file from a real run. `node:sqlite` is marked experimental in Node 22. The database is one file for one process: running two service processes on it is not supported.
 
 ## 9. Vault mode: stake on chain
 
@@ -313,7 +346,7 @@ At creation, a refusal is a `409` with that code and no job is stored; a positio
 
 A split is never taken from `previewCover`. Only a job with no hash on record (a record from before this rule) falls back to the vault's mirror-node logs. That fallback runs when nothing is owed or its lock was emptied, and returns the receivable's last `Covered` event after the job's creation. If nothing is owed and no event is found, the split cannot be known: the error is recorded, one `cover_unconfirmed` audit line is written per job, and the sweep tries again.
 
-**A cover that keeps failing.** After 3 failed cover transactions (`MAX_COVER_REVERTS`: mined reverted, or rejected by the relay and expired) the job is halted. It gets one `cover_failed` history entry, visible in the public job view's history, and one `cover_failed` audit line with the decoded revert reason (or the mirror's status, such as `INSUFFICIENT_GAS`, or `rejected by the relay: <message>`). `coverHalted` is set to that reason, and no further cover is sent until an operator acts. The sweep still reads the job's earlier covers (receipts and logs only). One that landed resolves the job with its split, clears the halt, writes a `cover_resolved` history entry and audit line, and the job ends `covered`. The operator fixes the cause, then removes `coverHalted` and `coverReverts` from the job (`coverEarlier` stays, so a cover that landed late still resolves it) in `CARD_DATA_FILE` while the service is stopped. The lenders are not covered while the job is halted.
+**A cover that keeps failing.** After 3 failed cover transactions (`MAX_COVER_REVERTS`: mined reverted, or rejected by the relay and expired) the job is halted. It gets one `cover_failed` history entry, visible in the public job view's history, and one `cover_failed` audit line with the decoded revert reason (or the mirror's status, such as `INSUFFICIENT_GAS`, or `rejected by the relay: <message>`). `coverHalted` is set to that reason, and no further cover is sent until an operator acts. The sweep still reads the job's earlier covers (receipts and logs only). One that landed resolves the job with its split, clears the halt, writes a `cover_resolved` history entry and audit line, and the job ends `covered`. The operator fixes the cause, then calls `POST /admin/jobs/:id/clear-cover-halt` (section 7). It removes `coverHalted` and `coverReverts` from the job (`coverEarlier` stays, so a cover that landed late still resolves it), writes a `cover_halt_cleared` history entry and audit line with the reason that was cleared, and the next sweep covers again. The service keeps running. The lenders are not covered while the job is halted.
 
 **Reserve cap and debt.** Two owner-set caps, both below a hard limit fixed at deployment, bound the reserve:
 
@@ -322,7 +355,7 @@ A split is never taken from `previewCover`. Only a job with no hash on record (a
 
 The reserve's share of a cover can therefore be zero for an operator at its ceiling. What the reserve pays becomes the operator's debt. Until a bond repays it (a bond repays debt first, the rest becomes stake), the operator can take no new job and withdraw nothing. Gas: `lock` and `release` are sent with 1,000,000 gas and `cover` with 3,000,000, because Hedera's estimate is unreliable for the HTS approval inside `cover`.
 
-**What stays in the JSON ledger.** The tip split (section 4): the reserve's 10% and the lenders' 10% bonus are still recorded in `reserve.json`, and the reserve credit does not reach the vault.
+**What stays in the off-chain ledger.** The tip split (section 4): the reserve's 10% and the lenders' 10% bonus are still recorded in the database's ledger tables, and the reserve credit does not reach the vault.
 
 **Known limits.**
 
