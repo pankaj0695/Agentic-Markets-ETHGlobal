@@ -21,7 +21,8 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 | Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
 | Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
 | Governed mode in the service | Built (653 service tests) and run live; review found four issues, fixes in progress |
-| Chargebacks, reconciliation, agent revenue and cost ledger | Specified, queued |
+| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Being built |
+| Frontend: who checked the job, dispute button, public audit page | Built and reviewed (424 frontend tests, production build clean) |
 | Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
 | Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
 
@@ -133,6 +134,13 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - **What stopped the dispute run:** the lenders would not fund a third job. Every card job has the same buyer on chain (the guarantor), and each lender strategy caps its lifetime exposure per buyer; that counter never falls in the live credit contracts. Lender A has reached its cap and lender B's strategy is spent. New card jobs need either a lender to ship a strategy with more room, or a new guarantor identity. Both change the live demo set-up, so they wait for the owner.
 - **Gas:** the coordinator account needed 10 test HBAR from the KYA issuer account to open facilities after paying for the deployment.
 
+## 2g. Frontend for governed jobs (`frontend/`)
+
+- **What:** the customer's job page now shows who checked the job (how many attestors confirmed the card hold, the evaluators' verdict, any dispute, how the money was settled or covered), each with a HashScan link. A "Dispute this result" button appears while the verdict can still be disputed. A new public page, `/audit/<job id>`, shows the same record, the job's history and the contracts with what each enforces; it needs no login.
+- **How:** types brought in line with the service's real responses, new client calls for the dispute and the audit views, one shared component for both pages; built test-first and reviewed, with the review's wording and polish issues fixed.
+- **Why it matters:** a customer or a judge can verify a job's outcome without trusting us or reading logs.
+- **To deploy:** the frontend's origin must be listed in the card service's `CARD_CORS_ORIGINS`.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -180,3 +188,4 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - 2026-12-05: Contracts and platform branches merged on `card-feat`; service integration started.
 - 2026-12-05: Contract and signer re-reviews passed; governance stack deployed to testnet and its wiring verified on chain.
 - 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
+- 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
