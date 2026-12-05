@@ -61,14 +61,19 @@ export type Job = {
    */
   coverPending?: { txHash: Hex; signedAt: number; broadcastEndedAt?: number; rejected?: string };
   /**
-   * Vault mode: covers of this job that expired unseen or were rejected by the relay (with when they expired); one may
-   * still prove it landed, so no new cover and no preview-based outcome is recorded while one is unresolved.
+   * Vault mode: covers of this job that expired unseen or were rejected by the relay (with their expiry); one may still
+   * prove it landed, so no new cover and no preview-based outcome is recorded while one is unresolved.
    */
   coverEarlier?: { txHash: Hex; expiredAt: number }[];
   /** Vault mode: cover transactions of this job that were mined reverted, or rejected by the relay and expired. */
   coverReverts?: number;
-  /** Vault mode: set after the third cover revert (the last reason): no cover is sent again until an operator clears it. */
+  /**
+   * Vault mode: set after the third failed cover (the last reason): no cover is sent again until an operator clears it,
+   * or an earlier cover is found to have landed (the sweep keeps reading their receipts).
+   */
   coverHalted?: string;
+  /** Vault mode: the one `cover_waiting` audit line (the job first waited on an unresolved earlier cover) was written. */
+  coverWaitingAudited?: boolean;
   /** Vault mode: the one `cover_unconfirmed` audit line was written. */
   coverUnconfirmedAudited?: boolean;
   disputed?: boolean;

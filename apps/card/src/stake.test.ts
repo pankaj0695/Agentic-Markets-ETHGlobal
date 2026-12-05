@@ -182,8 +182,10 @@ function fakeMirror(logs: MirrorEvent[]) {
   const requests: string[] = [];
   /** What `/contracts/results/{hash}` answers for any transaction (404 while unset). */
   const results: { revert?: { result: string; error_message: string | null } } = {};
+  const state: { latestBlock?: { number: number; timestamp: { from: string; to: string } } } = {};
   const get: MirrorGet = async <T,>(path: string): Promise<T> => {
     requests.push(path);
+    if (path === "/blocks?order=desc&limit=1") return { blocks: state.latestBlock ? [state.latestBlock] : [] } as T;
     if (/^\/contracts\/results\/0x[0-9a-f]{64}$/.test(path)) {
       if (!results.revert) throw new Error(`mirror node 404 for ${path}`);
       return results.revert as T;
@@ -207,7 +209,14 @@ function fakeMirror(logs: MirrorEvent[]) {
     };
     return body as T;
   };
-  return { get, requests, results };
+  return {
+    get,
+    requests,
+    results,
+    set latestBlock(b: { number: number; timestamp: { from: string; to: string } }) {
+      state.latestBlock = b;
+    },
+  };
 }
 
 function setup(mirrorLogs: MirrorEvent[] = []) {
@@ -483,6 +492,19 @@ describe("vaultStake coverEvent (the mirror's record of a cover)", () => {
     expect(s.mirror.requests).toEqual([`${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
     expect(await setup().port.coverEvent(ID)).toBeUndefined();
     expect(s.node.sent).toEqual([]);
+  });
+});
+
+describe("vaultStake mirrorBlockTime (how fresh the mirror's view is)", () => {
+  it("returns the end of the mirror's latest block, in unix seconds", async () => {
+    const s = setup();
+    s.mirror.latestBlock = { number: 5, timestamp: { from: "1800000100.000000001", to: "1800000101.999999999" } };
+    expect(await s.port.mirrorBlockTime()).toBe(1_800_000_101);
+    expect(s.mirror.requests).toEqual(["/blocks?order=desc&limit=1"]);
+  });
+
+  it("throws when the mirror reports no block", async () => {
+    await expect(setup().port.mirrorBlockTime()).rejects.toThrow(/no block/);
   });
 });
 

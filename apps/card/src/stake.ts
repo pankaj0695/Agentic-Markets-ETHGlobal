@@ -63,6 +63,8 @@ export interface StakePort {
   cover(receivableId: Hex, o?: CoverOptions): Promise<CoverSplit & { txHash: Hex }>;
   /** The last `Covered` event for `receivableId` in the vault's mirror-node logs after `since` (unix seconds). Reads only. */
   coverEvent(receivableId: Hex, since?: number): Promise<(CoverSplit & { txHash: Hex }) | undefined>;
+  /** The consensus time (unix seconds) up to which the mirror node has imported blocks: how fresh its view is. Reads only. */
+  mirrorBlockTime(): Promise<number>;
   /** The outcome of the cover transaction `txHash` sent earlier for `receivableId`. Reads only. */
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
@@ -284,6 +286,13 @@ export function vaultStake(o: {
       const after = since !== undefined ? `${since}.000000000` : undefined;
       const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
       return lastCovered(logs, receivableId);
+    },
+
+    async mirrorBlockTime() {
+      const { blocks } = await o.mirror<{ blocks: { timestamp: { to: string } }[] }>("/blocks?order=desc&limit=1");
+      const latest = blocks[0];
+      if (!latest) throw new Error("the mirror node reports no block");
+      return Number(latest.timestamp.to.split(".")[0]); // whole seconds: a float would round 0.999999999 up
     },
 
     async coverOutcome(receivableId, txHash) {

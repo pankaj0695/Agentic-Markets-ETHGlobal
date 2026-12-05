@@ -5,7 +5,7 @@ import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
-import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, EARLIER_COVER_GRACE_SEC, JobError, JobService } from "./service.js";
+import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService, MIRROR_FRESHNESS_MARGIN_SEC } from "./service.js";
 import { JobStore } from "./store.js";
 import { VaultReverted } from "./stake.js";
 import { FakeCredit, FakeJudge, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./test/fakes.js";
@@ -59,6 +59,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
   const worker = new FakeWorker();
   const payout = new FakePayout();
   const stake = new FakeStake(credit);
+  stake.mirrorNow = clock.now; // the mirror's latest block follows the test clock unless stalled
   if (o.vault) {
     stake.bond(seller, o.vault.stake ?? 10_000_000n);
     stake.reserve = o.vault.reserve ?? 50_000_000n;
@@ -1653,7 +1654,7 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     expect(applied(h)).toBe(1);
   });
 
-  it("a signed cover that never reached the chain is sent again only after it expired (300 s after signing)", async () => {
+  it("a signed cover that never reached the chain is sent again only after it expired and the mirror is past its expiry", async () => {
     const h = vault();
     h.stake.coverNeverMined = 1;
     const { jobId } = await hire(h);
@@ -1664,7 +1665,11 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     await h.service.sweep();
     expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: first });
     expect(stakeCalls(h, "cover")).toHaveLength(1);
-    h.clock.advance(1);
+    h.clock.advance(1); // expired; the mirror's latest block is not yet past the expiry plus its margin
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    h.clock.advance(MIRROR_FRESHNESS_MARGIN_SEC + 1);
     await h.service.sweep();
     const j = job(h, jobId);
     expect(j.state).toBe("covered");
@@ -1747,13 +1752,13 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     await h.service.sweep();
     expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: pending });
     expect(stakeCalls(h, "cover")).toHaveLength(1);
-    h.clock.advance(1);
+    h.clock.advance(1 + MIRROR_FRESHNESS_MARGIN_SEC + 1);
     await h.service.sweep();
     expect(job(h, jobId).state).toBe("covered");
     expect(stakeCalls(h, "cover")).toHaveLength(2);
   });
 
-  it("a second cover that reverts while the expired first one turns out to have landed resolves from the first, without counting", async () => {
+  it("views out of step (a fresh block, A's log and receipt late): A is ruled out and dropped, B reverts, and the next attempt still records A's split", async () => {
     const h = vault(3_000_000n, 0n);
     h.stake.coverLag = true; // cover A lands (3 of 8 paid from stake), unseen
     const { jobId } = await hire(h);
@@ -1761,20 +1766,17 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     const first = job(h, jobId).coverPending!.txHash;
     h.clock.advance(COVER_TX_EXPIRY_SEC);
     h.stake.bond(seller, 1_000_000n); // something to pay, so cover B is sent...
-    h.stake.revertCover = 1; // ...and reverts, also unseen at first
-    // A stale view of the lock (still holding stake) rules A out, so B is sent.
-    vi.spyOn(h.stake, "lockOf").mockResolvedValueOnce({ operator: seller, amount: 3_000_000n });
+    h.stake.revertCover = 1; // ...and reverts
+    vi.spyOn(h.stake, "mirrorBlockTime").mockResolvedValueOnce(T0 + COVER_TX_EXPIRY_SEC + MIRROR_FRESHNESS_MARGIN_SEC + 1);
     await h.service.sweep();
-    const second = job(h, jobId).coverPending!.txHash;
-    expect(second).not.toBe(first);
-    expect(job(h, jobId).coverEarlier).toEqual([{ txHash: first, expiredAt: T0 + COVER_TX_EXPIRY_SEC }]);
-    h.stake.reveal();
-    await h.service.sweep();
-    const j = job(h, jobId);
-    expect(j).toMatchObject({ state: "covered", cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "0", lenderLoss: "5000000", repayTx: first } });
-    expect(j.coverReverts).toBeUndefined();
-    expect(j.coverEarlier).toBeUndefined();
     expect(stakeCalls(h, "cover")).toHaveLength(2);
+    expect(job(h, jobId).coverEarlier).toBeUndefined();
+    h.stake.reveal();
+    await h.service.sweep(); // B's revert is seen and counted
+    await h.service.sweep(); // the next attempt finds A's Covered log (the lock is empty) instead of covering again
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", coverReverts: 1, cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "0", lenderLoss: "5000000", repayTx: first } });
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
     expect(applied(h)).toBe(1);
   });
 
@@ -1820,34 +1822,94 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     expect(stakeCalls(h, "cover")).toHaveLength(1);
   });
 
-  it("an earlier cover that never landed is ruled out when the job's lock still holds stake: a new cover is sent", async () => {
-    const h = vault();
-    h.stake.coverNeverMined = 1;
+  it("a stalled mirror for over an hour hides a landed partial cover: nothing recorded, nothing sent, one cover_waiting; then the real split", async () => {
+    const h = vault(3_000_000n, 50_000_000n);
+    h.stake.maxReservePerCover = 4_000_000n; // A pays 3 + 4 of 8: the preview then shows nothing to pay
+    h.stake.coverLag = true; // the mirror stalls just before A: no receipt, no log, its latest block stays at T0
     const { jobId } = await hire(h);
     await h.service.deliver(jobId, BAD);
-    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    const first = job(h, jobId).coverPending!.txHash;
+    h.stake.locks.get(job(h, jobId).receivableId!.toLowerCase())!.amount = 0n;
+    for (let t = 0; t < 2 * 3_600; t += 600) {
+      h.clock.advance(600);
+      await h.service.sweep();
+    }
+    let j = job(h, jobId);
+    expect(j.state).toBe("released");
+    expect(j.cover).toBeUndefined();
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    expect(h.audits.filter((a) => a.type === "cover_unfunded")).toEqual([]);
+    expect(h.audits.filter((a) => a.type === "cover_waiting")).toEqual([
+      { type: "cover_waiting", jobId, at: T0 + 600, fields: { receivableId: j.receivableId, earlier: [first] } },
+    ]);
+    h.stake.reveal(); // the mirror catches up
     await h.service.sweep();
-    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000" } });
-    expect(stakeCalls(h, "cover")).toHaveLength(2);
+    j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "4000000", lenderLoss: "1000000", repayTx: first } });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    expect(h.audits.filter((a) => a.type === "cover_waiting")).toHaveLength(1);
   });
 
-  it("an earlier cover with an emptied lock and no trace is ruled out only an hour after it expired", async () => {
+  it("a fresh mirror with no receipt and no log for an expired cover rules it out: the entry is dropped and a new cover is sent", async () => {
+    const h = vault();
+    h.stake.coverNeverMined = 1;
+    h.stake.revertCover = 1; // the new cover reverts, so the job stays released and its record can be read
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    h.clock.advance(COVER_TX_EXPIRY_SEC + MIRROR_FRESHNESS_MARGIN_SEC + 1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+    expect(j).toMatchObject({ state: "released", coverReverts: 1 });
+    expect(j.coverEarlier).toBeUndefined();
+    expect(h.audits.filter((a) => a.type === "cover_waiting")).toEqual([]);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000" } });
+  });
+
+  it("a stalled mirror rules nothing out, even with the lock still holding stake; an unreachable one makes the job wait too", async () => {
     const h = vault();
     h.stake.coverNeverMined = 1;
     const { jobId } = await hire(h);
     await h.service.deliver(jobId, BAD);
-    h.stake.locks.get(job(h, jobId).receivableId!.toLowerCase())!.amount = 0n; // another job's cover emptied it
-    h.clock.advance(COVER_TX_EXPIRY_SEC);
-    await h.service.sweep();
-    h.clock.advance(EARLIER_COVER_GRACE_SEC - 1);
+    h.stake.mirrorStalledAt = T0 + 100;
+    h.clock.advance(COVER_TX_EXPIRY_SEC + 3_600);
     await h.service.sweep();
     expect(job(h, jobId).state).toBe("released");
     expect(stakeCalls(h, "cover")).toHaveLength(1);
-    h.clock.advance(1);
+    h.stake.mirrorStalledAt = undefined;
+    h.stake.errors.mirrorBlockTime = 1;
     await h.service.sweep();
-    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "5000000" } });
-    expect(stakeCalls(h, "cover")).toHaveLength(2);
-    expect(EARLIER_COVER_GRACE_SEC).toBe(3_600);
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("earlier cover") });
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("covered");
+  });
+
+  it("a halted job re-checks its earlier covers each sweep: one that landed resolves it with its split and clears the halt", async () => {
+    const h = vault();
+    h.stake.revertCover = 2;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD); // revert 1
+    await h.service.sweep(); // revert 2
+    h.stake.rejectBroadcast = 1;
+    h.stake.rejectButLands = 1;
+    h.stake.coverLag = true; // the third is rejected by the relay, but an earlier resubmission landed unseen
+    await h.service.sweep();
+    const third = job(h, jobId).coverPending!.txHash;
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    await h.service.sweep(); // expires: counted as the third failure
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverReverts: 3, coverHalted: expect.stringContaining("rejected by the relay") });
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    h.stake.reveal();
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "5000000", repayTx: third } });
+    expect(j.coverHalted).toBeUndefined();
+    expect(events(h, jobId).slice(-3)).toEqual(["cover_failed", "cover_resolved", "covered"]);
+    expect(h.audits.filter((a) => a.type === "cover_resolved").map((a) => a.fields)).toEqual([{ receivableId: j.receivableId, txHash: third }]);
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
   });
 
   it("a broadcast the relay rejects outright counts like a revert once it expired: 3 of them halt the job with cover_failed", async () => {

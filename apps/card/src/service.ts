@@ -115,11 +115,11 @@ export const COVER_TX_EXPIRY_SEC = HEDERA_MAX_VALID_DURATION_SEC + COVER_EXPIRY_
  */
 export const COVER_TX_EXPIRY_NO_BROADCAST_END_SEC = Math.ceil(RELAY_REQUEST_MAX_MS / 1000) + COVER_TX_EXPIRY_SEC;
 /**
- * An earlier (expired or rejected) cover with no receipt, no `Covered` log and a lock that a cover would have emptied
- * but something else did is ruled out this long after it expired: a mined transaction shows in the relay and the mirror
- * within minutes, so an hour of neither means it was never mined.
+ * An earlier (expired or rejected) cover with no receipt and no `Covered` log is ruled out as never mined only when the
+ * mirror's latest block is this much later than the cover's expiry: its view then covers every moment the cover could
+ * have reached consensus. A stalled or unreachable mirror rules nothing out.
  */
-export const EARLIER_COVER_GRACE_SEC = 3_600;
+export const MIRROR_FRESHNESS_MARGIN_SEC = 30;
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -228,7 +228,6 @@ export class JobService {
   /** Resumes every job a crash, an outage or the clock left mid-way. One job's error does not stop the sweep. */
   async sweep(): Promise<void> {
     for (const listed of this.d.store.list()) {
-      if (listed.coverHalted) continue; // waits for an operator (vault mode, repeated cover reverts)
       const tipPending = listed.state === "settled" && !listed.tip;
       if (!tipPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
       try {
@@ -750,7 +749,7 @@ export class JobService {
     const stake = this.d.stake!;
     const receivableId = job.receivableId!;
     if (!job.cover) {
-      if (job.coverHalted) return false;
+      if (job.coverHalted) return this.recheckHalted(job);
       if (!job.stakeLock) {
         const found = await stake.lockOf(receivableId);
         if (found) this.recordLock(job, { amountUsdc: found.amount.toString() });
@@ -786,7 +785,7 @@ export class JobService {
       }
       // Expired: it can no longer be mined, but it may have landed unseen. Kept as an earlier cover (see below).
       delete job.coverPending;
-      job.coverEarlier = [...(job.coverEarlier ?? []), { txHash: pending.txHash, expiredAt: this.d.now() }];
+      job.coverEarlier = [...(job.coverEarlier ?? []), { txHash: pending.txHash, expiredAt: coverExpiresAt(pending) }];
       this.d.store.put(job);
       if (pending.rejected) {
         const reason = `rejected by the relay: ${pending.rejected}`;
@@ -795,10 +794,16 @@ export class JobService {
     }
     // Neither a new cover nor a preview-based outcome (`NothingToPay`) while an earlier cover may have landed.
     if (job.coverEarlier?.length) {
-      const earlier = await this.resolveEarlierCovers(job);
-      if (earlier === "landed") return true;
-      if (earlier === "unknown") {
-        throw new Error(`an earlier cover of this job (${job.coverEarlier.map((e) => e.txHash).join(", ")}) may have landed unseen; waiting for its receipt`);
+      const earlier = await this.resolveEarlierCovers(job, { ruleOut: true });
+      if (earlier.status === "landed") return true;
+      if (earlier.status === "unknown") {
+        const hashes = (job.coverEarlier ?? []).map((e) => e.txHash);
+        if (!job.coverWaitingAudited) {
+          job.coverWaitingAudited = true;
+          this.d.store.put(job);
+          this.d.audit?.({ type: "cover_waiting", jobId: job.id, at: this.d.now(), fields: { receivableId, earlier: hashes } });
+        }
+        throw new Error(`an earlier cover of this job (${hashes.join(", ")}) may have landed unseen; waiting for its receipt (${earlier.view})`);
       }
     }
     let split: Awaited<ReturnType<StakePort["cover"]>>;
@@ -832,22 +837,33 @@ export class JobService {
   }
 
   /**
-   * Resolves the job's earlier covers before anything new is sent or concluded from a preview:
+   * Resolves the job's earlier covers before anything new is sent or concluded from a preview. The mirror's latest
+   * block time is read first, so the receipts and logs read after it are at least that fresh.
    * - `landed`: a receipt, or the vault's mirror logs, show a cover for this receivable; its split is recorded;
-   * - `ruled_out`: none of them can still have landed. Each is resolved by a reverted receipt, or ruled out by the
-   *   job's lock still holding stake (a cover always empties it) or by `EARLIER_COVER_GRACE_SEC` passing since it
-   *   expired with no trace;
-   * - `unknown`: otherwise. The caller waits for the next sweep.
+   * - `ruled_out`: none can still have landed. Each is resolved by a reverted receipt, or (with `ruleOut`) ruled out by
+   *   a fresh mirror: its latest block is more than `MIRROR_FRESHNESS_MARGIN_SEC` past the cover's expiry with still no
+   *   receipt and no log. Ruled-out entries are dropped from the job;
+   * - `unknown`: otherwise (a stalled or unreachable mirror included). The caller waits for the next sweep.
    */
-  private async resolveEarlierCovers(job: Job): Promise<"landed" | "ruled_out" | "unknown"> {
+  private async resolveEarlierCovers(job: Job, o: { ruleOut: boolean }): Promise<{ status: "landed" | "ruled_out" | "unknown"; view: string }> {
     const stake = this.d.stake!;
     const receivableId = job.receivableId!;
+    let viewAt: number | undefined;
+    let view = "mirror freshness not read";
+    if (o.ruleOut) {
+      try {
+        viewAt = await stake.mirrorBlockTime();
+        view = `mirror's latest block at ${viewAt}`;
+      } catch (err) {
+        view = `mirror unreachable: ${errorMessage(err)}`;
+      }
+    }
     const open: NonNullable<Job["coverEarlier"]> = [];
     for (const earlier of job.coverEarlier ?? []) {
       const outcome = await stake.coverOutcome(receivableId, earlier.txHash);
       if (outcome.status === "success") {
         this.recordVaultCover(job, outcome.split);
-        return "landed";
+        return { status: "landed", view };
       }
       if (outcome.status === "pending") open.push(earlier);
     }
@@ -855,15 +871,32 @@ export class JobService {
       const event = await stake.coverEvent(receivableId, job.createdAt);
       if (event) {
         this.recordVaultCover(job, event);
-        return "landed";
+        return { status: "landed", view };
       }
     }
-    job.coverEarlier = open;
+    const remaining = open.filter((e) => viewAt === undefined || viewAt <= e.expiredAt + MIRROR_FRESHNESS_MARGIN_SEC);
+    if (remaining.length > 0) job.coverEarlier = remaining;
+    else delete job.coverEarlier;
     this.d.store.put(job);
-    if (open.length === 0) return "ruled_out";
-    const lock = await stake.lockOf(receivableId);
-    if (lock && lock.amount > 0n) return "ruled_out";
-    return open.every((e) => this.d.now() >= e.expiredAt + EARLIER_COVER_GRACE_SEC) ? "ruled_out" : "unknown";
+    return { status: remaining.length > 0 ? "unknown" : "ruled_out", view };
+  }
+
+  /**
+   * A halted job (`coverHalted`) sends nothing, but each sweep reads its earlier covers' receipts and the vault's logs:
+   * one that landed resolves the job with its split, clears the halt and writes a `cover_resolved` history entry and
+   * audit line.
+   */
+  private async recheckHalted(job: Job): Promise<boolean> {
+    if (!job.coverEarlier?.length) return false;
+    const { status } = await this.resolveEarlierCovers(job, { ruleOut: false });
+    if (status !== "landed") return false;
+    const at = this.d.now();
+    const txHash = job.cover!.repayTx;
+    delete job.coverHalted;
+    job.history.push({ at, event: "cover_resolved", detail: `an earlier cover landed: ${txHash}` });
+    this.d.store.put(job);
+    this.d.audit?.({ type: "cover_resolved", jobId: job.id, at, fields: { receivableId: job.receivableId, txHash } });
+    return true;
   }
 
   private recordVaultCover(job: Job, s: Awaited<ReturnType<StakePort["cover"]>>): boolean {

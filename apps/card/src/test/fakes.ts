@@ -187,7 +187,7 @@ export class FakeCredit implements CreditPort {
   }
 }
 
-type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "coverEvent" | "coverOutcome" | "preview";
+type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "coverEvent" | "coverOutcome" | "mirrorBlockTime" | "preview";
 type StakeLock = { operator: Address; amount: bigint };
 
 /**
@@ -232,6 +232,12 @@ export class FakeStake implements StakePort {
   rejectButLands = 0;
   /** The next this many `cover` calls stop after `onSigned`, mid-broadcast (the process died): no end is reported. */
   coverCrashMidSend = 0;
+  /** The mirror's latest block time when it keeps up (a test sets it to its clock). */
+  mirrorNow: () => number = () => Math.floor(Date.now() / 1000);
+  /** When set, the mirror has stalled: its latest block stays at this time. */
+  mirrorStalledAt: number | undefined;
+  /** While covers are hidden (`coverLag`), the mirror's view stops where the first hidden one was mined. */
+  private lagSince: number | undefined;
   /** Runs during each cover broadcast, after `onSigned` (a test can move its clock: a broadcast that keeps resending). */
   duringBroadcast: (() => void | Promise<void>) | undefined;
   private txs = 0;
@@ -346,6 +352,7 @@ export class FakeStake implements StakePort {
     if (this.revertCover > 0) {
       this.revertCover--;
       this.receipts.set(txHash, { status: "reverted", reason: this.revertReason, visible: !this.coverLag });
+      if (this.coverLag) this.lagSince ??= this.mirrorNow();
       await o.onBroadcastEnded?.();
       if (this.coverLag) throw new Error("cover: receipt wait timed out");
       throw new VaultReverted("cover", txHash, this.revertReason);
@@ -373,6 +380,7 @@ export class FakeStake implements StakePort {
     this.credit.payLenders(receivableId, now.fromStake + now.fromReserve);
     const out = { ...now, txHash };
     const visible = !this.coverLag;
+    if (!visible) this.lagSince ??= this.mirrorNow();
     this.covered.set(id, { ...out, visible });
     this.receipts.set(txHash, { status: "success", split: out, visible });
     return out;
@@ -392,9 +400,15 @@ export class FakeStake implements StakePort {
     return { status: "success", split: { ...r.split! } };
   }
 
+  async mirrorBlockTime(): Promise<number> {
+    this.enter("mirrorBlockTime", []);
+    return this.mirrorStalledAt ?? this.lagSince ?? this.mirrorNow();
+  }
+
   /** The chain view catches up: every mined cover becomes visible. */
   reveal(): void {
     this.coverLag = false;
+    this.lagSince = undefined;
     for (const r of this.receipts.values()) r.visible = true;
     for (const c of this.covered.values()) c.visible = true;
   }
