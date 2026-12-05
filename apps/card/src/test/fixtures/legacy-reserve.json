@@ -1,0 +1,18 @@
+{
+  "reserveUsdc": "50600000",
+  "stakes": {
+    "0x1111111111111111111111111111111111111111": "3000000"
+  },
+  "lenderBonus": {
+    "0x5d2c9a58e0f1d1a1d0a8f3d0f9c0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c": "600000"
+  },
+  "entries": [
+    { "at": 1800000700, "kind": "reserve", "memo": "tip:job_0101010101010101", "amounts": { "usdc": "600000" } },
+    {
+      "at": 1800000700,
+      "kind": "lenderBonus",
+      "memo": "tip:job_0101010101010101",
+      "amounts": { "receivableId": "0x5d2c9a58e0f1d1a1d0a8f3d0f9c0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c", "usdc": "600000" }
+    }
+  ]
+}

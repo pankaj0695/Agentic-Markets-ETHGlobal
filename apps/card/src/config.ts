@@ -1,4 +1,5 @@
 /** Card service settings from the environment. Secrets are passed on, never logged. */
+import { basename, resolve } from "node:path";
 import type { Address } from "viem";
 import { z } from "zod";
 
@@ -18,19 +19,22 @@ export type AgentOffer = {
   criteria: { minChars: number; minSources: number; mustInclude: string[] };
   /** Bearer token for `POST /jobs/:id/deliver`, at least 24 chars. */
   operatorToken: string;
-  /** Decimal base units; seeds the operator's stake in the JSON ledger (ignored in vault mode). */
+  /** Decimal base units; seeds the operator's stake in the off-chain ledger (ignored in vault mode). */
   stakeUsdc: string;
 };
 
 export type CardConfig = {
   port: number;
+  /** `CARD_DB_FILE`: the SQLite database of jobs, webhook events and the reserve ledger (`:memory:` keeps nothing). */
+  dbFile: string;
+  /** `CARD_DATA_FILE`: the legacy JSON job store, read once to import it (with its sibling `reserve.json`) into a new database. */
   dataFile: string;
   /** Frontend origin, for checkout return URLs. */
   publicUrl: string;
   corsOrigins: string[];
   stripeSecretKey?: string;
   stripeWebhookSecret?: string;
-  /** Seeds the JSON ledger's reserve (ignored in vault mode). */
+  /** Seeds the off-chain ledger's reserve (ignored in vault mode). */
   reserveUsdc: string;
   agents: AgentOffer[];
   /** `STAKE_VAULT_ADDRESS`: when set, operator stake, job locks and the loss cover are the on-chain `StakeVault`. */
@@ -102,11 +106,17 @@ export function loadCardConfig(env: Source): CardConfig {
     fail("STRIPE_SECRET_KEY", "is a live key; set CARD_ALLOW_LIVE=true to use it");
   }
   const stripeWebhookSecret = opt(env, "STRIPE_WEBHOOK_SECRET");
+  const dataFile = opt(env, "CARD_DATA_FILE") ?? "data/card.json";
+  const dbFile = opt(env, "CARD_DB_FILE") ?? "data/card.db";
+  if (resolve(dbFile) === resolve(dataFile) || basename(dbFile) === "reserve.json") {
+    fail("CARD_DB_FILE", "must not be the legacy JSON job store (CARD_DATA_FILE) or its reserve.json");
+  }
   const stakeVaultAddress = opt(env, "STAKE_VAULT_ADDRESS");
   if (stakeVaultAddress && !/^0x[0-9a-fA-F]{40}$/.test(stakeVaultAddress)) fail("STAKE_VAULT_ADDRESS", "must be a 0x-prefixed 20-byte address");
   return {
     port,
-    dataFile: opt(env, "CARD_DATA_FILE") ?? "data/card.json",
+    dbFile,
+    dataFile,
     publicUrl: opt(env, "CARD_PUBLIC_URL") ?? "http://localhost:3000",
     corsOrigins: corsOrigins(opt(env, "CARD_CORS_ORIGINS") ?? "http://localhost:3000"),
     ...(stripeSecretKey ? { stripeSecretKey } : {}),

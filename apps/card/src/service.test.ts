@@ -42,6 +42,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
   };
   const config: CardConfig = {
     port: 0,
+    dbFile: ":memory:",
     dataFile: "unused.json",
     publicUrl: "https://app.test",
     corsOrigins: [],

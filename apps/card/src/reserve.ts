@@ -1,22 +1,16 @@
 /**
- * Operator stakes, the reserve and the lenders' accrued tip bonuses (`data/reserve.json`): an off-chain ledger, not a
- * contract. A failed financed job is covered from the operator's stake, then the reserve; lenders bear the rest.
+ * Operator stakes, the reserve and the lenders' accrued tip bonuses: an off-chain ledger in the card database
+ * (`db.ts`), not a contract. A failed financed job is covered from the operator's stake, then the reserve; lenders
+ * bear the rest. Every change and its entry are written in one transaction.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { lossWaterfall } from "@casheth/engine";
 import type { Address, Hex } from "viem";
+import { CardDb } from "./db.js";
 
 export type LedgerEntry = { at: number; kind: string; memo: string; amounts: Record<string, string> };
 export type CoverSplit = { fromStake: bigint; fromReserve: bigint; lenderLoss: bigint };
-
-/** On disk every amount is a decimal string, and every address and id lower case. */
-type State = {
-  reserveUsdc: string;
-  stakes: Record<string, string>;
-  lenderBonus: Record<string, string>;
-  entries: LedgerEntry[];
-};
+/** Every amount a decimal string in USDC base units, every address and id lower case. */
+export type LedgerBalances = { reserveUsdc: string; stakes: Record<string, string>; lenderBonus: Record<string, string> };
 
 const key = (s: string) => s.toLowerCase();
 
@@ -26,99 +20,121 @@ function nonNegative(usdc: bigint, what: string): bigint {
 }
 
 export class ReserveLedger {
-  private state: State;
+  readonly db: CardDb;
   private readonly now: () => number;
 
-  /** `seed` applies only when `file` does not exist yet; `now` is the entries' clock in unix seconds. */
-  constructor(
-    private readonly file?: string,
-    seed?: { reserveUsdc: bigint; stakes: Record<Address, bigint> },
-    o: { now?: () => number } = {},
-  ) {
+  /**
+   * No `db` means a private in-memory database. `seed` applies only to a ledger that was never written (no import,
+   * no seed, no entry yet); `now` is the entries' clock in unix seconds.
+   */
+  constructor(db?: CardDb, seed?: { reserveUsdc: bigint; stakes: Record<Address, bigint> }, o: { now?: () => number } = {}) {
+    this.db = db ?? CardDb.open();
     this.now = o.now ?? (() => Math.floor(Date.now() / 1000));
-    if (file && existsSync(file)) {
-      this.state = JSON.parse(readFileSync(file, "utf8")) as State;
-      this.state.reserveUsdc ??= "0";
-      this.state.stakes ??= {};
-      this.state.lenderBonus ??= {};
-      this.state.entries ??= [];
-      return;
-    }
-    this.state = { reserveUsdc: "0", stakes: {}, lenderBonus: {}, entries: [] };
-    if (!seed) return;
-    this.state.reserveUsdc = nonNegative(seed.reserveUsdc, "seed reserve").toString();
-    for (const [seller, usdc] of Object.entries(seed.stakes)) this.state.stakes[key(seller)] = nonNegative(usdc, `seed stake of ${seller}`).toString();
-    this.save();
+    if (!seed || this.db.meta("ledger_initialised")) return;
+    nonNegative(seed.reserveUsdc, "seed reserve");
+    for (const [seller, usdc] of Object.entries(seed.stakes)) nonNegative(usdc, `seed stake of ${seller}`);
+    this.db.tx(() => {
+      this.setReserve(seed.reserveUsdc);
+      for (const [seller, usdc] of Object.entries(seed.stakes)) this.setStake(seller, usdc);
+      this.db.setMeta("ledger_initialised", "1");
+    });
   }
 
   stakeOf(seller: Address): bigint {
-    return BigInt(this.state.stakes[key(seller)] ?? "0");
+    const row = this.db.sql.prepare("SELECT usdc FROM ledger_stakes WHERE seller = ?").get(key(seller)) as { usdc: string } | undefined;
+    return BigInt(row?.usdc ?? "0");
   }
 
   reserve(): bigint {
-    return BigInt(this.state.reserveUsdc);
+    const row = this.db.sql.prepare("SELECT usdc FROM ledger_reserve WHERE id = 1").get() as { usdc: string } | undefined;
+    return BigInt(row?.usdc ?? "0");
   }
 
   lenderBonus(receivableId: Hex): bigint {
-    return BigInt(this.state.lenderBonus[key(receivableId)] ?? "0");
+    const row = this.db.sql.prepare("SELECT usdc FROM ledger_lender_bonus WHERE receivable_id = ?").get(key(receivableId)) as { usdc: string } | undefined;
+    return BigInt(row?.usdc ?? "0");
+  }
+
+  /** The reserve, every stake and every accrued lender bonus. */
+  balances(): LedgerBalances {
+    const pairs = (q: string) => Object.fromEntries((this.db.sql.prepare(q).all() as { k: string; usdc: string }[]).map((r) => [r.k, r.usdc]));
+    return {
+      reserveUsdc: this.reserve().toString(),
+      stakes: pairs("SELECT seller AS k, usdc FROM ledger_stakes ORDER BY seller"),
+      lenderBonus: pairs("SELECT receivable_id AS k, usdc FROM ledger_lender_bonus ORDER BY receivable_id"),
+    };
   }
 
   addStake(seller: Address, usdc: bigint): void {
     nonNegative(usdc, "stake");
-    this.state.stakes[key(seller)] = (this.stakeOf(seller) + usdc).toString();
-    this.record("stake", key(seller), { usdc });
+    this.db.tx(() => {
+      this.setStake(seller, this.stakeOf(seller) + usdc);
+      this.record("stake", key(seller), { usdc });
+    });
   }
 
   /** Applies once per memo: a repeat with the same memo changes nothing. */
   creditReserve(usdc: bigint, memo: string): void {
     nonNegative(usdc, "reserve credit");
-    if (this.applied("reserve", memo)) return;
-    this.state.reserveUsdc = (this.reserve() + usdc).toString();
-    this.record("reserve", memo, { usdc });
+    this.db.tx(() => {
+      if (this.applied("reserve", memo)) return;
+      this.setReserve(this.reserve() + usdc);
+      this.record("reserve", memo, { usdc });
+    });
   }
 
   /** Applies once per memo: a repeat with the same memo changes nothing. */
   accrueLenderBonus(receivableId: Hex, usdc: bigint, memo: string): void {
     nonNegative(usdc, "lender bonus");
-    if (this.applied("lenderBonus", memo)) return;
-    this.state.lenderBonus[key(receivableId)] = (this.lenderBonus(receivableId) + usdc).toString();
-    this.record("lenderBonus", memo, { receivableId: key(receivableId), usdc });
+    this.db.tx(() => {
+      if (this.applied("lenderBonus", memo)) return;
+      this.db.sql
+        .prepare("INSERT INTO ledger_lender_bonus (receivable_id, usdc) VALUES (?, ?) ON CONFLICT (receivable_id) DO UPDATE SET usdc = excluded.usdc")
+        .run(key(receivableId), (this.lenderBonus(receivableId) + usdc).toString());
+      this.record("lenderBonus", memo, { receivableId: key(receivableId), usdc });
+    });
   }
 
   /** Applies the engine's lossWaterfall to `owed`, debits stake then reserve, records the entry, returns the split. */
   cover(seller: Address, owed: bigint, memo: string): CoverSplit {
     nonNegative(owed, "owed");
-    const prior = this.applied("cover", memo);
-    if (prior) {
-      return { fromStake: BigInt(prior.amounts.fromStake!), fromReserve: BigInt(prior.amounts.fromReserve!), lenderLoss: BigInt(prior.amounts.lenderLoss!) };
-    }
-    const split = lossWaterfall({ owed, stake: this.stakeOf(seller), reserve: this.reserve() });
-    this.state.stakes[key(seller)] = (this.stakeOf(seller) - split.fromStake).toString();
-    this.state.reserveUsdc = (this.reserve() - split.fromReserve).toString();
-    this.record("cover", memo, { owed, ...split });
-    return split;
+    return this.db.tx(() => {
+      const prior = this.applied("cover", memo);
+      if (prior) {
+        return { fromStake: BigInt(prior.amounts.fromStake!), fromReserve: BigInt(prior.amounts.fromReserve!), lenderLoss: BigInt(prior.amounts.lenderLoss!) };
+      }
+      const split = lossWaterfall({ owed, stake: this.stakeOf(seller), reserve: this.reserve() });
+      this.setStake(seller, this.stakeOf(seller) - split.fromStake);
+      this.setReserve(this.reserve() - split.fromReserve);
+      this.record("cover", memo, { owed, ...split });
+      return split;
+    });
   }
 
   entries(): LedgerEntry[] {
-    return structuredClone(this.state.entries);
+    const rows = this.db.sql.prepare("SELECT at, kind, memo, amounts FROM ledger_entries ORDER BY seq").all() as { at: number; kind: string; memo: string; amounts: string }[];
+    return rows.map((r) => ({ at: Number(r.at), kind: r.kind, memo: r.memo, amounts: JSON.parse(r.amounts) as Record<string, string> }));
   }
 
   /** Memos are keyed per kind, so the same memo under two kinds is two separate operations. */
   private applied(kind: string, memo: string): LedgerEntry | undefined {
-    return this.state.entries.find((e) => e.kind === kind && e.memo === memo);
+    const row = this.db.sql.prepare("SELECT at, kind, memo, amounts FROM ledger_entries WHERE kind = ? AND memo = ? ORDER BY seq LIMIT 1").get(kind, memo) as
+      | { at: number; kind: string; memo: string; amounts: string }
+      | undefined;
+    return row && { at: Number(row.at), kind: row.kind, memo: row.memo, amounts: JSON.parse(row.amounts) as Record<string, string> };
+  }
+
+  private setReserve(usdc: bigint): void {
+    this.db.sql.prepare("INSERT INTO ledger_reserve (id, usdc) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET usdc = excluded.usdc").run(usdc.toString());
+  }
+
+  private setStake(seller: string, usdc: bigint): void {
+    this.db.sql.prepare("INSERT INTO ledger_stakes (seller, usdc) VALUES (?, ?) ON CONFLICT (seller) DO UPDATE SET usdc = excluded.usdc").run(key(seller), usdc.toString());
   }
 
   private record(kind: string, memo: string, amounts: Record<string, bigint | string>): void {
     const strings = Object.fromEntries(Object.entries(amounts).map(([k, v]) => [k, v.toString()]));
-    this.state.entries.push({ at: this.now(), kind, memo, amounts: strings });
-    this.save();
-  }
-
-  private save(): void {
-    if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(this.state, null, 2)}\n`);
-    renameSync(tmp, this.file);
+    this.db.sql.prepare("INSERT INTO ledger_entries (at, kind, memo, amounts) VALUES (?, ?, ?, ?)").run(this.now(), kind, memo, JSON.stringify(strings));
+    this.db.setMeta("ledger_initialised", "1");
   }
 }

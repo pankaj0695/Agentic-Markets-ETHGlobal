@@ -1,7 +1,8 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CardDb } from "./db.js";
 import { JobStore, type Job } from "./store.js";
 
 const job = (over: Partial<Job> = {}): Job => ({
@@ -67,16 +68,36 @@ describe("JobStore", () => {
     expect(s.seenEvent("evt_2")).toBe(false);
   });
 
-  it("survives a reload and leaves no tmp file", () => {
+  it("survives a reopen of the database file", () => {
     const dir = mkdtempSync(join(tmpdir(), "card-store-"));
-    const file = join(dir, "nested", "card.json");
-    const a = new JobStore(file);
+    const file = join(dir, "nested", "card.db");
+    const db = CardDb.open({ file });
+    const a = new JobStore(db);
     a.put(job({ paymentIntentId: "pi_1", capturedCents: 500 }));
     a.markEvent("evt_1");
-    const b = new JobStore(file);
+    db.close();
+    const b = new JobStore(CardDb.open({ file }));
     expect(b.get("job_1")?.capturedCents).toBe(500);
     expect(b.byPaymentIntent("pi_1")?.id).toBe("job_1");
     expect(b.seenEvent("evt_1")).toBe(true);
-    expect(readdirSync(join(dir, "nested"))).toEqual(["card.json"]);
+  });
+
+  it("keeps the indexed columns in step with the record", () => {
+    const db = CardDb.open();
+    const s = new JobStore(db, { now: () => 1_800_000_123 });
+    s.put(job());
+    s.put(job({ state: "financed", paymentIntentId: "pi_1", cardFingerprint: "fp" }));
+    expect(db.sql.prepare("SELECT id, state, payment_intent, card_fingerprint, created_at, updated_at FROM jobs").all()).toEqual([
+      { id: "job_1", state: "financed", payment_intent: "pi_1", card_fingerprint: "fp", created_at: 1, updated_at: 1_800_000_123 },
+    ]);
+  });
+
+  it("lists by state and counts per state", () => {
+    const s = new JobStore();
+    s.put(job({ id: "a", state: "financed" }));
+    s.put(job({ id: "b", state: "financed" }));
+    s.put(job({ id: "c", state: "settled" }));
+    expect(s.list({ state: "financed" }).map((j) => j.id).sort()).toEqual(["a", "b"]);
+    expect(s.countByState()).toEqual({ financed: 2, settled: 1 });
   });
 });

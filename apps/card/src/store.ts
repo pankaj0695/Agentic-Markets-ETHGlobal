@@ -1,9 +1,8 @@
-/** The card service's persistent state (`data/card.json`): every job and the webhook event ids already handled. */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+/** The card service's jobs and the webhook event ids already handled, persisted in the card database (`db.ts`). */
 import { isJobOpen, type JobState } from "@casheth/engine";
 import type { Address, Hex } from "viem";
 import type { AgentOffer } from "./config.js";
+import { CardDb } from "./db.js";
 
 export type Job = {
   id: string;
@@ -82,59 +81,61 @@ export type Job = {
   history: { at: number; event: string; detail?: string; count?: number }[];
 };
 
-type State = { jobs: Record<string, Job>; events: string[] };
+const OPEN_STATES = ["held", "financed", "delivered", "passed", "accepted", "captured"] as const satisfies readonly JobState[];
 
-const copy = <T>(v: T): T => structuredClone(v);
+const parse = (row: { data: string } | undefined): Job | undefined => (row ? (JSON.parse(row.data) as Job) : undefined);
 
+/** Jobs and handled webhook event ids, in the card database (`db.ts`). Every read returns a fresh copy. */
 export class JobStore {
-  private state: State;
-  private readonly events: Set<string>;
+  readonly db: CardDb;
+  private readonly now: () => number;
 
-  constructor(private readonly file?: string) {
-    this.state = file && existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as State) : { jobs: {}, events: [] };
-    this.state.jobs ??= {};
-    this.state.events ??= [];
-    this.events = new Set(this.state.events);
+  /** No `db` means a private in-memory database; `now` (unix seconds) stamps `updated_at` and event rows. */
+  constructor(db?: CardDb, o: { now?: () => number } = {}) {
+    this.db = db ?? CardDb.open();
+    this.now = o.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
   get(id: string): Job | undefined {
-    const j = this.state.jobs[id];
-    return j && copy(j);
+    return parse(this.db.sql.prepare("SELECT data FROM jobs WHERE id = ?").get(id) as { data: string } | undefined);
   }
 
   put(job: Job): void {
-    this.state.jobs[job.id] = copy(job);
-    this.save();
+    const row = { id: job.id, state: job.state, paymentIntentId: job.paymentIntentId, cardFingerprint: job.cardFingerprint, createdAt: job.createdAt };
+    this.db.writeJob(row, JSON.stringify(job), this.now());
   }
 
-  list(): Job[] {
-    return Object.values(this.state.jobs).map(copy);
+  /** Every job, or only those in `state`, oldest first. */
+  list(o: { state?: JobState } = {}): Job[] {
+    const rows = o.state
+      ? this.db.sql.prepare("SELECT data FROM jobs WHERE state = ? ORDER BY created_at, id").all(o.state)
+      : this.db.sql.prepare("SELECT data FROM jobs ORDER BY created_at, id").all();
+    return (rows as { data: string }[]).map((r) => parse(r)!);
+  }
+
+  /** The number of jobs in each state that has any. */
+  countByState(): Partial<Record<JobState, number>> {
+    const rows = this.db.sql.prepare("SELECT state, COUNT(*) AS n FROM jobs GROUP BY state ORDER BY state").all() as { state: JobState; n: number }[];
+    return Object.fromEntries(rows.map((r) => [r.state, Number(r.n)]));
   }
 
   byPaymentIntent(id: string): Job | undefined {
-    return this.list().find((j) => j.paymentIntentId === id);
+    return parse(this.db.sql.prepare("SELECT data FROM jobs WHERE payment_intent = ?").get(id) as { data: string } | undefined);
   }
 
   openByFingerprint(fingerprint: string): Job[] {
-    return this.list().filter((j) => j.cardFingerprint === fingerprint && isJobOpen(j.state));
+    const marks = OPEN_STATES.map(() => "?").join(", ");
+    const rows = this.db.sql
+      .prepare(`SELECT data FROM jobs WHERE card_fingerprint = ? AND state IN (${marks}) ORDER BY created_at, id`)
+      .all(fingerprint, ...OPEN_STATES) as { data: string }[];
+    return rows.map((r) => parse(r)!).filter((j) => isJobOpen(j.state));
   }
 
   seenEvent(eventId: string): boolean {
-    return this.events.has(eventId);
+    return this.db.sql.prepare("SELECT 1 FROM events WHERE id = ?").get(eventId) !== undefined;
   }
 
   markEvent(eventId: string): void {
-    if (this.events.has(eventId)) return;
-    this.events.add(eventId);
-    this.state.events.push(eventId);
-    this.save();
-  }
-
-  private save(): void {
-    if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(this.state, null, 2)}\n`);
-    renameSync(tmp, this.file);
+    this.db.sql.prepare("INSERT OR IGNORE INTO events (id, at) VALUES (?, ?)").run(eventId, this.now());
   }
 }

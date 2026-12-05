@@ -20,6 +20,7 @@ describe("loadCardConfig", () => {
   it("applies defaults", () => {
     expect(loadCardConfig({})).toEqual({
       port: 4050,
+      dbFile: "data/card.db",
       dataFile: "data/card.json",
       publicUrl: "http://localhost:3000",
       corsOrigins: ["http://localhost:3000"],
@@ -65,6 +66,13 @@ describe("loadCardConfig", () => {
     expect(c.reserveUsdc).toBe("5000000");
     expect(c.agents).toHaveLength(1);
     expect(c.agents[0]?.id).toBe("research-bot");
+  });
+
+  it("takes CARD_DB_FILE, and refuses one that is a legacy JSON file", () => {
+    expect(loadCardConfig({ CARD_DB_FILE: " /var/lib/card/card.db " }).dbFile).toBe("/var/lib/card/card.db");
+    expect(() => loadCardConfig({ CARD_DB_FILE: "data/card.json" })).toThrow(/CARD_DB_FILE/);
+    expect(() => loadCardConfig({ CARD_DB_FILE: "x.json", CARD_DATA_FILE: "x.json" })).toThrow(/CARD_DB_FILE/);
+    expect(() => loadCardConfig({ CARD_DB_FILE: "data/reserve.json" })).toThrow(/CARD_DB_FILE/);
   });
 
   it("rejects a bad port, naming the variable", () => {

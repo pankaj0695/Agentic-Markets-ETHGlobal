@@ -1,0 +1,226 @@
+/**
+ * The card service's SQLite database (`CARD_DB_FILE`, default `data/card.db`): jobs, handled webhook events and the
+ * reserve ledger, through Node's built-in `node:sqlite` (no native dependency). WAL journal, `synchronous = FULL`, and
+ * every multi-statement write in one transaction. On the first open of an empty database the legacy JSON files
+ * (`CARD_DATA_FILE` and its sibling `reserve.json`) are imported once, in the same transaction that creates the schema;
+ * they are left in place and never read again. A corrupt database, or one written by a newer schema, refuses to open
+ * with an error that names the file.
+ */
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export const SCHEMA_VERSION = 1;
+export const MEMORY = ":memory:";
+
+export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
+/** What the one-time import took from the legacy JSON files (recorded in `meta` as `legacy_import`). */
+export type LegacyImport = { at: number; jobsFile?: string; reserveFile?: string; jobs: number; events: number; ledgerEntries: number };
+
+const SCHEMA = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  payment_intent TEXT UNIQUE,
+  card_fingerprint TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  data TEXT NOT NULL CHECK (json_valid(data))
+);
+CREATE INDEX jobs_fingerprint_state ON jobs (card_fingerprint, state);
+CREATE INDEX jobs_state ON jobs (state);
+CREATE TABLE events (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE ledger_reserve (id INTEGER PRIMARY KEY CHECK (id = 1), usdc TEXT NOT NULL);
+CREATE TABLE ledger_stakes (seller TEXT PRIMARY KEY, usdc TEXT NOT NULL);
+CREATE TABLE ledger_lender_bonus (receivable_id TEXT PRIMARY KEY, usdc TEXT NOT NULL);
+CREATE TABLE ledger_entries (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  memo TEXT NOT NULL,
+  amounts TEXT NOT NULL CHECK (json_valid(amounts))
+);
+-- Per-memo idempotency: a reserve credit, a lender bonus or a cover applies once per memo (stake entries repeat).
+CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (kind, memo) WHERE kind <> 'stake';
+`;
+
+/** The row of a job: indexed columns beside the whole record as JSON. */
+export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };
+
+export class CardDbError extends Error {
+  constructor(
+    readonly file: string,
+    detail: string,
+  ) {
+    super(`card database ${file}: ${detail}`);
+    this.name = "CardDbError";
+  }
+}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export class CardDb {
+  /** Nesting depth of `tx`: only the outermost call begins and commits. */
+  private depth = 0;
+
+  private constructor(
+    readonly sql: DatabaseSync,
+    readonly file: string,
+    /** Set when this open imported the legacy JSON files. */
+    readonly imported: LegacyImport | undefined,
+  ) {}
+
+  /** Opens (or creates) the database; no `file` means an in-memory one. `now` is unix seconds for the import record. */
+  static open(o: { file?: string; legacy?: LegacyFiles; now?: () => number } = {}): CardDb {
+    const file = o.file?.trim() ? o.file.trim() : MEMORY;
+    const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+    let sql: DatabaseSync | undefined;
+    try {
+      if (file !== MEMORY) mkdirSync(dirname(file), { recursive: true });
+      sql = new DatabaseSync(file);
+      sql.exec("PRAGMA busy_timeout = 5000");
+      sql.prepare("PRAGMA journal_mode = WAL").get();
+      sql.exec("PRAGMA synchronous = FULL");
+      const check = sql.prepare("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
+      if (check?.quick_check !== "ok") throw new CardDbError(file, `integrity check failed: ${check?.quick_check ?? "no answer"}`);
+      const db = new CardDb(sql, file, undefined);
+      const imported = db.prepareSchema(o.legacy ?? {}, now);
+      return imported ? new CardDb(sql, file, imported) : db;
+    } catch (err) {
+      try {
+        sql?.close();
+      } catch {
+        // already failing; the open error is the one to report
+      }
+      if (err instanceof CardDbError) throw err;
+      throw new CardDbError(file, message(err));
+    }
+  }
+
+  /** Runs `fn` in one transaction (nested calls join the outer one); a throw rolls everything back. */
+  tx<T>(fn: () => T): T {
+    if (this.depth > 0) {
+      this.depth++;
+      try {
+        return fn();
+      } finally {
+        this.depth--;
+      }
+    }
+    this.sql.exec("BEGIN IMMEDIATE");
+    this.depth = 1;
+    try {
+      const out = fn();
+      this.sql.exec("COMMIT");
+      return out;
+    } catch (err) {
+      this.sql.exec("ROLLBACK");
+      throw err;
+    } finally {
+      this.depth = 0;
+    }
+  }
+
+  meta(key: string): string | undefined {
+    const row = this.sql.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+    return row?.value;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.sql.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  close(): void {
+    this.sql.close();
+  }
+
+  /** Inserts or replaces a job's row. */
+  writeJob(row: JobRow, data: string, updatedAt: number): void {
+    this.sql
+      .prepare(
+        `INSERT INTO jobs (id, state, payment_intent, card_fingerprint, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET state = excluded.state, payment_intent = excluded.payment_intent,
+           card_fingerprint = excluded.card_fingerprint, updated_at = excluded.updated_at, data = excluded.data`,
+      )
+      .run(row.id, row.state, row.paymentIntentId ?? null, row.cardFingerprint ?? null, row.createdAt, updatedAt, data);
+  }
+
+  /**
+   * An empty database gets the schema (and the legacy import) in one transaction; an existing one must be this
+   * service's, at a schema version it knows.
+   */
+  private prepareSchema(legacy: LegacyFiles, now: () => number): LegacyImport | undefined {
+    const tables = (this.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((t) => t.name);
+    if (tables.length > 0) {
+      if (!tables.includes("meta")) throw new CardDbError(this.file, `not a card service database (tables: ${tables.join(", ")})`);
+      const version = Number(this.meta("schema_version"));
+      if (!Number.isInteger(version) || version < 1) throw new CardDbError(this.file, `no valid schema_version in meta (${this.meta("schema_version") ?? "missing"})`);
+      if (version > SCHEMA_VERSION) {
+        throw new CardDbError(this.file, `schema version ${version} is newer than this service's ${SCHEMA_VERSION}: run a newer card service or restore a backup`);
+      }
+      return undefined;
+    }
+    return this.tx(() => {
+      this.sql.exec(SCHEMA);
+      this.setMeta("schema_version", String(SCHEMA_VERSION));
+      this.setMeta("created_at", String(now()));
+      const imported = this.importLegacy(legacy, now());
+      if (imported) this.setMeta("legacy_import", JSON.stringify(imported));
+      return imported;
+    });
+  }
+
+  private importLegacy(legacy: LegacyFiles, at: number): LegacyImport | undefined {
+    const jobsFile = legacy.jobsFile && existsSync(legacy.jobsFile) ? legacy.jobsFile : undefined;
+    const reserveFile = legacy.reserveFile && existsSync(legacy.reserveFile) ? legacy.reserveFile : undefined;
+    if (!jobsFile && !reserveFile) return undefined;
+    const out: LegacyImport = { at, jobs: 0, events: 0, ledgerEntries: 0, ...(jobsFile ? { jobsFile } : {}), ...(reserveFile ? { reserveFile } : {}) };
+    if (jobsFile) {
+      const state = readJson(jobsFile) as { jobs?: Record<string, LegacyJob>; events?: string[] };
+      for (const job of Object.values(state.jobs ?? {})) {
+        this.writeJob(
+          { id: job.id, state: job.state, paymentIntentId: job.paymentIntentId, cardFingerprint: job.cardFingerprint, createdAt: job.createdAt },
+          JSON.stringify(job),
+          at,
+        );
+        out.jobs++;
+      }
+      const insert = this.sql.prepare("INSERT OR IGNORE INTO events (id, at) VALUES (?, ?)");
+      for (const id of state.events ?? []) out.events += Number(insert.run(id, at).changes);
+    }
+    if (reserveFile) {
+      const state = readJson(reserveFile) as LegacyLedger;
+      this.sql.prepare("INSERT INTO ledger_reserve (id, usdc) VALUES (1, ?)").run(decimal(state.reserveUsdc ?? "0", "reserveUsdc"));
+      const stake = this.sql.prepare("INSERT INTO ledger_stakes (seller, usdc) VALUES (?, ?)");
+      for (const [seller, usdc] of Object.entries(state.stakes ?? {})) stake.run(seller.toLowerCase(), decimal(usdc, `stake of ${seller}`));
+      const bonus = this.sql.prepare("INSERT INTO ledger_lender_bonus (receivable_id, usdc) VALUES (?, ?)");
+      for (const [id, usdc] of Object.entries(state.lenderBonus ?? {})) bonus.run(id.toLowerCase(), decimal(usdc, `lender bonus of ${id}`));
+      const entry = this.sql.prepare("INSERT OR IGNORE INTO ledger_entries (at, kind, memo, amounts) VALUES (?, ?, ?, ?)");
+      for (const e of state.entries ?? []) out.ledgerEntries += Number(entry.run(e.at, e.kind, e.memo, JSON.stringify(e.amounts)).changes);
+      this.setMeta("ledger_initialised", "1");
+    }
+    return out;
+  }
+}
+
+type LegacyJob = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };
+type LegacyLedger = {
+  reserveUsdc?: string;
+  stakes?: Record<string, string>;
+  lenderBonus?: Record<string, string>;
+  entries?: { at: number; kind: string; memo: string; amounts: Record<string, string> }[];
+};
+
+function readJson(file: string): unknown {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new Error(`legacy file ${file} cannot be imported: ${message(err)}`);
+  }
+}
+
+function decimal(v: unknown, what: string): string {
+  if (typeof v !== "string" || !/^\d+$/.test(v)) throw new Error(`legacy ${what} is not a decimal amount: ${String(v)}`);
+  return v;
+}

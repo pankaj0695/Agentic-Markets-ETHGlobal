@@ -26,6 +26,7 @@ import type { Address, Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
+import { CardDb } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
 import type { CardAppDeps } from "./server.js";
@@ -186,10 +187,24 @@ export function ledgerSeed(cfg: CardConfig): { reserveUsdc: bigint; stakes: Reco
   return { reserveUsdc: BigInt(cfg.reserveUsdc), stakes };
 }
 
-/** The reserve ledger lives next to the job store. */
+/** The legacy reserve ledger (`reserve.json`) lived next to the legacy JSON job store. */
 export function reserveFileFor(dataFile: string): string {
   if (basename(dataFile) === "reserve.json") throw new Error("CARD_DATA_FILE must not be named reserve.json: the reserve ledger uses that name beside it");
   return join(dirname(dataFile), "reserve.json");
+}
+
+/**
+ * Opens `CARD_DB_FILE`. A new, empty database imports the legacy `CARD_DATA_FILE` and its `reserve.json` once (both
+ * are left in place and never read again) and the import is logged; a corrupt or newer-schema database throws.
+ */
+export function openCardDb(cfg: CardConfig, log: Log = () => {}): CardDb {
+  const db = CardDb.open({ file: cfg.dbFile, legacy: { jobsFile: cfg.dataFile, reserveFile: reserveFileFor(cfg.dataFile) } });
+  const i = db.imported;
+  if (i) {
+    const from = [i.jobsFile, i.reserveFile].filter(Boolean).join(" and ");
+    log(`card database ${db.file}: imported ${i.jobs} jobs, ${i.events} webhook events and ${i.ledgerEntries} ledger entries from ${from} (the JSON files are no longer read)`);
+  }
+  return db;
 }
 
 /** The local merchant's catalogue, on the port the demo and the MCP server use (`MERCHANT_PORT`, default 3003). */
@@ -309,7 +324,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     for (const warning of vaultModeWarnings(cfg)) log(warning);
     log(`stake vault ${cfg.stakeVaultAddress}: operator stake, job locks and the loss cover are on chain (controller ${vaultController.prefix}, min lock ${stake.minLock})`);
   } else {
-    log("STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the JSON ledger (reserve.json)");
+    log(`STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the off-chain ledger in ${cfg.dbFile}`);
   }
 
   const stripe = liveStripe(keys);
@@ -328,13 +343,14 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   });
 
   if (judging === "deterministic") log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
+  const db = openCardDb(cfg, log);
   service = new JobService({
     config: cfg,
-    store: new JobStore(cfg.dataFile),
+    store: new JobStore(db),
     stripe,
     credit,
     // In vault mode the ledger only keeps the tip shares (reserve credit, lender bonus): nothing seeds it.
-    reserve: new ReserveLedger(reserveFileFor(cfg.dataFile), stake ? undefined : ledgerSeed(cfg)),
+    reserve: new ReserveLedger(db, stake ? undefined : ledgerSeed(cfg)),
     ...(stake ? { stake } : {}),
     worker: workerPort,
     ...(payout ? { payout } : {}),
@@ -351,7 +367,8 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     `worker ${prefixes.worker} ${worker.identity.address} (spend wallet ${spendWallet})`,
     `judge ${judging}`,
     `tip payout ${payoutFrom?.accountId ?? "off"}`,
-    `stake ${cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "JSON ledger"}`,
+    `stake ${cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "off-chain ledger"}`,
+    `database ${cfg.dbFile}`,
     `MCP ${mcpUrl}`,
   ].join(", ");
   return { app: { service, stripe, config: cfg, log }, sweepEveryMs: SWEEP_EVERY_MS, describe };

@@ -1,3 +1,7 @@
+import { copyFileSync, existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Address } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
@@ -11,6 +15,7 @@ import {
   judgeMode,
   ledgerSeed,
   logLine,
+  openCardDb,
   payoutAccount,
   reserveFileFor,
   stakeController,
@@ -37,6 +42,7 @@ const agent = (over: Partial<AgentOffer> = {}): AgentOffer => ({
 
 const config = (over: Partial<CardConfig> = {}): CardConfig => ({
   port: 4050,
+  dbFile: "data/card.db",
   dataFile: "data/card.json",
   publicUrl: "http://localhost:3000",
   corsOrigins: [],
@@ -215,6 +221,26 @@ describe("reserveFileFor / catalogUrls", () => {
   it("points the worker at the local merchant's catalogue", () => {
     expect(catalogUrls({})).toEqual(["http://localhost:3003/catalog"]);
     expect(catalogUrls({ MERCHANT_PORT: "3999" })).toEqual(["http://localhost:3999/catalog"]);
+  });
+});
+
+describe("openCardDb", () => {
+  const fixture = (name: string) => fileURLToPath(new URL(`./test/fixtures/${name}`, import.meta.url));
+
+  it("opens CARD_DB_FILE, importing the legacy CARD_DATA_FILE and its reserve.json once, and logs the import", () => {
+    const dir = mkdtempSync(join(tmpdir(), "card-live-"));
+    copyFileSync(fixture("legacy-card.json"), join(dir, "card.json"));
+    copyFileSync(fixture("legacy-reserve.json"), join(dir, "reserve.json"));
+    const lines: string[] = [];
+    const cfg = config({ dbFile: join(dir, "db", "card.db"), dataFile: join(dir, "card.json") });
+    const db = openCardDb(cfg, (l) => lines.push(l));
+    expect(db.imported).toMatchObject({ jobs: 3, events: 3, ledgerEntries: 2 });
+    expect(existsSync(join(dir, "db", "card.db"))).toBe(true);
+    expect(lines).toEqual([expect.stringMatching(/imported 3 jobs, 3 webhook events and 2 ledger entries from .*card\.json and .*reserve\.json/)]);
+    db.close();
+    lines.length = 0;
+    openCardDb(cfg, (l) => lines.push(l)).close();
+    expect(lines).toEqual([]);
   });
 });
 

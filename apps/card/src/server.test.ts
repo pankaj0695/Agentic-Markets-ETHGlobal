@@ -31,6 +31,7 @@ const SIG = "test-signature";
 function setup() {
   const config: CardConfig = {
     port: 0,
+    dbFile: ":memory:",
     dataFile: "unused.json",
     publicUrl: ORIGIN,
     corsOrigins: [ORIGIN],

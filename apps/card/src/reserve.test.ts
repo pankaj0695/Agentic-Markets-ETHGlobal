@@ -1,16 +1,19 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lossWaterfall } from "@casheth/engine";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
+import { CardDb } from "./db.js";
 import { ReserveLedger } from "./reserve.js";
 
 const seller: Address = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
 const lower = seller.toLowerCase() as Address;
 const other: Address = "0x2222222222222222222222222222222222222222";
 const receivable: Hex = "0xAA00000000000000000000000000000000000000000000000000000000000001";
-const tempFile = () => join(mkdtempSync(join(tmpdir(), "card-reserve-")), "nested", "reserve.json");
+const tempFile = () => join(mkdtempSync(join(tmpdir(), "card-reserve-")), "nested", "card.db");
+/** A fresh connection to the database file, as a restarted process would open it. */
+const reopen = (file: string) => CardDb.open({ file });
 const clock = (start = 1_800_000_000) => {
   let t = start;
   return () => t++;
@@ -115,16 +118,16 @@ describe("ReserveLedger", () => {
 
   it("remembers applied reserve credits and lender bonuses across a restart", () => {
     const file = tempFile();
-    const l = new ReserveLedger(file);
+    const l = new ReserveLedger(reopen(file));
     l.creditReserve(200_000n, "tip:job_1");
     l.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
 
-    const reopened = new ReserveLedger(file);
+    const reopened = new ReserveLedger(reopen(file));
     reopened.creditReserve(200_000n, "tip:job_1");
     reopened.accrueLenderBonus(receivable, 100_000n, "tip:job_1");
     expect(reopened.reserve()).toBe(200_000n);
     expect(reopened.lenderBonus(receivable)).toBe(100_000n);
-    expect(new ReserveLedger(file).entries()).toHaveLength(2);
+    expect(new ReserveLedger(reopen(file)).entries()).toHaveLength(2);
   });
 
   it("refuses negative amounts", () => {
@@ -145,30 +148,57 @@ describe("ReserveLedger", () => {
     expect(l.entries()[0]!.amounts.usdc).toBe("1");
   });
 
-  it("persists atomically with bigints as decimal strings, and survives a restart", () => {
+  it("persists bigints as decimal strings, and survives a restart", () => {
     const file = tempFile();
-    const l = new ReserveLedger(file, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } }, { now: clock() });
+    const db = reopen(file);
+    const l = new ReserveLedger(db, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } }, { now: clock() });
     l.accrueLenderBonus(receivable, 70_000n, "tip:job_0");
     const split = l.cover(seller, 4_000_000n, "cover:job_1");
-    expect(existsSync(`${file}.tmp`)).toBe(false);
+    expect(db.sql.prepare("SELECT usdc FROM ledger_reserve").get()).toEqual({ usdc: "4000000" });
+    expect(db.sql.prepare("SELECT seller, usdc FROM ledger_stakes").all()).toEqual([{ seller: lower, usdc: "0" }]);
+    expect(db.sql.prepare("SELECT receivable_id, usdc FROM ledger_lender_bonus").all()).toEqual([{ receivable_id: receivable.toLowerCase(), usdc: "70000" }]);
+    const entries = l.entries();
+    db.close();
 
-    const disk = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    expect(disk).toMatchObject({ reserveUsdc: "4000000", stakes: { [lower]: "0" }, lenderBonus: { [receivable.toLowerCase()]: "70000" } });
-
-    const reopened = new ReserveLedger(file, { reserveUsdc: 99n, stakes: { [seller]: 99n } });
+    const reopened = new ReserveLedger(reopen(file), { reserveUsdc: 99n, stakes: { [seller]: 99n } });
     expect(reopened.reserve()).toBe(4_000_000n);
     expect(reopened.stakeOf(seller)).toBe(0n);
     expect(reopened.lenderBonus(receivable)).toBe(70_000n);
-    expect(reopened.entries()).toEqual(l.entries());
+    expect(reopened.entries()).toEqual(entries);
     expect(reopened.cover(seller, 4_000_000n, "cover:job_1")).toEqual(split);
     expect(reopened.reserve()).toBe(4_000_000n);
   });
 
   it("keeps the seed across a restart before anything else was written", () => {
     const file = tempFile();
-    new ReserveLedger(file, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } });
-    const reopened = new ReserveLedger(file, { reserveUsdc: 1n, stakes: {} });
+    new ReserveLedger(reopen(file), { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } });
+    const reopened = new ReserveLedger(reopen(file), { reserveUsdc: 1n, stakes: {} });
     expect(reopened.reserve()).toBe(5_000_000n);
     expect(reopened.stakeOf(seller)).toBe(3_000_000n);
+  });
+
+  it("seeds a ledger that was opened before without a seed and never written (vault mode, then the ledger)", () => {
+    const file = tempFile();
+    new ReserveLedger(reopen(file));
+    expect(new ReserveLedger(reopen(file), { reserveUsdc: 5n, stakes: {} }).reserve()).toBe(5n);
+  });
+
+  it("applies a cover in one transaction: a failed entry write leaves stake and reserve unchanged", () => {
+    const db = CardDb.open();
+    const l = new ReserveLedger(db, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n } });
+    db.sql.exec("CREATE TRIGGER no_cover BEFORE INSERT ON ledger_entries WHEN NEW.kind = 'cover' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(() => l.cover(seller, 4_000_000n, "cover:job_1")).toThrow("disk full");
+    expect(l.stakeOf(seller)).toBe(3_000_000n);
+    expect(l.reserve()).toBe(5_000_000n);
+  });
+
+  it("summarises its balances", () => {
+    const l = new ReserveLedger(undefined, { reserveUsdc: 5_000_000n, stakes: { [seller]: 3_000_000n, [other]: 1n } });
+    l.accrueLenderBonus(receivable, 70_000n, "tip:job_0");
+    expect(l.balances()).toEqual({
+      reserveUsdc: "5000000",
+      stakes: { [lower]: "3000000", [other]: "1" },
+      lenderBonus: { [receivable.toLowerCase()]: "70000" },
+    });
   });
 });

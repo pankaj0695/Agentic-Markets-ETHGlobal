@@ -53,7 +53,7 @@ export type JobServiceDeps = {
   reserve: ReserveLedger;
   /**
    * Vault mode: operator stake is locked in the on-chain `StakeVault` for every financed job and the vault covers a
-   * failed one. Absent: the JSON ledger (`reserve`) and the guarantor cover it, as before.
+   * failed one. Absent: the off-chain ledger (`reserve`) and the guarantor cover it, as before.
    */
   stake?: StakePort;
   worker: WorkerPort;
