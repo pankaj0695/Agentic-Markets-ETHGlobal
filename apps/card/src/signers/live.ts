@@ -25,6 +25,12 @@ import { liveStripeReader } from "./stripeReader.js";
 
 type Source = Record<string, string | undefined>;
 
+/** An error's short form (viem's `shortMessage`, else its name): never a full message, which may name the RPC URL. */
+export function shortError(err: unknown): string {
+  const e = err as { shortMessage?: unknown; name?: unknown } | null;
+  return typeof e?.shortMessage === "string" ? e.shortMessage : typeof e?.name === "string" ? e.name : "error";
+}
+
 /** The private keys a signer env file may hold inline. */
 const INLINE_KEYS = ["ATTESTOR_KEY", "EVALUATOR_KEY", "ARBITER_KEY"] as const;
 
@@ -41,7 +47,7 @@ export function assertChainId(actual: number, expected: number): void {
 export function signerSetWarning(signer: Address, set: Address, member: boolean | Error): string | undefined {
   if (member === true) return undefined;
   // Only the error's short form: a full viem message names the RPC URL, which can carry an API key.
-  if (member instanceof Error) return `cannot check that ${signer} is in the signer set ${set}: ${(member as { shortMessage?: string }).shortMessage ?? member.name}`;
+  if (member instanceof Error) return `cannot check that ${signer} is in the signer set ${set}: ${shortError(member)}`;
   return `${signer} is not a signer of ${set}: its signatures will not count until the council adds it`;
 }
 
@@ -75,7 +81,14 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
   const account = privateKeyToAccount(cfg.key);
   const dataFile = dataFileFor(role, account.address, env, cfg.dataFile);
   const client = createPublicClient({ transport: http(cfg.rpcUrl, { timeout: RPC_TIMEOUT_MS, retryCount: 3 }) }) as PublicClient;
-  assertChainId(await client.getChainId(), stack.chainId);
+  let chainId: number;
+  try {
+    chainId = await client.getChainId();
+  } catch (err) {
+    // A full viem error names the RPC URL, which can carry an API key: only its short form is shown.
+    throw new Error(`the RPC cannot be reached: ${shortError(err)}`);
+  }
+  assertChainId(chainId, stack.chainId);
   const set = { attestor: stack.attestors, evaluator: stack.evaluators, arbiter: stack.arbiters }[role];
   const member = await client.readContract({ address: set, abi: SIGNER_SET_READ_ABI, functionName: "isSigner", args: [account.address] }).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
   const warning = signerSetWarning(account.address, set, member);

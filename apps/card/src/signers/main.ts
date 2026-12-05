@@ -9,7 +9,15 @@ if (role !== "attestor" && role !== "evaluator" && role !== "arbiter") {
 }
 const log = (line: string, fields?: Record<string, unknown>) => console.log(signerLogLine(role, line, fields));
 const env = loadSignerEnv();
-const { app, port, host } = await startSigner(role, env, log);
+let started: Awaited<ReturnType<typeof startSigner>>;
+try {
+  started = await startSigner(role, env, log);
+} catch (err) {
+  // Only the message (each start-up error is written to name no secret), never a stack or a cause.
+  console.error(signerLogLine(role, `cannot start: ${err instanceof Error ? err.message : "unknown error"}`));
+  process.exit(1);
+}
+const { app, port, host } = started;
 const server = app.listen(port, host, (error?: Error) => {
   if (error) throw error;
   log(`listening on http://${host}:${port}`);

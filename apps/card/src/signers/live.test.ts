@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertChainId, dataFileFor, loadSignerEnv, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
+import { assertChainId, dataFileFor, loadSignerEnv, startSigner, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
 
 describe("signer start-up helpers", () => {
   it("adds the .env file's values without overriding what the environment already holds", () => {
@@ -71,4 +71,22 @@ describe("signer start-up helpers", () => {
     expect(signerLogLine("attestor", "attestor decision", { code: "SIGNED", n: 1n })).toBe('[attestor] attestor decision {"code":"SIGNED","n":"1"}');
     expect(signerLogLine("arbiter", "listening")).toBe("[arbiter] listening");
   });
+
+  it("never prints the RPC URL when the RPC cannot be reached at start", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "signer-start-"));
+    const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
+    const stackFile = join(dir, "card-stack.json");
+    writeFileSync(stackFile, JSON.stringify({ chainId: 296, council: a(1), timelock: a(2), attestors: a(3), evaluators: a(4), arbiters: a(5), holdAttestor: a(6), verdictRegistry: a(7), settlementVault: a(8), stakeVaultV2: a(9) }));
+    const env = {
+      EVALUATOR_KEY: `0x${"e1".repeat(32)}`,
+      EVALUATOR_AUTH_TOKEN: "evaluator-auth-token-0123456789",
+      EVALUATOR_DATA_FILE: join(dir, "e.db"),
+      HEDERA_JSON_RPC_URL: "http://127.0.0.1:1/api-key-s3cr3t",
+      CARD_STACK_FILE: stackFile,
+    };
+    const err = await startSigner("evaluator", env, () => {}).catch((e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(Error);
+    expect(err!.message).toMatch(/RPC cannot be reached/);
+    expect(`${err!.message} ${err!.stack} ${String((err as { cause?: unknown }).cause ?? "")}`).not.toContain("s3cr3t");
+  }, 20_000);
 });
