@@ -1,0 +1,735 @@
+import { createHash } from "node:crypto";
+import { keccak256, toHex, type Address } from "viem";
+import { describe, expect, it, vi } from "vitest";
+import type { AgentOffer, CardConfig } from "./config.js";
+import { holdRef, jobCommitment } from "./credit.js";
+import { ReserveLedger } from "./reserve.js";
+import { JobError, JobService } from "./service.js";
+import { JobStore } from "./store.js";
+import { FakeCredit, FakeJudge, FakePayout, FakeStripe, FakeWorker } from "./test/fakes.js";
+
+const T0 = 1_800_000_000;
+const DAY = 86_400;
+const seller: Address = "0x1111111111111111111111111111111111111111";
+const bigSeller: Address = "0x2222222222222222222222222222222222222222";
+
+const agent: AgentOffer = {
+  id: "research-bot",
+  name: "Research Bot",
+  description: "researches things",
+  seller,
+  priceCents: 2_000,
+  maxDurationSec: 3_600,
+  criteria: { minChars: 40, minSources: 1, mustInclude: ["hedera"] },
+  operatorToken: "operator-token-0123456789abcdef",
+  stakeUsdc: "0",
+};
+const bigAgent: AgentOffer = { ...agent, id: "big-bot", name: "Big Bot", seller: bigSeller, priceCents: 10_000 };
+
+const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
+const BAD = "too short";
+const BRIEF = "Summarise USDC payments on Hedera";
+
+function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: FakeJudge } = {}) {
+  let t = T0;
+  const clock = {
+    now: () => t,
+    advance: (s: number) => {
+      t += s;
+    },
+  };
+  const config: CardConfig = {
+    port: 0,
+    dataFile: "unused.json",
+    publicUrl: "https://app.test",
+    corsOrigins: [],
+    reserveUsdc: "0",
+    agents: [agent, bigAgent],
+  };
+  const store = new JobStore();
+  const stripe = new FakeStripe();
+  const credit = new FakeCredit();
+  const reserve = new ReserveLedger(
+    undefined,
+    { reserveUsdc: o.reserve ?? 50_000_000n, stakes: { [seller]: o.stake ?? 3_000_000n } },
+    { now: clock.now },
+  );
+  const worker = new FakeWorker();
+  const payout = new FakePayout();
+  let seq = 0;
+  const randomBytes = (n: number) => Buffer.alloc(n, ++seq);
+  const audits: { type: string; jobId: string; at: number; fields: Record<string, unknown> }[] = [];
+  const service = new JobService({
+    config,
+    store,
+    stripe,
+    credit,
+    reserve,
+    worker,
+    ...(o.payout === false ? {} : { payout }),
+    ...(o.judge ? { judge: o.judge } : {}),
+    now: clock.now,
+    randomBytes,
+    audit: (e) => audits.push(e),
+  });
+  return { clock, config, store, stripe, credit, reserve, worker, payout, service, audits };
+}
+type H = ReturnType<typeof setup>;
+
+/** Creates a job and places a matching hold on it; by default the hold lasts a week. */
+async function hire(
+  h: H,
+  o: { agentId?: string; maxTipCents?: number; fingerprint?: string; captureBefore?: number; amountCents?: number } = {},
+) {
+  const a = o.agentId === "big-bot" ? bigAgent : agent;
+  const maxTipCents = o.maxTipCents ?? 600;
+  const created = await h.service.createJob({ agentId: a.id, brief: BRIEF, maxTipCents });
+  const event = h.stripe.placeHold(created.jobId, {
+    amountCents: o.amountCents ?? a.priceCents + maxTipCents,
+    captureBefore: o.captureBefore ?? T0 + 7 * DAY,
+    fingerprint: o.fingerprint ?? "fp_card_1",
+  });
+  if (event.type !== "hold_placed") throw new Error("expected a hold_placed event");
+  await h.service.onCardEvent(event);
+  return { ...created, event, pi: event.paymentIntentId };
+}
+
+const job = (h: H, id: string) => {
+  const j = h.store.get(id);
+  if (!j) throw new Error(`no job ${id}`);
+  return j;
+};
+const events = (h: H, id: string) => job(h, id).history.map((e) => e.event);
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+async function expectJobError(p: Promise<unknown>, code: string, status: number) {
+  const err = await p.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(err).toBeInstanceOf(JobError);
+  expect(err).toMatchObject({ code, status });
+}
+
+describe("createJob", () => {
+  it("stores a requested job with only the token's hash and opens a checkout for price plus max tip", async () => {
+    const h = setup();
+    const spy = vi.spyOn(h.stripe, "createCheckout");
+    const out = await h.service.createJob({ agentId: "research-bot", brief: `  ${BRIEF}  `, maxTipCents: 600 });
+
+    expect(out.jobId).toMatch(/^job_[0-9a-f]{16}$/);
+    expect(out.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(out.checkoutUrl).toBe(`https://checkout.test/cs_1?job=${out.jobId}`);
+    expect(spy).toHaveBeenCalledWith({
+      jobId: out.jobId,
+      amountCents: 2_600,
+      description: expect.any(String),
+      successUrl: `https://app.test/hire/${out.jobId}?token=${out.token}`,
+      cancelUrl: `https://app.test/hire?cancelled=${out.jobId}`,
+    });
+
+    const j = job(h, out.jobId);
+    expect(j).toMatchObject({
+      id: out.jobId,
+      agentId: "research-bot",
+      seller,
+      brief: BRIEF,
+      criteria: agent.criteria,
+      priceCents: 2_000,
+      maxTipCents: 600,
+      state: "requested",
+      tokenHash: sha256(out.token),
+      createdAt: T0,
+      checkoutSessionId: "cs_1",
+    });
+    expect(JSON.stringify(j)).not.toContain(out.token);
+  });
+
+  it("refuses an unknown agent, a bad brief and bad tips", async () => {
+    const h = setup();
+    const ok = { agentId: "research-bot", brief: BRIEF, maxTipCents: 0 };
+    await expectJobError(h.service.createJob({ ...ok, agentId: "nobody" }), "UNKNOWN_AGENT", 404);
+    await expectJobError(h.service.createJob({ ...ok, brief: "   short   " }), "BAD_BRIEF", 400);
+    await expectJobError(h.service.createJob({ ...ok, brief: "x".repeat(2_001) }), "BAD_BRIEF", 400);
+    await expectJobError(h.service.createJob({ ...ok, maxTipCents: 601 }), "TIP_TOO_HIGH", 400);
+    await expectJobError(h.service.createJob({ ...ok, maxTipCents: -1 }), "NEGATIVE_TIP", 400);
+    await expectJobError(h.service.createJob({ ...ok, maxTipCents: 1.5 }), "BAD_TIP", 400);
+    expect(h.store.list()).toEqual([]);
+    expect((await h.service.createJob({ ...ok, brief: "x".repeat(2_000), maxTipCents: 600 })).jobId).toMatch(/^job_/);
+  });
+});
+
+describe("checkToken and view", () => {
+  it("checkToken is true only for the job's own token", async () => {
+    const h = setup();
+    const a = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    const b = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    expect(h.service.checkToken(a.jobId, a.token)).toBe(true);
+    expect(h.service.checkToken(a.jobId, b.token)).toBe(false);
+    expect(h.service.checkToken(a.jobId, "")).toBe(false);
+    expect(h.service.checkToken(a.jobId, sha256(a.token))).toBe(false);
+    expect(h.service.checkToken("job_unknown", a.token)).toBe(false);
+  });
+
+  it("view throws NOT_FOUND for an unknown job", () => {
+    const h = setup();
+    expect(() => h.service.view("job_unknown")).toThrow(JobError);
+    try {
+      h.service.view("job_unknown");
+    } catch (e) {
+      expect(e).toMatchObject({ code: "NOT_FOUND", status: 404 });
+    }
+  });
+});
+
+describe("hold_placed", () => {
+  it("records the hold, finances the price against it and starts the worker", async () => {
+    const h = setup();
+    const financeSpy = vi.spyOn(h.credit, "finance");
+    const { jobId, pi } = await hire(h);
+
+    const j = job(h, jobId);
+    expect(j).toMatchObject({
+      state: "financed",
+      paymentIntentId: pi,
+      cardFingerprint: "fp_card_1",
+      captureBefore: T0 + 7 * DAY,
+      deadline: T0 + 3_600,
+      acceptBy: T0 + 3_600 + DAY,
+      fundedUsdc: "8000000",
+    });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed"]);
+    expect(financeSpy).toHaveBeenCalledWith({
+      jobId,
+      agentId: "research-bot",
+      seller,
+      amountUsdc: 20_000_000n,
+      dueDate: BigInt(T0 + 7 * DAY),
+      buyerRef: holdRef(pi),
+      detailsCommitment: jobCommitment(j),
+    });
+    const r = [...h.credit.receivables.values()][0]!;
+    expect(j.receivableId).toBe(r.receivableId);
+    expect(j.financeTx).toBe(r.txHash);
+    expect(h.worker.started.map((s) => [s.id, s.state, s.receivableId])).toEqual([[jobId, "financed", r.receivableId]]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("requires_capture");
+  });
+
+  it("ignores an unknown job and a job that is no longer requested", async () => {
+    const h = setup();
+    const financeSpy = vi.spyOn(h.credit, "finance");
+    const stray = h.stripe.placeHold("job_unknown", { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    await h.service.onCardEvent(stray);
+    const { jobId, pi } = await hire(h);
+    await h.service.onCardEvent({ id: "evt_again", type: "hold_placed", paymentIntentId: pi, jobId });
+    expect(financeSpy).toHaveBeenCalledTimes(1);
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed"]);
+  });
+
+  it("a hold for the wrong amount is cancelled and the job is cancelled", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h, { amountCents: 2_500 });
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "HOLD_AMOUNT_MISMATCH" });
+    expect(events(h, jobId)).toEqual(["created", "holdFailed"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(h.credit.calls).toEqual([]);
+    expect(h.worker.started).toEqual([]);
+  });
+
+  it("refuses a fourth open job on the same card", async () => {
+    const h = setup();
+    for (let i = 0; i < 3; i++) expect(job(h, (await hire(h, { maxTipCents: 0 })).jobId).state).toBe("financed");
+    const { jobId, pi } = await hire(h, { maxTipCents: 0 });
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "TOO_MANY_OPEN_JOBS" });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "limitsExceeded"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(3);
+    // another card is not affected
+    expect(job(h, (await hire(h, { maxTipCents: 0, fingerprint: "fp_card_2" })).jobId).state).toBe("financed");
+  });
+
+  it("refuses a job that would take the card's open exposure over the limit", async () => {
+    const h = setup();
+    expect(job(h, (await hire(h, { agentId: "big-bot", maxTipCents: 3_000 })).jobId).state).toBe("financed");
+    const { jobId, pi } = await hire(h, { agentId: "big-bot", maxTipCents: 3_000 });
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "EXPOSURE_EXCEEDED" });
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    // 13,000 open + 2,600 new is within 20,000
+    expect(job(h, (await hire(h)).jobId).state).toBe("financed");
+  });
+
+  it("refuses a hold that ends too soon after the deadline and acceptance window", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h, { captureBefore: T0 + 3_600 + DAY + 21_599 });
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "HOLD_TOO_SHORT" });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "limitsExceeded"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(h.credit.calls).toEqual([]);
+    expect(job(h, (await hire(h, { captureBefore: T0 + 3_600 + DAY + 21_600 })).jobId).state).toBe("financed");
+  });
+
+  it("credit declined: the hold is released, the job is terminal and nothing is owed", async () => {
+    const h = setup();
+    h.credit.decline = ["BUYER_LIMIT"];
+    const { jobId, pi } = await hire(h);
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "released", failure: "CREDIT_DECLINED" });
+    expect(j.receivableId).toBeUndefined();
+    expect(j.cover).toBeUndefined();
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financingFailed", "released"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(h.credit.calls.map((c) => c.method)).toEqual(["finance"]);
+    expect(h.worker.started).toEqual([]);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    expect(h.credit.calls.map((c) => c.method)).toEqual(["finance"]);
+  });
+
+  it("any other finance error fails the job with FINANCE_ERROR", async () => {
+    const h = setup();
+    vi.spyOn(h.credit, "finance").mockRejectedValueOnce(new Error("NO_ELIGIBLE_LIQUIDITY"));
+    const { jobId } = await hire(h);
+    expect(job(h, jobId)).toMatchObject({ state: "released", failure: "FINANCE_ERROR" });
+  });
+
+  it("a worker that fails to start is logged and recorded, not thrown", async () => {
+    const h = setup();
+    h.worker.fail = new Error("budget refused");
+    const { jobId } = await hire(h);
+    await vi.waitFor(() => expect(job(h, jobId).history.some((e) => e.event === "error" && e.detail?.includes("budget refused"))).toBe(true));
+    expect(job(h, jobId).state).toBe("financed");
+  });
+});
+
+describe("onCardEvent", () => {
+  it("handles a duplicate webhook event once", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const event = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    const getHold = vi.spyOn(h.stripe, "getHold");
+    await Promise.all([h.service.onCardEvent(event), h.service.onCardEvent(event)]);
+    await h.service.onCardEvent(event);
+    expect(getHold).toHaveBeenCalledTimes(1);
+    expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(1);
+    expect(h.store.seenEvent(event.id)).toBe(true);
+  });
+
+  it("does not mark an event seen when its handling fails, so a redelivery is processed", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const event = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    vi.spyOn(h.stripe, "getHold").mockRejectedValueOnce(new Error("stripe down"));
+    await expect(h.service.onCardEvent(event)).rejects.toThrow("stripe down");
+    expect(h.store.seenEvent(event.id)).toBe(false);
+    expect(job(h, created.jobId).state).toBe("requested");
+    await h.service.onCardEvent(event);
+    expect(h.store.seenEvent(event.id)).toBe(true);
+    expect(job(h, created.jobId).state).toBe("financed");
+  });
+
+  it("ignored events do nothing", async () => {
+    const h = setup();
+    await h.service.onCardEvent({ id: "evt_x", type: "ignored" });
+    expect(h.store.seenEvent("evt_x")).toBe(false);
+  });
+
+  it("dispute_opened marks the job disputed and audits it, without a state change", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h);
+    await h.service.onCardEvent({ id: "evt_d", type: "dispute_opened", paymentIntentId: pi });
+    expect(job(h, jobId)).toMatchObject({ state: "financed", disputed: true });
+    expect(h.service.view(jobId).disputed).toBe(true);
+    expect(h.audits.filter((a) => a.type === "dispute_opened")).toEqual([
+      { type: "dispute_opened", jobId, at: T0, fields: { paymentIntentId: pi } },
+    ]);
+  });
+});
+
+describe("deliver, accept and the capture path", () => {
+  const cases = [
+    { name: "rating 5", rating: 5 as number | null, captured: 2_600, tip: { operator: 480, lenders: 60, reserve: 60 } },
+    { name: "rating 4", rating: 4, captured: 2_300, tip: { operator: 240, lenders: 30, reserve: 30 } },
+    { name: "rating 3", rating: 3, captured: 2_000, tip: { operator: 0, lenders: 0, reserve: 0 } },
+    { name: "acceptance by timeout", rating: null, captured: 2_000, tip: { operator: 0, lenders: 0, reserve: 0 } },
+  ];
+
+  it.each(cases)("happy path, $name: captures, repays the lenders first, then splits the tip", async (c) => {
+    const h = setup();
+    const repaySpy = vi.spyOn(h.credit, "repay");
+    const { jobId, pi } = await hire(h);
+    const receivableId = job(h, jobId).receivableId!;
+
+    h.clock.advance(600);
+    const delivered = await h.service.deliver(jobId, GOOD);
+    expect(delivered.state).toBe("passed");
+    expect(delivered.deliverable).toEqual({ text: GOOD, hash: keccak256(toHex(GOOD)), deliveredAt: T0 + 600 });
+    expect(delivered.evaluation?.verdict).toBe("pass");
+
+    if (c.rating === null) {
+      h.clock.advance(3_000 + DAY); // exactly acceptBy: still the customer's to decide
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("passed");
+      h.clock.advance(1);
+      await h.service.sweep();
+    } else {
+      expect((await h.service.accept(jobId, c.rating)).state).toBe("settled");
+    }
+
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "settled", rating: c.rating, capturedCents: c.captured, tip: c.tip });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "delivered", "evaluatedPass", "accepted", "captured", "repaid"]);
+    expect(h.stripe.holds.get(pi)).toMatchObject({ status: "captured", capturedCents: c.captured });
+    expect(repaySpy.mock.calls).toEqual([[receivableId, 20_000_000n, "1"]]);
+    expect(j.repayTx).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(h.credit.receivables.get(receivableId)!.repaidUsdc).toBe(20_000_000n);
+
+    const operatorUsdc = BigInt(c.tip.operator) * 10_000n;
+    expect(h.payout.transfers).toEqual(c.tip.operator > 0 ? [{ to: seller, usdc: operatorUsdc, memo: `c2e-tip:${jobId}`, txId: expect.any(String) }] : []);
+    expect(j.tipTx).toBe(h.payout.transfers[0]?.txId);
+    expect(h.reserve.reserve()).toBe(50_000_000n + BigInt(c.tip.reserve) * 10_000n);
+    expect(h.reserve.lenderBonus(receivableId)).toBe(BigInt(c.tip.lenders) * 10_000n);
+    expect(h.reserve.stakeOf(seller)).toBe(3_000_000n);
+  });
+
+  it("deliver needs a financed job, and accept a passed job with a valid rating", async () => {
+    const h = setup();
+    await expectJobError(h.service.deliver("job_unknown", GOOD), "NOT_FOUND", 404);
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    await expectJobError(h.service.deliver(created.jobId, GOOD), "BAD_STATE", 409);
+    const { jobId } = await hire(h);
+    await expectJobError(h.service.accept(jobId, 5), "BAD_STATE", 409);
+    await h.service.deliver(jobId, GOOD);
+    await expectJobError(h.service.deliver(jobId, GOOD), "BAD_STATE", 409);
+    for (const bad of [0, 6, 4.5, Number.NaN]) await expectJobError(h.service.accept(jobId, bad), "BAD_RATING", 400);
+    expect(job(h, jobId).state).toBe("passed");
+  });
+
+  it("a delivery after the deadline fails the job with DEADLINE_PASSED", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    h.clock.advance(3_601);
+    await expectJobError(h.service.deliver(jobId, GOOD), "DEADLINE_PASSED", 409);
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "DEADLINE_PASSED" });
+    expect(job(h, jobId).deliverable).toBeUndefined();
+  });
+
+  it("an evaluator error leaves the job delivered; sweep re-runs the evaluation", async () => {
+    const judge = new FakeJudge();
+    const h = setup({ judge });
+    const { jobId } = await hire(h);
+    vi.spyOn(judge, "judge").mockRejectedValueOnce(new Error("judge unavailable"));
+    await expect(h.service.deliver(jobId, GOOD)).rejects.toThrow("judge unavailable");
+    expect(job(h, jobId).state).toBe("delivered");
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "passed", evaluation: { verdict: "pass", judge: { pass: true } } });
+  });
+
+  it("evaluator fail: the hold is released and the lenders are covered from stake, then reserve", async () => {
+    const h = setup({ stake: 3_000_000n, reserve: 50_000_000n });
+    h.credit.feeUsdc = 500_000n;
+    const repaySpy = vi.spyOn(h.credit, "repay");
+    const { jobId, pi } = await hire(h);
+    const receivableId = job(h, jobId).receivableId!;
+
+    const out = await h.service.deliver(jobId, BAD);
+    expect(out.state).toBe("covered");
+    const j = job(h, jobId);
+    expect(j).toMatchObject({
+      failure: "EVALUATION_FAILED",
+      evaluation: { verdict: "fail" },
+      cover: { owedUsdc: "8500000", fromStake: "3000000", fromReserve: "5500000", lenderLoss: "0", repayTx: expect.stringMatching(/^0x/) },
+    });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "delivered", "evaluatedFail", "released", "covered"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(h.reserve.stakeOf(seller)).toBe(0n);
+    expect(h.reserve.reserve()).toBe(44_500_000n);
+    expect(repaySpy.mock.calls).toEqual([[receivableId, 8_500_000n, "cover"]]);
+    expect(await h.credit.owed(receivableId)).toBe(0n);
+    expect(h.payout.transfers).toEqual([]);
+  });
+
+  it("lender loss when stake and reserve are too small", async () => {
+    const h = setup({ stake: 1_000_000n, reserve: 2_000_000n });
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId)).toMatchObject({
+      state: "covered",
+      cover: { owedUsdc: "8000000", fromStake: "1000000", fromReserve: "2000000", lenderLoss: "5000000" },
+    });
+    expect(h.reserve.stakeOf(seller)).toBe(0n);
+    expect(h.reserve.reserve()).toBe(0n);
+    expect(await h.credit.owed(job(h, jobId).receivableId!)).toBe(5_000_000n);
+  });
+
+  it("nothing in stake or reserve: covered with the whole loss on the lenders and no repayment", async () => {
+    const h = setup({ stake: 0n, reserve: 0n });
+    const repaySpy = vi.spyOn(h.credit, "repay");
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { lenderLoss: "8000000" } });
+    expect(job(h, jobId).cover?.repayTx).toBeUndefined();
+    expect(repaySpy).not.toHaveBeenCalled();
+  });
+
+  it("capture succeeds but repay fails: sweep settles without a second capture", async () => {
+    const h = setup();
+    const capture = vi.spyOn(h.stripe, "capture");
+    const repay = vi.spyOn(h.credit, "repay").mockRejectedValueOnce(new Error("hedera timeout"));
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    const out = await h.service.accept(jobId, 5);
+    expect(out.state).toBe("captured");
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("hedera timeout") });
+    expect(h.payout.transfers).toEqual([]);
+
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "settled", capturedCents: 2_600 });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(repay).toHaveBeenCalledTimes(2);
+    expect(h.credit.receivables.get(job(h, jobId).receivableId!)!.repaidUsdc).toBe(20_000_000n);
+    expect(h.payout.transfers).toHaveLength(1);
+    await h.service.sweep();
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(repay).toHaveBeenCalledTimes(2);
+  });
+
+  it("a capture failure leaves the job accepted; sweep retries with the same idempotency key", async () => {
+    const h = setup();
+    const capture = vi.spyOn(h.stripe, "capture").mockRejectedValueOnce(new Error("stripe 500"));
+    const { jobId, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    expect((await h.service.accept(jobId, 4)).state).toBe("accepted");
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "settled", capturedCents: 2_300 });
+    expect(capture.mock.calls).toEqual([
+      [pi, 2_300, `capture:${jobId}`],
+      [pi, 2_300, `capture:${jobId}`],
+    ]);
+  });
+
+  it("two concurrent accept calls capture once", async () => {
+    const h = setup();
+    const capture = vi.spyOn(h.stripe, "capture");
+    const repay = vi.spyOn(h.credit, "repay");
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    const results = await Promise.allSettled([h.service.accept(jobId, 5), h.service.accept(jobId, 4)]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ code: "BAD_STATE", status: 409 });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(repay).toHaveBeenCalledTimes(1);
+    expect(job(h, jobId)).toMatchObject({ state: "settled", rating: 5, capturedCents: 2_600 });
+    expect(h.payout.transfers).toHaveLength(1);
+  });
+
+  it("a tip payout failure is recorded, does not undo settlement and is not retried", async () => {
+    const h = setup();
+    h.payout.fail = new Error("payout account empty");
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    expect((await h.service.accept(jobId, 5)).state).toBe("settled");
+    const j = job(h, jobId);
+    expect(j.tip).toEqual({ operator: 480, lenders: 60, reserve: 60 });
+    expect(j.tipTx).toBeUndefined();
+    expect(j.history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("payout account empty") });
+    expect(h.reserve.reserve()).toBe(50_600_000n);
+    h.payout.fail = undefined;
+    await h.service.sweep();
+    expect(h.payout.transfers).toEqual([]);
+  });
+
+  it("without a payout port the operator's share is not paid; reserve and lender bonus still accrue", async () => {
+    const h = setup({ payout: false });
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId)).toMatchObject({ state: "settled", tip: { operator: 480, lenders: 60, reserve: 60 } });
+    expect(job(h, jobId).tipTx).toBeUndefined();
+    expect(h.reserve.reserve()).toBe(50_600_000n);
+    expect(h.reserve.lenderBonus(job(h, jobId).receivableId!)).toBe(600_000n);
+  });
+
+  it("a crash in the tip step is resumed by sweep, crediting the reserve and paying the operator once", async () => {
+    const h = setup();
+    const credit = vi.spyOn(h.reserve, "accrueLenderBonus").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    expect((await h.service.accept(jobId, 5)).state).toBe("settled");
+    expect(job(h, jobId).tip).toBeUndefined();
+    await h.service.sweep();
+    await h.service.sweep();
+    expect(job(h, jobId).tip).toEqual({ operator: 480, lenders: 60, reserve: 60 });
+    expect(credit).toHaveBeenCalledTimes(2);
+    expect(h.reserve.reserve()).toBe(50_600_000n);
+    expect(h.reserve.lenderBonus(job(h, jobId).receivableId!)).toBe(600_000n);
+    expect(h.payout.transfers).toHaveLength(1);
+  });
+});
+
+describe("hold lost, sweep and view", () => {
+  it("hold_canceled on a financed job fails it and covers the lenders", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h);
+    h.stripe.holds.get(pi)!.status = "canceled"; // Stripe released the hold on its own
+    await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST", cover: { owedUsdc: "8000000", fromStake: "3000000" } });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "holdLost", "released", "covered"]);
+    await expectJobError(h.service.deliver(jobId, GOOD), "BAD_STATE", 409);
+  });
+
+  it("a hold_canceled that arrives while financing is in flight waits for it, then fails and covers the job", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const placed = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    if (placed.type !== "hold_placed") throw new Error("expected hold_placed");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const realFinance = h.credit.finance.bind(h.credit);
+    vi.spyOn(h.credit, "finance").mockImplementationOnce(async (i) => {
+      await gate;
+      return realFinance(i);
+    });
+    const first = h.service.onCardEvent(placed);
+    await vi.waitFor(() => expect(job(h, created.jobId).state).toBe("held"));
+    h.stripe.holds.get(placed.paymentIntentId)!.status = "canceled";
+    const second = h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: placed.paymentIntentId, jobId: created.jobId });
+    release();
+    await Promise.all([first, second]);
+    expect(events(h, created.jobId)).toEqual(["created", "holdConfirmed", "financed", "holdLost", "released", "covered"]);
+    expect(job(h, created.jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST", fundedUsdc: "8000000", cover: { owedUsdc: "8000000" } });
+  });
+
+  it("a hold_canceled that arrives while the hold is being read is applied once the hold_placed handling finishes", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const placed = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    if (placed.type !== "hold_placed") throw new Error("expected hold_placed");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const realGetHold = h.stripe.getHold.bind(h.stripe);
+    const getHold = vi.spyOn(h.stripe, "getHold").mockImplementationOnce(async (pi) => {
+      const hold = await realGetHold(pi);
+      await gate;
+      return hold;
+    });
+    const first = h.service.onCardEvent(placed);
+    await vi.waitFor(() => expect(getHold).toHaveBeenCalled());
+    h.stripe.holds.get(placed.paymentIntentId)!.status = "canceled";
+    const second = h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: placed.paymentIntentId, jobId: created.jobId });
+    release();
+    await Promise.all([first, second]);
+    expect(job(h, created.jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST" });
+  });
+
+  it("hold_canceled is ignored for a job that is not holding funds, or for another payment intent", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    await h.service.onCardEvent({ id: "evt_other", type: "hold_canceled", paymentIntentId: "pi_other", jobId });
+    expect(job(h, jobId).state).toBe("financed");
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 3);
+    const { pi } = { pi: job(h, jobId).paymentIntentId! };
+    await h.service.onCardEvent({ id: "evt_late", type: "hold_canceled", paymentIntentId: pi, jobId });
+    expect(job(h, jobId).state).toBe("settled");
+  });
+
+  it("the deadline sweep fails a financed job that never delivered and covers it", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h);
+    h.clock.advance(3_600);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "DEADLINE_PASSED", cover: { fromStake: "3000000", fromReserve: "5000000" } });
+    expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed", "deadlinePassed", "released", "covered"]);
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+  });
+
+  it("sweep retries the cancel for a job stuck in failed, and the cover for one stuck in released", async () => {
+    const h = setup();
+    const cancel = vi.spyOn(h.stripe, "cancel").mockRejectedValueOnce(new Error("stripe down"));
+    const owed = vi.spyOn(h.credit, "owed");
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId).state).toBe("failed");
+    owed.mockRejectedValueOnce(new Error("mirror node down"));
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("covered");
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(h.reserve.entries().filter((e) => e.kind === "cover")).toHaveLength(1);
+  });
+
+  it("sweep cancels the hold of a job whose financing failed and whose cancel failed", async () => {
+    const h = setup();
+    h.credit.decline = ["NO_LENDER_FUNDS"];
+    vi.spyOn(h.stripe, "cancel").mockRejectedValueOnce(new Error("stripe down"));
+    const { jobId, pi } = await hire(h);
+    expect(job(h, jobId)).toMatchObject({ state: "failed", failure: "CREDIT_DECLINED" });
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("released");
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+  });
+
+  it("sweep finances a job left in held by a crash", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    const j = job(h, jobId);
+    // the record a crash between storing the hold and financing it leaves behind
+    h.store.put({ ...j, state: "held", receivableId: undefined, fundedUsdc: undefined, financeTx: undefined, history: j.history.slice(0, 2) });
+    h.worker.started.length = 0;
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "financed", receivableId: j.receivableId, fundedUsdc: "8000000" });
+    expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
+  });
+
+  it("one job's error does not stop the sweep", async () => {
+    const h = setup();
+    const a = await hire(h);
+    const b = await hire(h, { fingerprint: "fp_card_2" });
+    h.clock.advance(3_601);
+    const owed = vi.spyOn(h.credit, "owed").mockRejectedValueOnce(new Error("boom"));
+    await h.service.sweep();
+    expect([job(h, a.jobId).state, job(h, b.jobId).state].sort()).toEqual(["covered", "released"]);
+    expect(owed).toHaveBeenCalledTimes(2);
+  });
+
+  it("view hides the deliverable before passed and never exposes secret fields", async () => {
+    const judge = new FakeJudge();
+    const h = setup({ judge });
+    const { jobId, token, pi } = await hire(h);
+    vi.spyOn(judge, "judge").mockRejectedValueOnce(new Error("judge unavailable"));
+    await h.service.deliver(jobId, GOOD).catch(() => undefined);
+
+    const delivered = h.service.view(jobId);
+    expect(delivered.state).toBe("delivered");
+    expect(delivered.deliverable).toBeUndefined();
+    expect(JSON.stringify(delivered)).not.toContain("Hedera stablecoin");
+
+    await h.service.sweep();
+    const passed = h.service.view(jobId);
+    expect(passed.deliverable).toEqual({ text: GOOD });
+    expect(passed.evaluation).toEqual({ verdict: "pass", checks: expect.any(Array) });
+    expect(passed.history.every((e) => Object.keys(e).sort().join() === "at,event")).toBe(true);
+    await h.service.accept(jobId, 5);
+
+    const settled = h.service.view(jobId);
+    expect(settled).toMatchObject({ id: jobId, agentId: "research-bot", state: "settled", priceCents: 2_000, maxTipCents: 600, capturedCents: 2_600, rating: 5 });
+    expect(settled.deliverable).toEqual({ text: GOOD });
+    const j = job(h, jobId);
+    const json = JSON.stringify(settled);
+    for (const secret of [token, j.tokenHash, pi, "fp_card_1", agent.operatorToken, j.receivableId!, "judge"]) expect(json).not.toContain(secret);
+    expect(Object.keys(settled)).not.toEqual(expect.arrayContaining(["tokenHash"]));
+    for (const k of ["tokenHash", "cardFingerprint", "paymentIntentId", "seller", "brief", "cover", "tip", "repayTx"]) expect(settled).not.toHaveProperty(k);
+
+    const h2 = setup();
+    const failed = await hire(h2);
+    await h2.service.deliver(failed.jobId, BAD);
+    expect(h2.service.view(failed.jobId).deliverable).toBeUndefined();
+  });
+});

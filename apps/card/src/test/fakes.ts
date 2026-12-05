@@ -4,6 +4,8 @@ import { computeReceivableId } from "@casheth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
+import type { PayoutPort, WorkerPort } from "../service.js";
+import type { Job } from "../store.js";
 import type { CardEvent, HoldDetails, StripePort } from "../stripe.js";
 
 export type FakeHold = {
@@ -150,5 +152,29 @@ export class FakeJudge implements JudgePort {
     this.calls++;
     this.inputs.push(i);
     return this.result;
+  }
+}
+
+/** Records the jobs it was asked to start; rejects with `fail` when set. Delivery is left to the test. */
+export class FakeWorker implements WorkerPort {
+  readonly started: Job[] = [];
+  fail: Error | undefined;
+
+  async start(job: Job): Promise<void> {
+    this.started.push(structuredClone(job));
+    if (this.fail) throw this.fail;
+  }
+}
+
+/** Records every transfer; rejects with `fail` when set. */
+export class FakePayout implements PayoutPort {
+  readonly transfers: { to: Address; usdc: bigint; memo: string; txId: string }[] = [];
+  fail: Error | undefined;
+
+  async transfer(to: Address, usdc: bigint, memo: string): Promise<{ txId: string }> {
+    if (this.fail) throw this.fail;
+    const txId = `0.0.9999@${1_800_000_000 + this.transfers.length}.000000000`;
+    this.transfers.push({ to, usdc, memo, txId });
+    return { txId };
   }
 }

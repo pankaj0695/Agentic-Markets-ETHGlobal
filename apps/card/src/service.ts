@@ -1,0 +1,510 @@
+/**
+ * `JobService`: the card job orchestration. Every state change goes through the engine's `nextJobState`, is appended
+ * to `job.history` and is persisted before the next external call, so a crash leaves a record `sweep` can resume.
+ * All work on one job runs through an in-process per-job queue.
+ */
+import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  captureAmount,
+  centsToUsdc,
+  checkCustomerLimits,
+  checkHoldWindow,
+  checkJobTerms,
+  isJobTerminal,
+  nextJobState,
+  splitTip,
+  type JobEvent,
+  type JobState,
+} from "@casheth/engine";
+import { keccak256, toHex, type Address } from "viem";
+import type { AgentOffer, CardConfig } from "./config.js";
+import { CreditDeclined, holdRef, jobCommitment, type CreditPort } from "./credit.js";
+import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
+import type { ReserveLedger } from "./reserve.js";
+import type { Job, JobStore } from "./store.js";
+import type { CardEvent, StripePort } from "./stripe.js";
+
+export interface WorkerPort {
+  start(job: Job): Promise<void>;
+}
+
+export interface PayoutPort {
+  transfer(to: Address, usdc: bigint, memo: string): Promise<{ txId: string }>;
+}
+
+export class JobError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string = code,
+  ) {
+    super(message);
+    this.name = "JobError";
+  }
+}
+
+export type JobServiceDeps = {
+  config: CardConfig;
+  store: JobStore;
+  stripe: StripePort;
+  credit: CreditPort;
+  reserve: ReserveLedger;
+  worker: WorkerPort;
+  payout?: PayoutPort;
+  judge?: JudgePort;
+  now(): number;
+  randomBytes(n: number): Buffer;
+  audit?(event: { type: string; jobId: string; at: number; fields: Record<string, unknown> }): void;
+  log?(line: string, fields?: Record<string, unknown>): void;
+};
+
+/** What the customer may see: no token hash, card fingerprint, payment intent or seller secrets. */
+export type PublicJob = {
+  id: string;
+  agentId: string;
+  state: Job["state"];
+  priceCents: number;
+  maxTipCents: number;
+  createdAt: number;
+  deadline?: number;
+  acceptBy?: number;
+  evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean; detail: string }[] };
+  rating?: number | null;
+  capturedCents?: number;
+  failure?: string;
+  disputed?: boolean;
+  history: { event: string; at: number }[];
+  deliverable?: { text: string };
+};
+
+const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
+const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed"]);
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
+
+export class JobService {
+  /** The tail of each key's queue: a job id, or `event:<id>` for a webhook event. */
+  private readonly queues = new Map<string, Promise<void>>();
+
+  constructor(private readonly d: JobServiceDeps) {}
+
+  async createJob(i: { agentId: string; brief: string; maxTipCents: number }): Promise<{ jobId: string; token: string; checkoutUrl: string }> {
+    const agent = this.d.config.agents.find((a) => a.id === i.agentId);
+    if (!agent) throw new JobError("UNKNOWN_AGENT", 404, `unknown agent ${i.agentId}`);
+    const brief = typeof i.brief === "string" ? i.brief.trim() : "";
+    if (brief.length < 10 || brief.length > 2_000) throw new JobError("BAD_BRIEF", 400, "brief must be 10..2000 characters");
+    if (!Number.isSafeInteger(i.maxTipCents)) throw new JobError("BAD_TIP", 400, "maxTipCents must be an integer");
+    const terms = checkJobTerms({ priceCents: BigInt(agent.priceCents), maxTipCents: BigInt(i.maxTipCents) });
+    if (!terms.ok) throw new JobError(terms.code, 400, `job terms refused: ${terms.code}`);
+
+    const id = `job_${this.d.randomBytes(8).toString("hex")}`;
+    const token = this.d.randomBytes(32).toString("hex");
+    const now = this.d.now();
+    const job: Job = {
+      id,
+      agentId: agent.id,
+      seller: agent.seller,
+      brief,
+      criteria: agent.criteria,
+      priceCents: agent.priceCents,
+      maxTipCents: i.maxTipCents,
+      state: "requested",
+      tokenHash: sha256(token).toString("hex"),
+      createdAt: now,
+      history: [{ at: now, event: "created" }],
+    };
+    this.d.store.put(job);
+    const base = this.d.config.publicUrl.replace(/\/+$/, "");
+    const checkout = await this.d.stripe.createCheckout({
+      jobId: id,
+      amountCents: agent.priceCents + i.maxTipCents,
+      description: `${agent.name} job ${id}`,
+      successUrl: `${base}/hire/${id}?token=${token}`,
+      cancelUrl: `${base}/hire?cancelled=${id}`,
+    });
+    job.checkoutSessionId = checkout.sessionId;
+    this.d.store.put(job);
+    return { jobId: id, token, checkoutUrl: checkout.url };
+  }
+
+  /** Handles a verified webhook event once: the event is marked seen only after its handling succeeded. */
+  async onCardEvent(event: CardEvent): Promise<void> {
+    if (event.type === "ignored") return;
+    const financed = await this.serial(`event:${event.id}`, async () => {
+      if (this.d.store.seenEvent(event.id)) return undefined;
+      const out = await this.handle(event);
+      this.d.store.markEvent(event.id);
+      return out;
+    });
+    if (financed) this.startWorker(financed);
+  }
+
+  /** The agent's delivery: stored, evaluated, then passed or failed (an evaluator error propagates; sweep retries). */
+  async deliver(jobId: string, text: string): Promise<Job> {
+    return this.serial(jobId, async () => {
+      const job = this.load(jobId);
+      if (job.state !== "financed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not financed`);
+      const now = this.d.now();
+      if (now > job.deadline!) {
+        await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
+        throw new JobError("DEADLINE_PASSED", 409, "the job's deadline has passed");
+      }
+      this.advance(job, "delivered", { deliverable: { text, hash: keccak256(toHex(text)), deliveredAt: now } });
+      await this.evaluateDelivery(job);
+      return job;
+    });
+  }
+
+  /** The customer accepts a passed job (rating 1..5, or null for no tip); the hold is then captured. */
+  async accept(jobId: string, rating: number | null): Promise<Job> {
+    if (rating !== null && !(Number.isInteger(rating) && rating >= 1 && rating <= 5)) {
+      throw new JobError("BAD_RATING", 400, "rating must be null or an integer 1..5");
+    }
+    return this.serial(jobId, async () => {
+      const job = this.load(jobId);
+      if (job.state !== "passed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
+      this.advance(job, "accepted", { rating });
+      await this.capturePath(job);
+      return job;
+    });
+  }
+
+  /** Resumes every job a crash, an outage or the clock left mid-way. One job's error does not stop the sweep. */
+  async sweep(): Promise<void> {
+    for (const listed of this.d.store.list()) {
+      const tipPending = listed.state === "settled" && !listed.tip;
+      if (!tipPending && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
+      try {
+        const financed = await this.serial(listed.id, () => this.resume(listed.id));
+        if (financed) this.startWorker(financed);
+      } catch (err) {
+        this.d.log?.("card sweep: job failed", { jobId: listed.id, error: errorMessage(err) });
+      }
+    }
+  }
+
+  view(jobId: string): PublicJob {
+    const j = this.d.store.get(jobId);
+    if (!j) throw new JobError("NOT_FOUND", 404, `no job ${jobId}`);
+    const out: PublicJob = {
+      id: j.id,
+      agentId: j.agentId,
+      state: j.state,
+      priceCents: j.priceCents,
+      maxTipCents: j.maxTipCents,
+      createdAt: j.createdAt,
+      history: j.history.map((e) => ({ event: e.event, at: e.at })),
+    };
+    if (j.deadline !== undefined) out.deadline = j.deadline;
+    if (j.acceptBy !== undefined) out.acceptBy = j.acceptBy;
+    if (j.evaluation) out.evaluation = { verdict: j.evaluation.verdict, checks: j.evaluation.checks };
+    if (j.rating !== undefined) out.rating = j.rating;
+    if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
+    if (j.failure !== undefined) out.failure = j.failure;
+    if (j.disputed !== undefined) out.disputed = j.disputed;
+    if (j.deliverable && SHOWS_DELIVERABLE.has(j.state)) out.deliverable = { text: j.deliverable.text };
+    return out;
+  }
+
+  /** Constant-time comparison of `sha256(token)` with the stored hash. */
+  checkToken(jobId: string, token: string): boolean {
+    const stored = this.d.store.get(jobId)?.tokenHash;
+    if (typeof token !== "string" || !stored || !/^[0-9a-f]{64}$/.test(stored)) return false;
+    return timingSafeEqual(sha256(token), Buffer.from(stored, "hex"));
+  }
+
+  // --- webhook handling (each runs inside the job's queue) ---
+
+  /** Returns the job when it was just financed, so the caller starts the worker outside the job's queue. */
+  private async handle(event: Exclude<CardEvent, { type: "ignored" }>): Promise<Job | undefined> {
+    if (event.type === "hold_placed") {
+      const jobId = event.jobId;
+      if (!jobId) return undefined;
+      return this.serial(jobId, () => this.onHoldPlaced(jobId, event.paymentIntentId));
+    }
+    // By job id when the event has one: inside the job's queue an in-flight hold_placed has stored the payment intent.
+    const jobId = (event.type === "hold_canceled" ? event.jobId : undefined) ?? this.d.store.byPaymentIntent(event.paymentIntentId)?.id;
+    if (!jobId) return undefined;
+    await this.serial(jobId, async () => {
+      const job = this.d.store.get(jobId);
+      if (!job || job.paymentIntentId !== event.paymentIntentId) return;
+      if (event.type === "hold_canceled") {
+        if (HOLD_LOSABLE.has(job.state)) await this.fail(job, "holdLost", "HOLD_LOST");
+        return;
+      }
+      job.disputed = true;
+      this.d.store.put(job);
+      this.d.audit?.({ type: "dispute_opened", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
+    });
+    return undefined;
+  }
+
+  private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<Job | undefined> {
+    const job = this.d.store.get(jobId);
+    if (!job || job.state !== "requested") return undefined;
+    const agent = this.agentOf(job);
+    const hold = await this.d.stripe.getHold(paymentIntentId);
+    const total = job.priceCents + job.maxTipCents;
+    if (hold.amountCapturableCents !== total) return this.refuse(job, paymentIntentId, ["holdFailed"], "HOLD_AMOUNT_MISMATCH");
+
+    // No await from here until the job is stored as held: the limits see every other job's committed state.
+    const open = this.d.store.openByFingerprint(hold.cardFingerprint);
+    const limits = checkCustomerLimits({
+      openJobs: open.length,
+      openExposureCents: open.reduce((sum, j) => sum + BigInt(j.priceCents + j.maxTipCents), 0n),
+      newExposureCents: BigInt(total),
+    });
+    if (!limits.ok) return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], limits.code);
+    const now = this.d.now();
+    const deadline = now + agent.maxDurationSec;
+    const window = checkHoldWindow({ now: BigInt(now), deadline: BigInt(deadline), captureBefore: BigInt(hold.captureBefore) });
+    if (!window.ok) return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], window.code);
+
+    this.advance(job, "holdConfirmed", {
+      paymentIntentId,
+      cardFingerprint: hold.cardFingerprint,
+      captureBefore: hold.captureBefore,
+      deadline,
+      acceptBy: Number(window.acceptBy),
+    });
+    return this.finance(job);
+  }
+
+  /** Frees the customer's funds first: if the cancel fails the job stays requested and the redelivered event retries. */
+  private async refuse(job: Job, paymentIntentId: string, events: JobEvent[], failure: string): Promise<undefined> {
+    await this.d.stripe.cancel(paymentIntentId, `cancel:${job.id}`);
+    this.advance(job, events, { paymentIntentId, failure });
+    return undefined;
+  }
+
+  private async finance(job: Job): Promise<Job | undefined> {
+    const pi = job.paymentIntentId!;
+    let funded: Awaited<ReturnType<CreditPort["finance"]>>;
+    try {
+      funded = await this.d.credit.finance({
+        jobId: job.id,
+        agentId: job.agentId,
+        seller: job.seller,
+        amountUsdc: centsToUsdc(BigInt(job.priceCents)),
+        dueDate: BigInt(job.captureBefore!),
+        buyerRef: holdRef(pi),
+        detailsCommitment: jobCommitment(job),
+      });
+    } catch (err) {
+      const failure = err instanceof CreditDeclined ? "CREDIT_DECLINED" : "FINANCE_ERROR";
+      this.d.log?.("card job financing failed", { jobId: job.id, failure, error: errorMessage(err) });
+      await this.fail(job, "financingFailed", failure, errorMessage(err));
+      return undefined;
+    }
+    this.advance(job, "financed", { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
+    return job;
+  }
+
+  /** The worker runs outside the job's queue (it delivers through `deliver`); a rejection is recorded, not thrown. */
+  private startWorker(job: Job): void {
+    let started: Promise<void>;
+    try {
+      started = this.d.worker.start(structuredClone(job));
+    } catch (err) {
+      started = Promise.reject(err);
+    }
+    started
+      .catch((err: unknown) =>
+        this.serial(job.id, async () => {
+          const current = this.d.store.get(job.id);
+          if (current) this.recordError(current, "worker start", err);
+        }),
+      )
+      .catch((err: unknown) => this.d.log?.("card job: worker error not recorded", { jobId: job.id, error: errorMessage(err) }));
+  }
+
+  private async evaluateDelivery(job: Job): Promise<void> {
+    let evaluation: Evaluation;
+    try {
+      evaluation = await evaluate({ brief: job.brief, criteria: job.criteria, deliverable: job.deliverable!.text, judge: this.d.judge });
+    } catch (err) {
+      this.recordError(job, "evaluation", err);
+      throw err;
+    }
+    if (evaluation.verdict === "pass") {
+      this.advance(job, "evaluatedPass", { evaluation });
+      return;
+    }
+    job.evaluation = evaluation;
+    await this.fail(job, "evaluatedFail", "EVALUATION_FAILED");
+  }
+
+  // --- money paths (resumable; a failure is recorded in history and left for sweep) ---
+
+  /** accepted -> capture (idempotency key) -> captured -> repay the price, once -> settled -> tip. */
+  private async capturePath(job: Job): Promise<void> {
+    try {
+      if (job.state === "accepted") {
+        const amount = captureAmount({
+          priceCents: BigInt(job.priceCents),
+          maxTipCents: BigInt(job.maxTipCents),
+          verdict: job.evaluation!.verdict,
+          rating: job.rating ?? null,
+        });
+        const { capturedCents } = await this.d.stripe.capture(job.paymentIntentId!, Number(amount), `capture:${job.id}`);
+        this.advance(job, "captured", { capturedCents });
+      }
+      if (job.state === "captured") {
+        const repayTx = job.repayTx ?? (await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1")).txHash;
+        this.advance(job, "repaid", { repayTx });
+      }
+    } catch (err) {
+      this.recordError(job, "capture path", err);
+      return;
+    }
+    await this.tipStep(job);
+  }
+
+  /**
+   * Reserve and lender shares first (once per memo, so a retry is harmless), then `tip` is stored, which marks the
+   * step done. The operator payout is not idempotent, so it is attempted only in the run that stored `tip`: at most once.
+   */
+  private async tipStep(job: Job): Promise<void> {
+    if (job.state !== "settled" || job.tip) return;
+    let split: ReturnType<typeof splitTip>;
+    try {
+      split = splitTip(BigInt(Math.max(0, job.capturedCents! - job.priceCents)));
+      if (split.reserve > 0n) this.d.reserve.creditReserve(centsToUsdc(split.reserve), `tip:${job.id}`);
+      if (split.lenders > 0n) this.d.reserve.accrueLenderBonus(job.receivableId!, centsToUsdc(split.lenders), `tip:${job.id}`);
+      job.tip = { operator: Number(split.operator), lenders: Number(split.lenders), reserve: Number(split.reserve) };
+      this.d.store.put(job);
+    } catch (err) {
+      this.recordError(job, "tip", err);
+      return;
+    }
+    if (split.operator === 0n || !this.d.payout) return;
+    try {
+      job.tipTx = (await this.d.payout.transfer(job.seller, centsToUsdc(split.operator), `c2e-tip:${job.id}`)).txId;
+      this.d.store.put(job);
+    } catch (err) {
+      this.recordError(job, "tip payout", err);
+    }
+  }
+
+  private async fail(job: Job, event: JobEvent, failure: string, detail?: string): Promise<void> {
+    this.advance(job, event, { failure }, detail);
+    await this.failurePath(job);
+  }
+
+  /** failed -> cancel the hold -> released -> (if financed) cover the lenders from stake then reserve -> covered. */
+  private async failurePath(job: Job): Promise<void> {
+    try {
+      if (job.state === "failed") {
+        if (job.paymentIntentId) await this.d.stripe.cancel(job.paymentIntentId, `cancel:${job.id}`);
+        this.advance(job, "released");
+      }
+      if (job.state !== "released" || !job.receivableId) return;
+      if (!job.cover) {
+        const owed = await this.d.credit.owed(job.receivableId);
+        const split = this.d.reserve.cover(job.seller, owed, `cover:${job.id}`);
+        job.cover = {
+          owedUsdc: owed.toString(),
+          fromStake: split.fromStake.toString(),
+          fromReserve: split.fromReserve.toString(),
+          lenderLoss: split.lenderLoss.toString(),
+        };
+        this.d.store.put(job);
+      }
+      const pay = BigInt(job.cover.fromStake) + BigInt(job.cover.fromReserve);
+      if (pay > 0n && !job.cover.repayTx) {
+        job.cover.repayTx = (await this.d.credit.repay(job.receivableId, pay, "cover")).txHash;
+      }
+      this.advance(job, "covered");
+    } catch (err) {
+      this.recordError(job, "failure path", err);
+    }
+  }
+
+  // --- sweep ---
+
+  private async resume(jobId: string): Promise<Job | undefined> {
+    const job = this.d.store.get(jobId);
+    if (!job) return undefined;
+    switch (job.state) {
+      case "held":
+        return this.finance(job);
+      case "financed":
+        if (this.d.now() > job.deadline!) await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
+        return undefined;
+      case "delivered":
+        await this.evaluateDelivery(job);
+        return undefined;
+      case "passed":
+        if (this.d.now() > job.acceptBy!) {
+          this.advance(job, "accepted", { rating: null });
+          await this.capturePath(job);
+        }
+        return undefined;
+      case "accepted":
+      case "captured":
+        await this.capturePath(job);
+        return undefined;
+      case "settled":
+        await this.tipStep(job);
+        return undefined;
+      case "failed":
+      case "released":
+        await this.failurePath(job);
+        return undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  // --- plumbing ---
+
+  /** Runs `fn` after everything already queued under `key`; a failure does not block the queue. */
+  private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(key) ?? Promise.resolve()).then(fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(key, tail);
+    void tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key);
+    });
+    return run;
+  }
+
+  /** Applies `events` through the engine, appends them to history, persists, then audits. */
+  private advance(job: Job, events: JobEvent | JobEvent[], patch: Partial<Job> = {}, detail?: string): void {
+    const at = this.d.now();
+    const hops: { event: JobEvent; from: JobState; to: JobState }[] = [];
+    let state = job.state;
+    for (const event of Array.isArray(events) ? events : [events]) {
+      const from = state;
+      state = nextJobState(from, event);
+      hops.push({ event, from, to: state });
+    }
+    Object.assign(job, patch);
+    job.state = state;
+    hops.forEach((h, i) => job.history.push({ at, event: h.event, ...(detail && i === hops.length - 1 ? { detail } : {}) }));
+    this.d.store.put(job);
+    for (const h of hops) this.d.audit?.({ type: h.event, jobId: job.id, at, fields: { from: h.from, to: h.to } });
+  }
+
+  private recordError(job: Job, stage: string, err: unknown): void {
+    const message = errorMessage(err);
+    job.history.push({ at: this.d.now(), event: "error", detail: `${stage}: ${message}` });
+    this.d.store.put(job);
+    this.d.log?.(`card job ${stage} failed`, { jobId: job.id, error: message });
+  }
+
+  private load(jobId: string): Job {
+    const job = this.d.store.get(jobId);
+    if (!job) throw new JobError("NOT_FOUND", 404, `no job ${jobId}`);
+    return job;
+  }
+
+  private agentOf(job: Job): AgentOffer {
+    const agent = this.d.config.agents.find((a) => a.id === job.agentId);
+    if (!agent) throw new Error(`job ${job.id}: agent ${job.agentId} is no longer in the catalogue`);
+    return agent;
+  }
+}
