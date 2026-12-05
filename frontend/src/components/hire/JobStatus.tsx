@@ -58,6 +58,21 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   // Bumped when an accept resolves, so a poll that began earlier cannot overwrite the newer job.
   const generation = useRef(0);
 
+  // A token from the checkout return URL is saved for reloads, then taken out of the address bar (history, screen
+  // shares). If it cannot be saved it stays in the address, so a reload still works.
+  useEffect(() => {
+    if (!tokenProp) return;
+    try {
+      sessionStorage.setItem(`hire:${jobId}`, JSON.stringify({ jobId, token: tokenProp }));
+    } catch {
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("token")) return;
+    url.searchParams.delete("token");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [jobId, tokenProp]);
+
   // sessionStorage is not available while rendering on the server, so the fallback is read after mount.
   useEffect(() => {
     if (tokenProp) return;

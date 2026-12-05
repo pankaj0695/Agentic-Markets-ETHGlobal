@@ -56,6 +56,40 @@ describe("JobStatus", () => {
     expect(d.get).toHaveBeenCalledWith("job_1", "stored");
   });
 
+  it("saves a token from the address to sessionStorage, then removes it from the address bar", async () => {
+    window.history.replaceState(null, "", "/hire/job_1?token=tok&ref=mail#top");
+    const replace = vi.spyOn(window.history, "replaceState");
+    const d = deps(base);
+    const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={d} />);
+    expect(await screen.findByText("Agent is working")).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem("hire:job_1")!)).toEqual({ jobId: "job_1", token: "tok" });
+    expect(window.location.pathname).toBe("/hire/job_1");
+    expect(window.location.search).toBe("?ref=mail");
+    expect(window.location.hash).toBe("#top");
+    expect(replace).toHaveBeenCalledTimes(1);
+    unmount();
+    replace.mockRestore();
+
+    // A reload has no token in the address: the saved one is used.
+    const again = deps(base);
+    render(<JobStatus jobId="job_1" deps={again} />);
+    expect(await screen.findByText("Agent is working")).toBeInTheDocument();
+    expect(again.get).toHaveBeenCalledWith("job_1", "tok");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("keeps the token in the address when it cannot be saved, so a reload still works", async () => {
+    window.history.replaceState(null, "", "/hire/job_1?token=tok");
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage disabled");
+    });
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(base)} />);
+    expect(await screen.findByText("Agent is working")).toBeInTheDocument();
+    expect(window.location.search).toBe("?token=tok");
+    setItem.mockRestore();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("renders a financed job with steps in a polite live region", async () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps(base)} />);
     const live = await screen.findByText("Agent is working");
