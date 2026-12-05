@@ -5,7 +5,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
-import { CoverEventMissing, MAX_LOCKS_PER_OPERATOR, NothingToPay, VaultReverted, type CoverSplit, type StakePort } from "../stake.js";
+import { CoverEventMissing, MAX_LOCKS_PER_OPERATOR, NothingToPay, VaultReverted, type CoverOutcome, type CoverSplit, type StakePort } from "../stake.js";
 import type { Job } from "../store.js";
 import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
 
@@ -177,7 +177,7 @@ export class FakeCredit implements CreditPort {
   }
 }
 
-type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "preview";
+type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "coverOutcome" | "preview";
 type StakeLock = { operator: Address; amount: bigint };
 
 /**
@@ -186,8 +186,9 @@ type StakeLock = { operator: Address; amount: bigint };
  * enough free stake (else it reverts); a cover needs a lock and takes the operator's whole stake first, then the
  * reserve up to `maxReservePerCover` per receivable and `maxDebtPerOperator` of debt, pays the lenders (in
  * `FakeCredit`, not through `credit.repay`) and records the reserve's part as debt; a bond repays debt first. Port
- * rules: an existing lock is success, no lock is a successful release, and a cover replayed after its response was
- * lost returns the recorded `Covered` split.
+ * rules: an existing lock is success, no lock is a successful release, a cover hands its hash to `onSigned` before it
+ * is broadcast, and a cover with no hash on record returns the last visible `Covered` split when nothing is owed or the
+ * lock was emptied. Switches model a lagging chain view, lost responses, broadcasts that never land and reverts.
  */
 export class FakeStake implements StakePort {
   minLock = 1_000_000n;
@@ -198,13 +199,22 @@ export class FakeStake implements StakePort {
   readonly debts = new Map<string, bigint>();
   readonly locks = new Map<string, StakeLock>();
   readonly reserveUsed = new Map<string, bigint>();
-  /** The last `Covered` event per receivable. */
-  readonly covered = new Map<string, CoverSplit & { txHash: Hex }>();
+  /** The last `Covered` event per receivable (`visible` once the chain view and the mirror show it). */
+  readonly covered = new Map<string, CoverSplit & { txHash: Hex; visible: boolean }>();
+  /** Every mined cover transaction by hash. */
+  readonly receipts = new Map<string, { status: "success" | "reverted"; split?: CoverSplit & { txHash: Hex }; reason?: string; visible: boolean }>();
   readonly calls: { method: StakeMethod; args: unknown[] }[] = [];
   /** The next this many calls of a method throw a generic error before doing anything (an outage). */
   readonly errors: Partial<Record<StakeMethod, number>> = {};
   /** The next this many `cover` calls run on chain, then throw: the response was lost or the process stopped. */
   coverLostResponse = 0;
+  /** While set, mined covers (receipts and `Covered` events) are not visible yet and the receipt wait times out. */
+  coverLag = false;
+  /** The next this many `cover` calls are signed (`onSigned` runs) but the broadcast fails: nothing is mined. */
+  coverNeverMined = 0;
+  /** The next this many `cover` calls are mined reverted with `revertReason`. */
+  revertCover = 0;
+  revertReason = "ROUTER_FAILED";
   private txs = 0;
 
   constructor(private readonly credit: FakeCredit) {}
@@ -251,15 +261,21 @@ export class FakeStake implements StakePort {
     const r = this.credit.receivables.get(receivableId);
     const free = this.stakeOf(operator) - this.lockedOf(operator);
     const refused =
-      amountUsdc < this.minLock ||
-      !r ||
-      this.credit.due(receivableId) === 0n ||
-      r.seller.toLowerCase() !== operator.toLowerCase() ||
-      this.debtOf(operator) > 0n ||
-      this.openLocks(operator).length >= MAX_LOCKS_PER_OPERATOR ||
-      amountUsdc > free;
+      amountUsdc < this.minLock
+        ? `LOCK_TOO_SMALL(${amountUsdc}, ${this.minLock})`
+        : !r || this.credit.due(receivableId) === 0n
+          ? "NOT_FINANCED()"
+          : r.seller.toLowerCase() !== operator.toLowerCase()
+            ? "NOT_SELLER()"
+            : this.debtOf(operator) > 0n
+              ? `HAS_DEBT(${this.debtOf(operator)})`
+              : this.openLocks(operator).length >= MAX_LOCKS_PER_OPERATOR
+                ? "TOO_MANY_LOCKS()"
+                : amountUsdc > free
+                  ? `INSUFFICIENT_FREE_STAKE(${amountUsdc}, ${free})`
+                  : undefined;
     const txHash = this.tx();
-    if (refused) throw new VaultReverted("lock", txHash);
+    if (refused) throw new VaultReverted("lock", txHash, refused);
     this.locks.set(id, { operator, amount: amountUsdc });
     return { txHash };
   }
@@ -275,7 +291,7 @@ export class FakeStake implements StakePort {
     return this.waterfall(receivableId);
   }
 
-  async cover(receivableId: Hex) {
+  async cover(receivableId: Hex, o: { onSigned?(txHash: Hex): void | Promise<void>; since?: number } = {}) {
     this.enter("cover", [receivableId]);
     const id = receivableId.toLowerCase();
     const l = this.locks.get(id);
@@ -283,10 +299,22 @@ export class FakeStake implements StakePort {
     const now = this.waterfall(receivableId);
     const prior = this.covered.get(id);
     if (now.owed === 0n || l.amount === 0n) {
-      if (prior) return { ...prior };
+      if (prior?.visible) return { owed: prior.owed, fromStake: prior.fromStake, fromReserve: prior.fromReserve, lenderLoss: prior.lenderLoss, txHash: prior.txHash };
       if (now.owed === 0n) throw new CoverEventMissing(receivableId);
     }
     if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
+    const txHash = this.tx();
+    await o.onSigned?.(txHash);
+    if (this.coverNeverMined > 0) {
+      this.coverNeverMined--;
+      throw new Error("cover: relay 502, the transaction was not broadcast");
+    }
+    if (this.revertCover > 0) {
+      this.revertCover--;
+      this.receipts.set(txHash, { status: "reverted", reason: this.revertReason, visible: !this.coverLag });
+      if (this.coverLag) throw new Error("cover: receipt wait timed out");
+      throw new VaultReverted("cover", txHash, this.revertReason);
+    }
 
     const op = l.operator.toLowerCase();
     this.stakes.set(op, this.stakeOf(l.operator) - now.fromStake);
@@ -296,13 +324,31 @@ export class FakeStake implements StakePort {
     l.amount = 0n;
     this.fitToStake(l.operator);
     this.credit.payLenders(receivableId, now.fromStake + now.fromReserve);
-    const out = { ...now, txHash: this.tx() };
-    this.covered.set(id, out);
+    const out = { ...now, txHash };
+    const visible = !this.coverLag;
+    this.covered.set(id, { ...out, visible });
+    this.receipts.set(txHash, { status: "success", split: out, visible });
+    if (this.coverLag) throw new Error("cover: receipt wait timed out");
     if (this.coverLostResponse > 0) {
       this.coverLostResponse--;
       throw new Error("cover: response lost");
     }
     return { ...out };
+  }
+
+  async coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome> {
+    this.enter("coverOutcome", [receivableId, txHash]);
+    const r = this.receipts.get(txHash);
+    if (!r || !r.visible) return { status: "pending" };
+    if (r.status === "reverted") return r.reason ? { status: "reverted", reason: r.reason } : { status: "reverted" };
+    return { status: "success", split: { ...r.split! } };
+  }
+
+  /** The chain view catches up: every mined cover becomes visible. */
+  reveal(): void {
+    this.coverLag = false;
+    for (const r of this.receipts.values()) r.visible = true;
+    for (const c of this.covered.values()) c.visible = true;
   }
 
   private waterfall(receivableId: Hex): CoverSplit {

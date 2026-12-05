@@ -1286,7 +1286,10 @@ describe("vault mode (a StakePort is wired)", () => {
       const j = job(h, jobId);
       expect(j.state).toBe("financed");
       expect(j.stakeLock).toEqual({ amountUsdc: "8000000", tx: expect.stringMatching(/^0x[0-9a-f]{64}$/) });
-      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "stake_locked", "financed"]);
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "funded", "stake_locked", "financed"]);
+      expect(h.audits.filter((a) => a.type === "funded")).toEqual([
+        { type: "funded", jobId, at: T0, fields: { receivableId: j.receivableId, fundedUsdc: "8000000", txHash: j.financeTx } },
+      ]);
       expect(stakeCalls(h, "lock").map((c) => c.args)).toEqual([[j.receivableId, seller, 8_000_000n]]);
       expect(h.stake.locks.get(j.receivableId!.toLowerCase())).toEqual({ operator: seller, amount: 8_000_000n });
       expect(h.audits.filter((a) => a.type === "stake_locked")).toEqual([
@@ -1329,10 +1332,10 @@ describe("vault mode (a StakePort is wired)", () => {
       expect(h.credit.calls.filter((c) => c.method === "repay")).toEqual([]);
     });
 
-    it("a lock the vault refuses after funding unwinds the job: hold cancelled, the guarantor repays the advance, the worker never runs", async () => {
+    it("a lock the vault refuses after funding (reverted, no lock on chain) unwinds the job: hold cancelled, the guarantor repays the advance, the worker never runs", async () => {
       const h = vault();
       const ledgerCover = vi.spyOn(h.reserve, "cover");
-      vi.spyOn(h.stake, "lock").mockRejectedValueOnce(new VaultReverted("lock", keccak256(toHex("reverted-lock"))));
+      vi.spyOn(h.stake, "lock").mockRejectedValueOnce(new VaultReverted("lock", keccak256(toHex("reverted-lock")), "INSUFFICIENT_FREE_STAKE(8000000, 7000000)"));
       const { jobId, pi } = await hire(h);
       const j = job(h, jobId);
       const receivableId = j.receivableId!;
@@ -1343,8 +1346,9 @@ describe("vault mode (a StakePort is wired)", () => {
         cover: { owedUsdc: "8000000", fromStake: "0", fromReserve: "0", lenderLoss: "0", fromGuarantor: "8000000", repayTx: expect.stringMatching(/^0x/) },
       });
       expect(j.stakeLock).toBeUndefined();
-      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financingFailed", "released", "covered"]);
-      expect(j.history[2]!.detail).toContain("StakeVault.lock reverted");
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "funded", "financingFailed", "released", "covered"]);
+      expect(j.history[3]!.detail).toContain("StakeVault.lock reverted");
+      expect(j.history[3]!.detail).toContain("INSUFFICIENT_FREE_STAKE(8000000, 7000000)");
       expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
       expect(h.credit.calls.filter((c) => c.method === "repay").map((c) => c.args)).toEqual([[receivableId, 8_000_000n, "unwind"]]);
       expect(h.credit.due(receivableId)).toBe(0n);
@@ -1373,34 +1377,79 @@ describe("vault mode (a StakePort is wired)", () => {
       expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
     });
 
-    it("a lock that landed with its response lost is found on the retry: recorded from the chain, no second lock", async () => {
+    it("a lock that landed with its receipt lost is read back at once and adopted: financed, no second lock", async () => {
       const h = vault();
       const real = h.stake.lock.bind(h.stake);
       vi.spyOn(h.stake, "lock").mockImplementationOnce(async (...args) => {
         await real(...args);
-        throw new Error("lock: response lost");
+        throw new Error("lock: receipt wait timed out");
       });
       const { jobId } = await hire(h);
-      expect(job(h, jobId).state).toBe("held");
-      await h.restart().sweep();
       const j = job(h, jobId);
       expect(j).toMatchObject({ state: "financed", stakeLock: { amountUsdc: "8000000" } });
       expect(j.stakeLock!.tx).toBeUndefined();
+      expect(stakeCalls(h, "lock")).toHaveLength(1);
       expect(h.stake.lockedOf(seller)).toBe(8_000_000n);
+      expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
     });
 
-    it("a held job with a funded receivable but no lock at its deadline fails and is covered through a lock found on chain", async () => {
-      const h = vault(3_000_000n);
+    it("a lock that reverted because a lock already exists (an earlier send landed) adopts that lock: financed, not refused", async () => {
+      const h = vault();
       const real = h.stake.lock.bind(h.stake);
       vi.spyOn(h.stake, "lock").mockImplementationOnce(async (...args) => {
-        await real(...args);
-        throw new Error("lock: response lost");
+        await real(...args); // the earlier send, its receipt never seen
+        throw new VaultReverted("lock", keccak256(toHex("second-lock")), `LOCK_EXISTS(${args[0]})`);
       });
+      const { jobId, pi } = await hire(h);
+      expect(job(h, jobId)).toMatchObject({ state: "financed", stakeLock: { amountUsdc: "8000000" } });
+      expect(job(h, jobId).failure).toBeUndefined();
+      expect(h.stripe.holds.get(pi)!.status).toBe("requires_capture");
+      expect(h.credit.calls.filter((c) => c.method === "repay")).toEqual([]);
+    });
+
+    it("a LOCK_EXISTS revert whose lock the read does not show yet is not a refusal: the job stays held for the sweep", async () => {
+      const h = vault();
+      vi.spyOn(h.stake, "lock").mockRejectedValueOnce(new VaultReverted("lock", keccak256(toHex("second-lock")), "LOCK_EXISTS(0x01)"));
+      const { jobId, pi } = await hire(h);
+      expect(job(h, jobId)).toMatchObject({ state: "held" });
+      expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("LOCK_EXISTS") });
+      expect(h.stripe.holds.get(pi)!.status).toBe("requires_capture");
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("financed");
+    });
+
+    it("adopts an on-chain lock only when it is the job's operator's", async () => {
+      const h = vault();
+      const other: Address = "0x3333333333333333333333333333333333333333";
+      vi.spyOn(h.stake, "lockOf").mockResolvedValueOnce({ operator: other, amount: 8_000_000n });
       const { jobId } = await hire(h);
+      expect(job(h, jobId).state).toBe("held");
+      expect(job(h, jobId).stakeLock).toBeUndefined();
+      expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining(other) });
+    });
+
+    it("a funded job still held without a lock at its deadline fails with STAKE_LOCK_UNCONFIRMED and is unwound by the guarantor", async () => {
+      const h = vault();
+      h.stake.errors.lock = 99;
+      const { jobId, pi } = await hire(h);
+      expect(job(h, jobId).state).toBe("held");
       h.clock.advance(3_601);
       await h.service.sweep();
-      expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "FINANCE_UNCONFIRMED", stakeLock: { amountUsdc: "3000000" }, cover: { fromStake: "3000000", fromReserve: "5000000" } });
-      expect(h.credit.calls.filter((c) => c.method === "repay")).toEqual([]);
+      const j = job(h, jobId);
+      expect(j).toMatchObject({ state: "covered", failure: "STAKE_LOCK_UNCONFIRMED", cover: { fromGuarantor: "8000000", lenderLoss: "0" } });
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(h.credit.calls.filter((c) => c.method === "repay").map((c) => c.args[2])).toEqual(["unwind"]);
+      expect(h.audits.filter((a) => a.type === "finance_unconfirmed")).toEqual([]);
+    });
+
+    it("a funded job still held without a lock whose hold is lost is unwound by the guarantor (HOLD_LOST)", async () => {
+      const h = vault();
+      h.stake.errors.lock = 99;
+      const { jobId, pi } = await hire(h);
+      h.stripe.holds.get(pi)!.status = "canceled";
+      await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+      expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST", cover: { fromGuarantor: "8000000" } });
+      expect(stakeCalls(h, "cover")).toEqual([]);
     });
   });
 
@@ -1416,7 +1465,7 @@ describe("vault mode (a StakePort is wired)", () => {
       const j = job(h, jobId);
       const coverTx = h.stake.covered.get(receivableId.toLowerCase())!.txHash;
       expect(j.cover).toEqual({ owedUsdc: "8500000", fromStake: "3000000", fromReserve: "5500000", lenderLoss: "0", repayTx: coverTx });
-      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "stake_locked", "financed", "delivered", "evaluatedFail", "released", "covered"]);
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "funded", "stake_locked", "financed", "delivered", "evaluatedFail", "released", "covered"]);
       expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
       expect(h.credit.calls.map((c) => c.method)).toEqual(["finance"]);
       expect(ledgerCover).not.toHaveBeenCalled();
@@ -1448,15 +1497,19 @@ describe("vault mode (a StakePort is wired)", () => {
       expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("cover: response lost") });
       const onChain = h.stake.covered.get(receivableId.toLowerCase())!;
 
+      expect(job(h, jobId).coverPending).toEqual({ txHash: onChain.txHash, signedAt: T0 });
+
       await h.restart().sweep();
       const j = job(h, jobId);
       expect(j).toMatchObject({ state: "covered", cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "5000000", lenderLoss: "0", repayTx: onChain.txHash } });
+      expect(j.coverPending).toBeUndefined();
       expect(events(h, jobId).filter((e) => e === "covered")).toHaveLength(1);
-      expect(stakeCalls(h, "cover")).toHaveLength(2);
+      expect(stakeCalls(h, "cover")).toHaveLength(1);
+      expect(stakeCalls(h, "coverOutcome").map((c) => c.args)).toEqual([[receivableId, onChain.txHash]]);
       expect(h.stake.reserve).toBe(45_000_000n);
       expect(h.stake.debtOf(seller)).toBe(5_000_000n);
       await h.service.sweep();
-      expect(stakeCalls(h, "cover")).toHaveLength(2);
+      expect(stakeCalls(h, "cover")).toHaveLength(1);
     });
 
     it("nothing to pay (stake and reserve empty): covered with the whole loss on the lenders, one cover_unfunded audit", async () => {
@@ -1503,7 +1556,7 @@ describe("vault mode (a StakePort is wired)", () => {
       await h.service.deliver(jobId, GOOD);
       expect((await h.service.accept(jobId, 5)).state).toBe("settled");
       const j = job(h, jobId);
-      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "stake_locked", "financed", "delivered", "evaluatedPass", "accepted", "captured", "stake_released", "repaid"]);
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "funded", "stake_locked", "financed", "delivered", "evaluatedPass", "accepted", "captured", "stake_released", "repaid"]);
       expect(j.stakeLock).toMatchObject({ amountUsdc: "8000000", releaseTx: expect.stringMatching(/^0x[0-9a-f]{64}$/) });
       expect(stakeCalls(h, "release").map((c) => c.args)).toEqual([[receivableId]]);
       expect(h.stake.locks.has(receivableId.toLowerCase())).toBe(false);
@@ -1561,5 +1614,122 @@ describe("vault mode (a StakePort is wired)", () => {
     const view = h.service.view(jobId);
     expect(view).not.toHaveProperty("stakeLock");
     expect(view).not.toHaveProperty("cover");
+  });
+});
+
+describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
+  const vault = (stake = 3_000_000n, reserve = 50_000_000n) => setup({ vault: { stake, reserve } });
+  const stakeCalls = (h: H, method: string) => h.stake.calls.filter((c) => c.method === method);
+  const applied = (h: H) => [...h.stake.receipts.values()].filter((r) => r.status === "success").length;
+
+  it("a partial cover whose receipt is lost while the chain view lags is recorded from its own transaction, never from a preview", async () => {
+    const h = vault(3_000_000n);
+    h.stake.maxReservePerCover = 4_000_000n; // the cover pays 3 + 4 of 8: a partial cover
+    h.stake.coverLag = true;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const receivableId = job(h, jobId).receivableId!;
+    const pending = job(h, jobId).coverPending!;
+    expect(job(h, jobId).state).toBe("released");
+    expect(pending.txHash).toBe(h.stake.covered.get(receivableId.toLowerCase())!.txHash);
+
+    h.clock.advance(30);
+    await h.service.sweep(); // receipt not visible yet: wait, send nothing, invent nothing
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: pending });
+    expect(job(h, jobId).cover).toBeUndefined();
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+
+    h.stake.reveal();
+    h.clock.advance(30);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({
+      state: "covered",
+      cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "4000000", lenderLoss: "1000000", repayTx: pending.txHash },
+    });
+    expect(job(h, jobId).coverPending).toBeUndefined();
+    expect(h.audits.filter((a) => a.type === "cover_unfunded")).toEqual([]);
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    expect(applied(h)).toBe(1);
+  });
+
+  it("a signed cover that never reached the chain is sent again only after it expired (300 s after signing)", async () => {
+    const h = vault();
+    h.stake.coverNeverMined = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const first = job(h, jobId).coverPending!;
+    expect(first.signedAt).toBe(T0);
+    h.clock.advance(299);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: first });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    h.clock.advance(1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.state).toBe("covered");
+    expect(j.cover!.repayTx).not.toBe(first.txHash);
+    expect(j.cover).toMatchObject({ fromStake: "3000000", fromReserve: "5000000" });
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+    expect(applied(h)).toBe(1);
+  });
+
+  it("a recorded cover that was mined reverted clears the hash, counts the revert, and the next sweep sends a new one", async () => {
+    const h = vault();
+    h.stake.revertCover = 1;
+    h.stake.coverLag = true; // its receipt is only seen later
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId).coverPending).toBeDefined();
+    h.stake.reveal();
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverReverts: 1 });
+    expect(job(h, jobId).coverPending).toBeUndefined();
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("ROUTER_FAILED") });
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", coverReverts: 1, cover: { fromStake: "3000000" } });
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+  });
+
+  it("after 3 cover reverts: one cover_failed audit with the reason, the job waits for an operator, no further sends", async () => {
+    const h = vault();
+    h.stake.revertCover = 99;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId).coverReverts).toBe(1);
+    await h.service.sweep();
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "released", coverReverts: 3, coverHalted: "ROUTER_FAILED" });
+    expect(h.audits.filter((a) => a.type === "cover_failed")).toEqual([
+      { type: "cover_failed", jobId, at: T0, fields: { receivableId: j.receivableId, reverts: 3, reason: "ROUTER_FAILED", txHash: expect.stringMatching(/^0x/) } },
+    ]);
+    expect(h.service.view(jobId).history.map((e) => e.event)).toContain("cover_failed");
+    for (let i = 0; i < 5; i++) {
+      h.clock.advance(30);
+      await h.service.sweep();
+    }
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
+    expect(h.audits.filter((a) => a.type === "cover_failed")).toHaveLength(1);
+    expect(job(h, jobId).history.filter((e) => e.event === "cover_failed")).toHaveLength(1);
+  });
+
+  it("cover_unconfirmed is audited once per job, also after an earlier failure-path error", async () => {
+    const h = vault();
+    h.stake.errors.cover = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("failure path: cover: vault unavailable") });
+    h.credit.payLenders(job(h, jobId).receivableId!, 8_000_000n); // made whole some other way
+    await h.service.sweep();
+    await h.service.sweep();
+    expect(h.audits.filter((a) => a.type === "cover_unconfirmed")).toHaveLength(1);
+    expect(job(h, jobId).state).toBe("released");
+  });
+
+  it("POST /jobs answers 503 STAKE_UNAVAILABLE when the vault position cannot be read", async () => {
+    const h = vault();
+    h.stake.errors.position = 1;
+    await expectJobError(h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 }), "STAKE_UNAVAILABLE", 503);
+    expect(h.store.list()).toEqual([]);
   });
 });

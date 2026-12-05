@@ -54,6 +54,17 @@ export type Job = {
    * the guarantor's repayment of everything owed (`fromGuarantor`).
    */
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; repayTx?: Hex };
+  /**
+   * Vault mode, write-ahead: the signed cover transaction, stored before it is broadcast and cleared once its outcome
+   * is known. While set, a retry reads that transaction's receipt instead of covering again.
+   */
+  coverPending?: { txHash: Hex; signedAt: number };
+  /** Vault mode: cover transactions of this job that were mined reverted. */
+  coverReverts?: number;
+  /** Vault mode: set after the third cover revert (the last reason): no cover is sent again until an operator clears it. */
+  coverHalted?: string;
+  /** Vault mode: the one `cover_unconfirmed` audit line was written. */
+  coverUnconfirmedAudited?: boolean;
   disputed?: boolean;
   failure?: string;
   /** `count` is set on an `error` entry that repeated: consecutive errors of one stage are kept as one entry (latest message). */

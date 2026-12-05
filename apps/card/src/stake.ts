@@ -6,7 +6,20 @@
  */
 import { mirrorContractLogs, type MirrorGet } from "@casheth/aqua";
 import { StakeVaultAbi } from "@casheth/shared";
-import { decodeEventLog, encodeEventTopics, zeroAddress, type Address, type Hex, type Log, type PublicClient, type WalletClient } from "viem";
+import {
+  TransactionReceiptNotFoundError,
+  decodeErrorResult,
+  decodeEventLog,
+  encodeEventTopics,
+  encodeFunctionData,
+  keccak256,
+  zeroAddress,
+  type Address,
+  type Hex,
+  type Log,
+  type PublicClient,
+  type WalletClient,
+} from "viem";
 
 /** `StakeVault.MAX_LOCKS_PER_OPERATOR`: a constant of the contract. */
 export const MAX_LOCKS_PER_OPERATOR = 32;
@@ -21,6 +34,8 @@ export const LOCK_GAS = 1_000_000n;
 export const RELEASE_GAS = 1_000_000n;
 
 export type CoverSplit = { owed: bigint; fromStake: bigint; fromReserve: bigint; lenderLoss: bigint };
+/** What became of a cover transaction sent earlier: its split, a revert, or no receipt (yet). */
+export type CoverOutcome = { status: "success"; split: CoverSplit & { txHash: Hex } } | { status: "reverted"; reason?: string } | { status: "pending" };
 export type StakePosition = { stake: bigint; free: bigint; debt: bigint; locks: number };
 
 export interface StakePort {
@@ -34,8 +49,14 @@ export interface StakePort {
   lock(receivableId: Hex, operator: Address, amountUsdc: bigint): Promise<{ txHash?: Hex }>;
   /** Frees the lock. No lock is success. */
   release(receivableId: Hex): Promise<{ txHash?: Hex }>;
-  /** Runs the vault's cover. Returns the split from the `Covered` event of the transaction. */
-  cover(receivableId: Hex): Promise<CoverSplit & { txHash: Hex }>;
+  /**
+   * Runs the vault's cover. Returns the split from the `Covered` event of the transaction. `onSigned` receives the
+   * signed transaction's hash before it is broadcast, so the caller can record it first (write-ahead) and look its
+   * receipt up with `coverOutcome` after a crash. `since` (unix seconds) bounds the mirror-log fallback scan.
+   */
+  cover(receivableId: Hex, o?: { onSigned?(txHash: Hex): void | Promise<void>; since?: number }): Promise<CoverSplit & { txHash: Hex }>;
+  /** The outcome of the cover transaction `txHash` sent earlier for `receivableId`. Reads only. */
+  coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
   preview(receivableId: Hex): Promise<CoverSplit>;
 }
@@ -58,13 +79,14 @@ export class StakeRefused extends Error {
   }
 }
 
-/** A vault write was mined and reverted. */
+/** A vault write was mined and reverted; `reason` is the decoded custom error (or the mirror's status) when known. */
 export class VaultReverted extends Error {
   constructor(
     readonly fn: string,
     readonly txHash: Hex,
+    readonly reason?: string,
   ) {
-    super(`StakeVault.${fn} reverted in ${txHash}`);
+    super(`StakeVault.${fn} reverted in ${txHash}${reason ? `: ${reason}` : ""}`);
     this.name = "VaultReverted";
   }
 }
@@ -90,11 +112,15 @@ export class CoverEventMissing extends Error {
 
 const COVERED_TOPIC = encodeEventTopics({ abi: StakeVaultAbi, eventName: "Covered" })[0]!.toLowerCase();
 
-/** The split of the last `Covered` event for `id` among `logs` (the vault's own), with its transaction. */
-function lastCovered(logs: Log[], vault: Address, id: Hex): (CoverSplit & { txHash: Hex }) | undefined {
+/**
+ * The split of the last `Covered` event for `id` among `logs`, with its transaction. The logs are the vault's own (its
+ * receipt, or the mirror's per-contract endpoint), so topic0 and the id decide: Hedera may report the emitter in
+ * long-zero form.
+ */
+function lastCovered(logs: Log[], id: Hex): (CoverSplit & { txHash: Hex }) | undefined {
   let found: (CoverSplit & { txHash: Hex }) | undefined;
   for (const log of logs) {
-    if (log.address.toLowerCase() !== vault.toLowerCase() || log.topics[0]?.toLowerCase() !== COVERED_TOPIC) continue;
+    if (log.topics[0]?.toLowerCase() !== COVERED_TOPIC) continue;
     if (log.topics[1]?.toLowerCase() !== id.toLowerCase() || !log.transactionHash) continue;
     const { args } = decodeEventLog({ abi: StakeVaultAbi, eventName: "Covered", data: log.data, topics: log.topics as [Hex, ...Hex[]] });
     found = { owed: args.owed, fromStake: args.fromStake, fromReserve: args.fromReserve, lenderLoss: args.lenderLoss, txHash: log.transactionHash };
@@ -102,82 +128,132 @@ function lastCovered(logs: Log[], vault: Address, id: Hex): (CoverSplit & { txHa
   return found;
 }
 
+/** A mirror `/contracts/results/{hash}` error message as a readable reason: the decoded custom error, or the text itself. */
+export function revertReasonOf(errorMessage: string | null | undefined): string | undefined {
+  if (!errorMessage) return undefined;
+  if (!/^0x[0-9a-fA-F]{8,}$/.test(errorMessage)) return errorMessage;
+  try {
+    const { errorName, args } = decodeErrorResult({ abi: StakeVaultAbi, data: errorMessage as Hex });
+    return `${errorName}(${(args ?? []).map(String).join(", ")})`;
+  } catch {
+    return errorMessage;
+  }
+}
+
 export function vaultStake(o: {
   address: Address;
-  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt">;
-  /** The controller's wallet: it must carry the account that signs. */
+  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt" | "getTransactionReceipt">;
+  /** The controller's wallet: it must carry a local (private-key) account, which signs every write. */
   wallet: WalletClient;
   minLock: bigint;
-  /** The mirror node, for the vault's `Covered` logs when a cover's response was lost. */
+  /** The mirror node: the vault's `Covered` logs when no cover hash is on record, and revert reasons. */
   mirror: MirrorGet;
 }): StakePort {
   const { address } = o;
-  const read = <T>(functionName: string, args: readonly unknown[]): Promise<T> =>
-    o.public.readContract({ address, abi: StakeVaultAbi, functionName, args } as never) as Promise<T>;
 
-  /** Sends one vault call with its explicit gas limit and waits for the receipt; a revert throws `VaultReverted`. */
-  async function write(functionName: "lock" | "release" | "cover", args: readonly unknown[], gas: bigint) {
+  /** Best effort: the decoded revert of `txHash` from the mirror node (undefined when it has none yet). */
+  async function revertReason(txHash: Hex): Promise<string | undefined> {
+    try {
+      const r = await o.mirror<{ error_message?: string | null }>(`/contracts/results/${txHash}`);
+      return revertReasonOf(r.error_message);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Signs one vault call locally with its explicit gas limit, hands the hash to `onSigned`, broadcasts it raw and
+   * waits for the receipt; a revert throws `VaultReverted` with the reason when the mirror has it.
+   */
+  async function write(fn: "lock" | "release" | "cover", data: Hex, gas: bigint, onSigned?: (txHash: Hex) => void | Promise<void>): Promise<{ hash: Hex; logs: Log[] }> {
     const account = o.wallet.account;
-    if (!account) throw new Error("vaultStake: the wallet client has no account");
-    const hash = await o.wallet.writeContract({ address, abi: StakeVaultAbi, functionName, args, gas, account, chain: o.wallet.chain } as never);
+    if (account?.type !== "local") throw new Error("vaultStake: the wallet needs a local account (privateKeyToAccount): a cover's hash must be known before it is broadcast");
+    const request = await o.wallet.prepareTransactionRequest({ account, chain: o.wallet.chain, to: address, data, gas });
+    const serializedTransaction = await o.wallet.signTransaction({ ...request, chain: o.wallet.chain });
+    const hash = keccak256(serializedTransaction);
+    await onSigned?.(hash);
+    await o.wallet.sendRawTransaction({ serializedTransaction });
     const receipt = await o.public.waitForTransactionReceipt({ hash });
-    if (receipt.status !== "success") throw new VaultReverted(functionName, hash);
-    return { hash, logs: receipt.logs as Log[] };
+    if (receipt.status !== "success") throw new VaultReverted(fn, hash, await revertReason(hash));
+    return { hash, logs: receipt.logs };
   }
 
   const port: StakePort = {
     minLock: o.minLock,
 
     async position(operator) {
+      const at = { address, abi: StakeVaultAbi, args: [operator] } as const;
       const [stake, free, debt, locks] = await Promise.all([
-        read<bigint>("stakeOf", [operator]),
-        read<bigint>("freeStakeOf", [operator]),
-        read<bigint>("debtOf", [operator]),
-        read<bigint>("lockCountOf", [operator]),
+        o.public.readContract({ ...at, functionName: "stakeOf" }),
+        o.public.readContract({ ...at, functionName: "freeStakeOf" }),
+        o.public.readContract({ ...at, functionName: "debtOf" }),
+        o.public.readContract({ ...at, functionName: "lockCountOf" }),
       ]);
       return { stake, free, debt, locks: Number(locks) };
     },
 
     async lockOf(receivableId) {
-      const [operator, amount] = await read<readonly [Address, bigint]>("lockOf", [receivableId]);
+      const [operator, amount] = await o.public.readContract({ address, abi: StakeVaultAbi, functionName: "lockOf", args: [receivableId] });
       return operator === zeroAddress ? undefined : { operator, amount };
     },
 
     async lock(receivableId, operator, amountUsdc) {
       if (await port.lockOf(receivableId)) return {};
-      return { txHash: (await write("lock", [receivableId, operator, amountUsdc], LOCK_GAS)).hash };
+      const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "lock", args: [receivableId, operator, amountUsdc] });
+      return { txHash: (await write("lock", data, LOCK_GAS)).hash };
     },
 
     async release(receivableId) {
       if (!(await port.lockOf(receivableId))) return {};
-      return { txHash: (await write("release", [receivableId], RELEASE_GAS)).hash };
+      const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "release", args: [receivableId] });
+      return { txHash: (await write("release", data, RELEASE_GAS)).hash };
     },
 
     async preview(receivableId) {
-      const [owed, fromStake, fromReserve, lenderLoss] = await read<readonly [bigint, bigint, bigint, bigint]>("previewCover", [receivableId]);
+      const [owed, fromStake, fromReserve, lenderLoss] = await o.public.readContract({ address, abi: StakeVaultAbi, functionName: "previewCover", args: [receivableId] });
       return { owed, fromStake, fromReserve, lenderLoss };
     },
 
     /**
-     * Decides from the chain: a cover whose response was lost left the lenders whole (nothing owed) or the job's lock
-     * emptied, so then the receivable's last `Covered` event is returned instead of covering again. Nothing owed and
-     * no event is `CoverEventMissing`; owed with nothing to pay is `NothingToPay` (the vault would revert).
+     * For a job with no cover hash on record. Decides from the chain: when nothing is owed any more, or the job's lock
+     * was emptied, a cover may have run before the hash was kept, so the receivable's last `Covered` event (mirror
+     * logs after `since`) is returned instead of covering again. Nothing owed and no event is `CoverEventMissing`;
+     * owed with nothing to pay is `NothingToPay` (the vault would revert). A split never comes from `previewCover`.
      */
-    async cover(receivableId) {
+    async cover(receivableId, opts = {}) {
       const lock = await port.lockOf(receivableId);
       if (!lock) throw new Error(`no stake lock for ${receivableId}: the vault covers only registered jobs`);
       const now = await port.preview(receivableId);
       if (now.owed === 0n || lock.amount === 0n) {
-        const { logs } = await mirrorContractLogs(o.mirror, address, { keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
-        const prior = lastCovered(logs, address, receivableId);
+        const after = opts.since !== undefined ? `${opts.since}.000000000` : undefined;
+        const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
+        const prior = lastCovered(logs, receivableId);
         if (prior) return prior;
         if (now.owed === 0n) throw new CoverEventMissing(receivableId);
       }
       if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
-      const sent = await write("cover", [receivableId], COVER_GAS);
-      const split = lastCovered(sent.logs, address, receivableId);
+      const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "cover", args: [receivableId] });
+      const sent = await write("cover", data, COVER_GAS, opts.onSigned);
+      const split = lastCovered(sent.logs, receivableId);
       if (!split) throw new CoverEventMissing(receivableId);
       return { ...split, txHash: sent.hash };
+    },
+
+    async coverOutcome(receivableId, txHash) {
+      let receipt: Awaited<ReturnType<typeof o.public.getTransactionReceipt>>;
+      try {
+        receipt = await o.public.getTransactionReceipt({ hash: txHash });
+      } catch (err) {
+        if (err instanceof TransactionReceiptNotFoundError) return { status: "pending" };
+        throw err;
+      }
+      if (receipt.status !== "success") {
+        const reason = await revertReason(txHash);
+        return reason ? { status: "reverted", reason } : { status: "reverted" };
+      }
+      const split = lastCovered(receipt.logs, receivableId);
+      if (!split) throw new CoverEventMissing(receivableId);
+      return { status: "success", split: { ...split, txHash } };
     },
   };
   return port;
