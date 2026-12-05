@@ -7,6 +7,7 @@ import { jobCommitment } from "../commitment.js";
 import type { JudgePort } from "../evaluate.js";
 import { FakeJudge, FakeSignerChain } from "../test/fakes.js";
 import { createArbiterApp } from "./arbiter.js";
+import { DecisionStore } from "./decisions.js";
 import { createEvaluatorApp } from "./evaluator.js";
 
 const T0 = 1_800_000_000;
@@ -33,14 +34,15 @@ const SIG_GOOD = await deliverySig(GOOD);
 const SIG_BAD = await deliverySig(BAD);
 const receivable = (detailsCommitment: Hex = jobCommitment(spec)) => ({ seller: sellerKey.address as Address, buyer: "0x00000000000000000000000000000000000000b1" as Address, amount: 20_000_000n, state: 2, detailsCommitment });
 
-function setup(role: "evaluator" | "arbiter", judge?: JudgePort) {
+function setup(role: "evaluator" | "arbiter", judge?: JudgePort, decisions = DecisionStore.open(":memory:")) {
   const chain = new FakeSignerChain();
   chain.receivables.set(ID, receivable());
   const logs: { line: string; fields?: Record<string, unknown> }[] = [];
-  const deps = { account, authToken: TOKEN, receivables: chain, stack, now: () => T0 * 1000, log: (line: string, fields?: Record<string, unknown>) => logs.push({ line, ...(fields ? { fields } : {}) }), ...(judge ? { judge } : {}) };
+  let ms = T0 * 1000;
+  const deps = { account, authToken: TOKEN, receivables: chain, stack, decisions, now: () => ms, log: (line: string, fields?: Record<string, unknown>) => logs.push({ line, ...(fields ? { fields } : {}) }), ...(judge ? { judge } : {}) };
   const app = role === "evaluator" ? createEvaluatorApp(deps) : createArbiterApp({ ...deps, verdicts: chain });
   const post = (path: string, body: unknown) => request(app).post(path).set("Authorization", `Bearer ${TOKEN}`).send(body as object);
-  return { app, chain, logs, post };
+  return { app, chain, logs, post, advance: (s: number) => (ms += s * 1000) };
 }
 
 async function recovered(body: { typedData: unknown; signature: Hex }) {
@@ -115,10 +117,9 @@ describe("POST /evaluate", () => {
   });
 
   it("refuses an issuedAt more than 300 s from its own clock (CLOCK_SKEW), either way", async () => {
-    const h = setup("evaluator");
-    expect((await h.post("/evaluate", body({ issuedAt: T0 - 300 }))).status).toBe(200);
-    expect((await h.post("/evaluate", body({ issuedAt: T0 + 301 }))).body.error).toBe("CLOCK_SKEW");
-    expect((await h.post("/evaluate", body({ issuedAt: T0 - 301 }))).body.error).toBe("CLOCK_SKEW");
+    expect((await setup("evaluator").post("/evaluate", body({ issuedAt: T0 - 300 }))).status).toBe(200);
+    expect((await setup("evaluator").post("/evaluate", body({ issuedAt: T0 + 301 }))).body.error).toBe("CLOCK_SKEW");
+    expect((await setup("evaluator").post("/evaluate", body({ issuedAt: T0 - 301 }))).body.error).toBe("CLOCK_SKEW");
   });
 
   it("answers 503 when the chain or the judge cannot be reached, signing nothing", async () => {
@@ -132,6 +133,36 @@ describe("POST /evaluate", () => {
     expect(j.body.error).toBe("JUDGE_UNAVAILABLE");
     h.chain.fail = new Error("relay 502");
     expect((await h.post("/evaluate", body())).body.error).toBe("CHAIN_UNAVAILABLE");
+  });
+
+  it("decides once per receivable: the same question gets the same signed answer (issuedAt from the first), another deliverable ALREADY_DECIDED", async () => {
+    const judge = new FakeJudge();
+    const h = setup("evaluator", judge);
+    const first = await h.post("/evaluate", body());
+    h.advance(3_600);
+    const again = await h.post("/evaluate", body({ issuedAt: T0 + 3_600 }));
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+    expect(again.body.verdict.issuedAt).toBe(String(T0));
+    expect(judge.calls).toBe(1);
+    expect(h.logs.at(-1)?.fields).toMatchObject({ code: "REPEATED" });
+    const other = await h.post("/evaluate", body({ deliverable: BAD, deliverySignature: SIG_BAD, issuedAt: T0 + 3_600 }));
+    expect(other.status).toBe(422);
+    expect(other.body.error).toBe("ALREADY_DECIDED");
+    expect(other.body).not.toHaveProperty("signature");
+  });
+
+  it("keeps its decisions across a restart (the same data file)", async () => {
+    const decisions = DecisionStore.open(":memory:");
+    const first = await setup("evaluator", undefined, decisions).post("/evaluate", body());
+    const restarted = setup("evaluator", new FakeJudge({ pass: false, score: 1, reason: "changed its mind" }), decisions);
+    expect((await restarted.post("/evaluate", body())).body).toEqual(first.body);
+  });
+
+  it("records nothing for a refusal: a corrected request is decided afresh", async () => {
+    const h = setup("evaluator");
+    expect((await h.post("/evaluate", body({ issuedAt: T0 + 400 }))).body.error).toBe("CLOCK_SKEW");
+    expect((await h.post("/evaluate", body())).status).toBe(200);
   });
 
   it("needs its bearer token", async () => {
@@ -165,6 +196,19 @@ describe("POST /rule", () => {
     expect(td.primaryType).toBe("Ruling");
     expect(td.domain).toEqual(verdictsDomain(VERDICTS));
     expect(h.logs.at(-1)).toEqual({ line: "arbiter decision", fields: { id: ID, code: "SIGNED", outcome: 1 } });
+  });
+
+  it("rules once per dispute: a repeat gets the same signed ruling, a later dispute (new disputedAt) is ruled afresh", async () => {
+    const judge = new FakeJudge();
+    const h = setup("arbiter", judge);
+    h.chain.verdicts.set(ID, disputed());
+    const first = await h.post("/rule", body());
+    expect((await h.post("/rule", body())).body).toEqual(first.body);
+    expect(judge.calls).toBe(1);
+    judge.result = { pass: false, score: 1, reason: "no" };
+    h.chain.verdicts.set(ID, disputed({ disputedAt: BigInt(T0 + 10) }));
+    const later = await h.post("/rule", body());
+    expect(later.body.ruling).toEqual({ id: ID, outcome: 2, disputedAt: String(T0 + 10) });
   });
 
   it("rules Fail when the work fails its checks or the judge", async () => {

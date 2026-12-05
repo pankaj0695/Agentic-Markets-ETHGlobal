@@ -46,6 +46,12 @@ describe("loadSignerConfig", () => {
     expect(ar).not.toHaveProperty("anthropicApiKey");
   });
 
+  it("takes <ROLE>_DATA_FILE for the signer's decision record, refusing :memory:", () => {
+    expect(loadSignerConfig("arbiter", base("ARBITER", { ARBITER_DATA_FILE: "/var/lib/arbiter-1.db" }), noFile).dataFile).toBe("/var/lib/arbiter-1.db");
+    expect(loadSignerConfig("arbiter", base("ARBITER"), noFile)).not.toHaveProperty("dataFile");
+    expect(() => loadSignerConfig("arbiter", base("ARBITER", { ARBITER_DATA_FILE: ":memory:" }), noFile)).toThrow(/ARBITER_DATA_FILE.*durable/);
+  });
+
   it("reads the key from <ROLE>_KEY_FILE, trimmed, and accepts a key without 0x", () => {
     const cfg = loadSignerConfig("evaluator", base("EVALUATOR", { EVALUATOR_KEY: undefined, EVALUATOR_KEY_FILE: "/keys/e1" }), (p) => {
       expect(p).toBe("/keys/e1");

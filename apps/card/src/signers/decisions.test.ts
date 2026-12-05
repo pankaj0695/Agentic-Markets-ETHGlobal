@@ -1,0 +1,31 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { DecisionStore } from "./decisions.js";
+
+describe("DecisionStore", () => {
+  it("keeps the first decision per key: a later put with other terms gets the stored one back", () => {
+    const s = DecisionStore.open(":memory:");
+    expect(s.get("verdict:1")).toBeUndefined();
+    expect(s.putIfAbsent("verdict:1", "terms-a", { outcome: 1 }, 10)).toEqual({ terms: "terms-a", response: { outcome: 1 }, at: 10 });
+    expect(s.putIfAbsent("verdict:1", "terms-b", { outcome: 2 }, 20)).toEqual({ terms: "terms-a", response: { outcome: 1 }, at: 10 });
+    expect(s.get("verdict:1")?.response).toEqual({ outcome: 1 });
+  });
+
+  it("refreshes the answer of a record only for the same terms", () => {
+    const s = DecisionStore.open(":memory:");
+    s.putIfAbsent("hold:1", "t", { deadline: 600 }, 0);
+    expect(s.refresh("hold:1", "other", { deadline: 1_200 }, 600)).toBe(false);
+    expect(s.refresh("hold:1", "t", { deadline: 1_200 }, 600)).toBe(true);
+    expect(s.get("hold:1")).toEqual({ terms: "t", response: { deadline: 1_200 }, at: 600 });
+  });
+
+  it("is durable: a reopened file has every decision", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "signer-")), "nested", "evaluator.db");
+    const a = DecisionStore.open(file);
+    a.putIfAbsent("verdict:1", "t", { outcome: 2 }, 5);
+    a.close();
+    expect(DecisionStore.open(file).get("verdict:1")).toEqual({ terms: "t", response: { outcome: 2 }, at: 5 });
+  });
+});

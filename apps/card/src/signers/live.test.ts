@@ -1,12 +1,16 @@
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { assertChainId, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
+import { assertChainId, defaultDataFile, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
 
 describe("signer start-up helpers", () => {
   it("adds the .env file's values without overriding what the environment already holds", () => {
     const env: Record<string, string | undefined> = { EVALUATOR_PORT: "5002" };
     mergeEnvFile(env, "EVALUATOR_PORT=4062\nHEDERA_JSON_RPC_URL=https://rpc.test\n# a comment\nEMPTY=\n");
     expect(env).toEqual({ EVALUATOR_PORT: "5002", HEDERA_JSON_RPC_URL: "https://rpc.test", EMPTY: "" });
+  });
+
+  it("defaults each signer's decision file to one per role and address, so signers never share a record", () => {
+    expect(defaultDataFile("evaluator", "0xAbCd000000000000000000000000000000000001")).toMatch(/data\/signers\/evaluator-0xabcd000000000000000000000000000000000001\.db$/);
   });
 
   it("refuses an RPC on another chain than the card stack record's", () => {

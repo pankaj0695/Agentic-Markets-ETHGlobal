@@ -10,6 +10,7 @@ import { z } from "zod";
 import { jobCommitment } from "../commitment.js";
 import { evaluate, type Evaluation, type JudgePort } from "../evaluate.js";
 import { RECEIVABLE_NONE, type ReceivableReader } from "./chain.js";
+import type { DecisionStore } from "./decisions.js";
 import { Refusal, Unavailable } from "./http.js";
 
 /** The job spec, field for field what `jobCommitment` hashes; unknown fields are refused. */
@@ -84,3 +85,31 @@ export const deliverableHash = (deliverable: string): Hex => keccak256(toHex(del
 
 /** Verdict and ruling outcomes: 1 Pass, 2 Fail. */
 export const outcomeOf = (e: Evaluation): 1 | 2 => (e.verdict === "pass" ? 1 : 2);
+
+export type JudgedAnswer = { outcome: number; body: Record<string, unknown>; code: "SIGNED" | "REPEATED" };
+
+/**
+ * One decision per question (`key`): a stored decision with the same `terms` is answered again as it was signed
+ * (`REPEATED`; its `issuedAt` is the first request's), one with other terms is `ALREADY_DECIDED`; with none, `decide`
+ * runs and its answer is stored. Refusals are not stored, so a corrected request is decided afresh.
+ */
+export async function decideOnce(
+  store: DecisionStore,
+  key: string,
+  terms: string,
+  at: number,
+  decide: () => Promise<{ outcome: number; body: Record<string, unknown> }>,
+): Promise<JudgedAnswer> {
+  const already = () => new Refusal("ALREADY_DECIDED", "this signer already decided this question on another deliverable or spec");
+  const answerOf = (r: Record<string, unknown>) => r as { outcome: number; body: Record<string, unknown> };
+  const stored = store.get(key);
+  if (stored) {
+    if (stored.terms !== terms) throw already();
+    return { ...answerOf(stored.response), code: "REPEATED" };
+  }
+  const fresh = await decide();
+  const kept = store.putIfAbsent(key, terms, fresh, at);
+  if (kept.terms !== terms) throw already();
+  const answer = answerOf(kept.response);
+  return { ...answer, code: JSON.stringify(answer) === JSON.stringify(fresh) ? "SIGNED" : "REPEATED" };
+}

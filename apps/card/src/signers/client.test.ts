@@ -9,6 +9,7 @@ import { jobCommitment } from "../commitment.js";
 import type { JudgePort } from "../evaluate.js";
 import { FakeJudge, FakeSignerChain } from "../test/fakes.js";
 import { QuorumError, collect } from "./client.js";
+import { DecisionStore } from "./decisions.js";
 import { createEvaluatorApp } from "./evaluator.js";
 
 const T0 = Math.floor(Date.now() / 1000);
@@ -49,7 +50,7 @@ function listen(app: express.Express): Promise<string> {
 function evaluator(key: Hex, o: { commitment?: Hex; judge?: JudgePort; token?: string } = {}) {
   const chain = new FakeSignerChain();
   chain.receivables.set(ID, { seller: sellerKey.address, buyer: "0x00000000000000000000000000000000000000b1", amount: 20_000_000n, state: 2, detailsCommitment: o.commitment ?? jobCommitment(spec) });
-  return listen(createEvaluatorApp({ account: privateKeyToAccount(key), authToken: o.token ?? TOKEN, receivables: chain, stack, ...(o.judge ? { judge: o.judge } : {}) }));
+  return listen(createEvaluatorApp({ account: privateKeyToAccount(key), authToken: o.token ?? TOKEN, receivables: chain, stack, decisions: DecisionStore.open(":memory:"), ...(o.judge ? { judge: o.judge } : {}) }));
 }
 
 describe("collect", () => {

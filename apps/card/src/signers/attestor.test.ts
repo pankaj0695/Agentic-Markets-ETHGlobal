@@ -5,6 +5,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { FakeSignerChain, FakeStripeReader } from "../test/fakes.js";
 import { chargebackStatus, createAttestorApp } from "./attestor.js";
+import { DecisionStore } from "./decisions.js";
 import type { PaymentIntentFacts } from "./stripeReader.js";
 
 const T0 = 1_800_000_000;
@@ -47,6 +48,7 @@ function setup() {
     stripe,
     receivables: chain,
     holds: chain,
+    decisions: DecisionStore.open(":memory:"),
     guarantor: GUARANTOR,
     stack,
     now: () => ms,
@@ -190,6 +192,20 @@ describe("POST /attest/hold", () => {
     expect((await h.post("/attest/hold", { paymentIntentId: `${PI}_secret_abc`, operator: OPERATOR, amountUsdc: "20000000" })).status).toBe(400);
     h.stripe.intents.set(PI, held({ id: "pi_someoneElse" }));
     expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).body.error).toBe("PAYMENT_INTENT_MISMATCH");
+  });
+
+  it("attests a hold once: the same terms get the same answer until its deadline nears, other terms are ALREADY_DECIDED", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const first = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    h.advance(100);
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).body).toEqual(first.body);
+    const other = await h.post("/attest/hold", { paymentIntentId: PI, operator: "0x2222222222222222222222222222222222222222", amountUsdc: "20000000" });
+    expect(other.body.error).toBe("ALREADY_DECIDED");
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "19000000" })).body.error).toBe("ALREADY_DECIDED");
+    h.advance(500); // the first attestation's deadline is near: the same terms are signed again with a fresh deadline
+    const fresh = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    expect(fresh.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 600 + 600) });
   });
 
   it("refuses a zero amount", async () => {
@@ -345,6 +361,18 @@ describe("POST /attest/capture", () => {
 });
 
 describe("POST /attest/chargeback", () => {
+  it("signs one notice per dispute status: opened, then lost, each repeated as signed", async () => {
+    const h = setup();
+    const disputed = (status: string) => held({ status: "succeeded", amountReceivedCents: 2_600, dispute: { id: "dp_1", status, amountCents: 2_600 } });
+    h.stripe.intents.set(PI, disputed("needs_response"));
+    const opened = await h.post("/attest/chargeback", { paymentIntentId: PI });
+    expect(opened.body.notice.status).toBe(1);
+    h.advance(3_600);
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body).toEqual(opened.body);
+    h.stripe.intents.set(PI, disputed("lost"));
+    expect((await h.post("/attest/chargeback", { paymentIntentId: PI })).body.notice).toMatchObject({ status: 3, issuedAt: String(T0 + 3_600) });
+  });
+
   it("maps Stripe's dispute status: won 2, lost 3, anything open 1; prevented and warning_closed 2 unless the charge shows any refund, then 3", () => {
     const clean = { amountRefundedCents: 0, chargeRefunded: false };
     expect(chargebackStatus("won", clean)).toBe(2);

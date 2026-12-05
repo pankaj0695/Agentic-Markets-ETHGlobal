@@ -24,6 +24,7 @@ import { getAddress, isAddress, keccak256, toHex, type Address, type Hex, type L
 import { z } from "zod";
 import { holdRef } from "../commitment.js";
 import type { HoldReader, ReceivableReader } from "./chain.js";
+import type { DecisionStore } from "./decisions.js";
 import { RECEIVABLE_NONE } from "./chain.js";
 import { Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
 import type { CardStack } from "./stack.js";
@@ -47,6 +48,8 @@ export type AttestorDeps = {
   receivables: ReceivableReader;
   /** HoldAttestor: a capture is signed only for a hold attested there (not void) with the same hold hash. */
   holds: HoldReader;
+  /** The attestor's durable record of its decisions (`ATTESTOR_DATA_FILE`). */
+  decisions: DecisionStore;
   /** The buyer of every card receivable: a hold's receivable id is `computeReceivableId(guarantor, keccak256(pi id))`. */
   guarantor: Address;
   stack: Pick<CardStack, "chainId" | "holdAttestor" | "settlementVault" | "stakeVaultV2">;
@@ -85,6 +88,17 @@ const CaptureBody = z.strictObject({ paymentIntentId });
 /** `capturedAt` granularity: the attestor's clock rounded down to the minute, so attestors asked together agree. */
 export const CAPTURED_AT_STEP_SEC = 60;
 
+/** A stored notice (VoidHold, ChargebackNotice) is answered again while it is younger than this (the contracts take a day). */
+const NOTICE_FRESH_SEC = 23 * 3_600;
+/** A stored Capture is answered again while it is younger than this (the SettlementVault takes 6 hours). */
+const CAPTURE_FRESH_SEC = 5 * 3_600;
+
+/** What a decision says, without its timestamp: the same terms may be signed again later, other terms never. */
+function termsOf(td: CardTypedData, timeField: string): string {
+  const { [timeField]: _time, ...rest } = td.message as Record<string, unknown>;
+  return JSON.stringify({ primaryType: td.primaryType, domain: td.domain, message: json(rest) });
+}
+
 /** A struct as JSON: bigints as decimal strings. */
 const json = (message: object): Record<string, unknown> => Object.fromEntries(Object.entries(message).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
 
@@ -113,8 +127,19 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     }
   }
 
-  /** Runs one decision: logs it (ids and code only), answers the signed struct under `name`, or lets the refusal through. */
-  function route<B>(path: string, name: string, schema: z.ZodType<B>, decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<CardTypedData>) {
+  /**
+   * Runs one decision: re-reads the facts (`decide`), then keeps to the first decision for the question (`route:id`,
+   * the chargeback also by status). The same terms get the stored answer back while it is fresh (`freshSec`, from its
+   * signing), else the same terms are signed again with a new timestamp; other terms are `ALREADY_DECIDED`. Logs the
+   * decision (ids and code only).
+   */
+  function route<B>(
+    path: string,
+    name: string,
+    schema: z.ZodType<B>,
+    o: { timeField: string; freshSec: number },
+    decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<CardTypedData>,
+  ) {
     return (app: express.Express) =>
       app.post(
         `/attest/${path}`,
@@ -124,9 +149,30 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
           const ids = { id: computeReceivableId(d.guarantor, holdHash), holdHash };
           try {
             const td = await decide(body, ids);
-            const signed = await signCard(d.account, td);
+            const message = td.message as Record<string, unknown>;
+            const key = path === "chargeback" ? `${path}:${ids.id}:${String(message.status)}` : `${path}:${ids.id}`;
+            const terms = termsOf(td, o.timeField);
+            const at = unixNow(now);
+            const stored = d.decisions.get(key);
+            if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+            if (stored && at < stored.at + o.freshSec) {
+              log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+              res.json(stored.response);
+              return;
+            }
+            const answer = { [name]: json(td.message), ...(await signCard(d.account, td)) };
+            if (stored) d.decisions.refresh(key, terms, answer, at);
+            else {
+              const kept = d.decisions.putIfAbsent(key, terms, answer, at);
+              if (kept.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
+              if (kept.at !== at || JSON.stringify(kept.response) !== JSON.stringify(answer)) {
+                log("attestor decision", { route: path, ...ids, code: "REPEATED" });
+                res.json(kept.response);
+                return;
+              }
+            }
             log("attestor decision", { route: path, ...ids, code: "SIGNED" });
-            res.json({ [name]: json(td.message), ...signed });
+            res.json(answer);
           } catch (err) {
             log("attestor decision", { route: path, ...ids, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
             throw err;
@@ -135,7 +181,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       );
   }
 
-  const hold = route("hold", "hold", HoldBody, async (b, { id, holdHash }) => {
+  const hold = route("hold", "hold", HoldBody, { timeField: "deadline", freshSec: HOLD_DEADLINE_SEC - 60 }, async (b, { id, holdHash }) => {
     const nowSec = unixNow(now);
     const issuedAt = issuedAtOf(b.issuedAt, nowSec);
     if (b.amountUsdc === 0n) throw new Refusal("ZERO_AMOUNT", "amountUsdc must be positive");
@@ -166,7 +212,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     });
   });
 
-  const voidHold = route("void", "voidHold", IntentBody, async (b, { id, holdHash }) => {
+  const voidHold = route("void", "voidHold", IntentBody, { timeField: "issuedAt", freshSec: NOTICE_FRESH_SEC }, async (b, { id, holdHash }) => {
     const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "canceled") throw new Refusal("NOT_CANCELED", `the payment intent is ${pi.status}, not canceled`);
@@ -174,7 +220,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     return cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) });
   });
 
-  const capture = route("capture", "capture", CaptureBody, async (b, { id, holdHash }) => {
+  const capture = route("capture", "capture", CaptureBody, { timeField: "capturedAt", freshSec: CAPTURE_FRESH_SEC }, async (b, { id, holdHash }) => {
     const nowSec = unixNow(now);
     const capturedAt = nowSec - (nowSec % CAPTURED_AT_STEP_SEC);
     const pi = await intent(b.paymentIntentId);
@@ -209,7 +255,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     });
   });
 
-  const chargeback = route("chargeback", "notice", IntentBody, async (b, { id }) => {
+  const chargeback = route("chargeback", "notice", IntentBody, { timeField: "issuedAt", freshSec: NOTICE_FRESH_SEC }, async (b, { id }) => {
     const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
     const pi = await intent(b.paymentIntentId);
     if (!pi.dispute) throw new Refusal("NO_DISPUTE", "the charge has no dispute", 409);

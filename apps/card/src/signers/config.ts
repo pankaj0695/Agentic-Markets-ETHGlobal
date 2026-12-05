@@ -27,6 +27,8 @@ export type SignerBaseConfig = {
   /** `deployments/testnet/addresses.json`: the live stack (the receivable registry). */
   addressesFile: string;
   rpcUrl: string;
+  /** `<ROLE>_DATA_FILE`: the durable record of the signer's decisions (default: one file per role and address). */
+  dataFile?: string;
 };
 
 export type AttestorConfig = SignerBaseConfig & {
@@ -114,6 +116,9 @@ export function loadSignerConfig(role: SignerRole, env: Source, readFile: (path:
     addressesFile: ADDRESSES_PATH,
     rpcUrl: rpcUrl(env),
   };
+  const dataFile = opt(env, `${p}_DATA_FILE`);
+  if (dataFile === ":memory:") fail(`${p}_DATA_FILE`, "must be a file: the record of decisions must be durable");
+  if (dataFile) base.dataFile = dataFile;
   if (role === "attestor") {
     const stripeKey = opt(env, "ATTESTOR_STRIPE_KEY") ?? fail("ATTESTOR_STRIPE_KEY", "is required (the attestor's own Stripe key, ideally restricted read-only)");
     if (/^(sk|rk)_live_/.test(stripeKey) && opt(env, "CARD_ALLOW_LIVE") !== "true") fail("ATTESTOR_STRIPE_KEY", "is a live key; set CARD_ALLOW_LIVE=true to use it");

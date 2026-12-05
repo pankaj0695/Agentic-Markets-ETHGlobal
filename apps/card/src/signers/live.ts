@@ -5,6 +5,7 @@
  * and serves until SIGINT or SIGTERM. It shares code with the card service but no state.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { loadAddresses } from "@casheth/shared";
@@ -16,6 +17,7 @@ import { createArbiterApp } from "./arbiter.js";
 import { createAttestorApp } from "./attestor.js";
 import { SIGNER_SET_READ_ABI, liveHolds, liveReceivables, liveVerdicts } from "./chain.js";
 import { loadSignerConfig, type SignerRole } from "./config.js";
+import { DecisionStore } from "./decisions.js";
 import { createEvaluatorApp } from "./evaluator.js";
 import type { SignerLog } from "./http.js";
 import { loadCardStack } from "./stack.js";
@@ -46,6 +48,11 @@ export function signerLogLine(role: string, line: string, fields?: Record<string
 
 const RPC_TIMEOUT_MS = 30_000;
 
+/** The default decision file: one per role and signer address, so two signers never share a record. */
+export function defaultDataFile(role: SignerRole, address: Address): string {
+  return resolve("data", "signers", `${role}-${address.toLowerCase()}.db`);
+}
+
 export async function startSigner(role: SignerRole, env: Source, log: SignerLog): Promise<{ app: express.Express; port: number; host: string }> {
   const cfg = loadSignerConfig(role, env);
   const stack = loadCardStack(cfg.stackFile);
@@ -60,16 +67,18 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
   if (warning) log(warning);
 
   const receivables = liveReceivables(client, receivableRegistry);
+  const dataFile = cfg.dataFile ?? defaultDataFile(role, account.address);
+  const decisions = DecisionStore.open(dataFile);
   let app: express.Express;
   if (cfg.role === "attestor") {
-    app = createAttestorApp({ account, authToken: cfg.authToken, stripe: liveStripeReader({ key: cfg.stripeKey }), receivables, holds: liveHolds(client, stack.holdAttestor), guarantor: cfg.guarantor, stack, log });
+    app = createAttestorApp({ account, authToken: cfg.authToken, stripe: liveStripeReader({ key: cfg.stripeKey }), receivables, holds: liveHolds(client, stack.holdAttestor), decisions, guarantor: cfg.guarantor, stack, log });
   } else {
     const judge = cfg.anthropicApiKey ? anthropicJudge({ model: cfg.model, client: new Anthropic({ apiKey: cfg.anthropicApiKey }) }) : undefined;
     if (!judge) log("ANTHROPIC_API_KEY is not set: deliverables are judged by the deterministic checks only");
-    const deps = { account, authToken: cfg.authToken, receivables, stack, log, ...(judge ? { judge } : {}) };
+    const deps = { account, authToken: cfg.authToken, receivables, stack, decisions, log, ...(judge ? { judge } : {}) };
     app = cfg.role === "evaluator" ? createEvaluatorApp(deps) : createArbiterApp({ ...deps, verdicts: liveVerdicts(client, stack.verdictRegistry) });
   }
-  log(`signer ${account.address}, chain ${stack.chainId}, set ${set}`);
+  log(`signer ${account.address}, chain ${stack.chainId}, set ${set}, decisions ${dataFile}`);
   const host = env.HOST?.trim() || "127.0.0.1";
   return { app, port: cfg.port, host };
 }
