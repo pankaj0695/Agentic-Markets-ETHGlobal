@@ -79,13 +79,16 @@ export type {
 } from "./cardTypedData.js";
 export {
   CALL_TYPEHASH,
+  CARD_STACK_ABIS,
   COUNCIL_CALL_TYPES,
   COUNCIL_DOMAIN_NAME,
   buildCancel,
   buildProposal,
   callOf,
+  checkActionAbi,
   checkAgainstStack,
   councilCallDigest,
+  decodeAction,
   describeProposal,
   councilCallTypedData,
   encodeAction,
@@ -98,4 +101,4 @@ export {
   timelockOperationId,
   timelockScheduleData,
 } from "./cardGovernance.js";
-export type { CouncilCall, Proposal, SignedCall, TimelockOp } from "./cardGovernance.js";
+export type { CouncilCall, DecodedAction, Proposal, SignedCall, TimelockOp } from "./cardGovernance.js";

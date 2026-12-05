@@ -5,6 +5,8 @@
  */
 import { concat, encodeAbiParameters, getAddress, keccak256, toHex, type Hex } from "viem";
 import { encodeAction as encode } from "./cardGovernance.js";
+import { SettlementVaultAbi, StakeVaultV2Abi } from "./abis/index.js";
+import { CARD_STACK_ABIS, checkActionAbi, decodeAction, signProposal as signStages } from "./cardGovernance.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import {
@@ -161,8 +163,9 @@ describe("a proposal file is bound to what it describes (S3 review I-3)", () => 
   });
 
   it("describes what will actually execute, decoded from the calldata", () => {
-    const lines = describeProposal(proposal(), { [TARGET]: "settlementVault" }).join("\n");
-    expect(lines).toMatch(/settlementVault \(0xb86c000000000000000000000000000000000001\)\.setFeeBps\(150\)/i);
+    const lines = describeProposal(proposal(), { [TARGET]: "settlementVault" }, SettlementVaultAbi).join("\n");
+    expect(lines).toMatch(/settlementVault \(0xb86c000000000000000000000000000000000001\)\.setFeeBps\(uint256 feeBps_ = 150\)/i);
+    expect(lines).toMatch(/predecessor 0x0{64}/);
     expect(lines).toMatch(/value 0/);
     expect(lines).toMatch(/delay 120 s/);
     expect(lines).toMatch(/operation 0x0829cdbff858572e7bf846934c73916beedcc3e234f0b1908931ce589fd5f085/);
@@ -170,11 +173,11 @@ describe("a proposal file is bound to what it describes (S3 review I-3)", () => 
     expect(lines).toMatch(/execute: Council nonce 5/);
   });
 
-  it("a cancel call cancels the proposal's own operation through the Council; members sign it with the rest", async () => {
+  it("a cancel call cancels the proposal's own operation through the Council; members sign it on its own", async () => {
     let p = buildCancel(proposal(), { nonce: 5n, now: 1_800_000_100, ttlSec: 3_600 });
     expect(p.cancel).toMatchObject({ target: TIMELOCK, nonce: "5", deadline: 1_800_003_700, data: timelockCancelData(p.operation.id) });
     expect(proposalFromJson(JSON.parse(JSON.stringify(p)))).toEqual(p);
-    p = await signProposal(p, privateKeyToAccount(keys[0]!));
+    p = await signProposal(p, privateKeyToAccount(keys[0]!), ["cancel"]);
     expect(p.cancel!.signatures).toHaveLength(1);
     const forged = structuredClone(p);
     forged.cancel!.data = timelockCancelData(ZERO32);
@@ -191,5 +194,38 @@ describe("a proposal file is bound to what it describes (S3 review I-3)", () => 
     const v = parseInt(sig.slice(130, 132), 16);
     const high = `${sig.slice(0, 66)}${(n - s).toString(16).padStart(64, "0")}${(v === 27 ? 28 : 27).toString(16)}` as Hex;
     await expect(quorumSignatures(p.schedule.digest, [{ signer: a.address, signature: high }], [a.address], 1)).rejects.toThrow(/0 of the 1/);
+  });
+});
+
+describe("the action is decoded against the target contract's own ABI (S3 re-review 2 N-1)", () => {
+  const proposalFor = (signature: string, args: string[]) =>
+    buildProposal({ chainId: 296, council: COUNCIL, timelock: TIMELOCK, target: TARGET, signature, args, nonce: 4n, delay: 120n, salt: SALT, now: 1_800_000_000, ttlSec: 86_400 });
+
+  it("a real 4-byte collision: calldata built for collate_propagate_storage(bytes16) runs burn(uint256), and the ABI shows burn", () => {
+    const burnAbi = [{ type: "function", name: "burn", inputs: [{ name: "amount", type: "uint256" }], outputs: [], stateMutability: "nonpayable" }] as const;
+    const p = proposalFor("collate_propagate_storage(bytes16)", [`0x${"01".repeat(16)}`]);
+    expect(p.action.data.slice(0, 10)).toBe("0x42966c68"); // burn(uint256) has the same selector
+    expect(decodeAction(burnAbi, p.action.data).signature).toBe("burn(uint256)");
+    expect(() => checkActionAbi(p, burnAbi)).toThrow(/the file states collate_propagate_storage\(bytes16\), the target's ABI runs burn\(uint256\)/);
+  });
+
+  it("a forged signature string for a known selector, an unknown selector and an unknown target are refused", () => {
+    const real = proposalFor("setController(address)", [TARGET]);
+    expect(checkActionAbi(real, StakeVaultV2Abi).signature).toBe("setController(address)");
+    expect(() => checkActionAbi({ ...real, action: { ...real.action, signature: "setTipReserveRecipient(address)" } }, StakeVaultV2Abi)).toThrow(/the file states setTipReserveRecipient\(address\), the target's ABI runs setController\(address\)/);
+    expect(() => checkActionAbi(proposalFor("drain(address)", [TARGET]), SettlementVaultAbi)).toThrow(/not a function of the target's ABI/);
+    expect(() => checkActionAbi(real, undefined)).toThrow(/not a contract of the card stack/);
+  });
+
+  it("CARD_STACK_ABIS names every governed contract of the stack record", () => {
+    expect(Object.keys(CARD_STACK_ABIS).sort()).toEqual(["arbiterSet", "attestorSet", "council", "evaluatorSet", "holdAttestor", "settlementVault", "stakeVaultV2", "timelock", "verdictRegistry"]);
+  });
+
+  it("sign can take only the cancel call, so a member who opposes the proposal signs nothing else (N-6)", async () => {
+    const a = privateKeyToAccount(`0x${"a1".repeat(32)}`);
+    const p = await signStages(buildCancel(proposalFor("setFeeBps(uint256)", ["150"]), { nonce: 5n, now: 1_800_000_100, ttlSec: 3_600 }), a, ["cancel"]);
+    expect(p.cancel!.signatures).toHaveLength(1);
+    expect(p.schedule.signatures).toEqual([]);
+    expect(p.execute.signatures).toEqual([]);
   });
 });

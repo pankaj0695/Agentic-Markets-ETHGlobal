@@ -19,15 +19,72 @@ import {
   keccak256,
   parseAbiItem,
   recoverAddress,
+  toFunctionSelector,
+  toFunctionSignature,
   toHex,
+  type Abi,
   type AbiFunction,
   type Address,
   type Hex,
   type LocalAccount,
 } from "viem";
-import { TimelockControllerAbi as TimelockAbi } from "./abis/index.js";
+import {
+  CouncilAbi,
+  HoldAttestorAbi,
+  SettlementVaultAbi,
+  SignerSetAbi,
+  StakeVaultV2Abi,
+  TimelockControllerAbi as TimelockAbi,
+  VerdictRegistryAbi,
+} from "./abis/index.js";
 
 export const COUNCIL_DOMAIN_NAME = "CardCouncil";
+
+/** The ABI of each governed contract, by its name in the card stack record (`deployments/testnet/card-stack.json`). */
+export const CARD_STACK_ABIS: Record<string, Abi> = {
+  council: CouncilAbi as Abi,
+  timelock: TimelockAbi as Abi,
+  attestorSet: SignerSetAbi as Abi,
+  evaluatorSet: SignerSetAbi as Abi,
+  arbiterSet: SignerSetAbi as Abi,
+  holdAttestor: HoldAttestorAbi as Abi,
+  verdictRegistry: VerdictRegistryAbi as Abi,
+  settlementVault: SettlementVaultAbi as Abi,
+  stakeVaultV2: StakeVaultV2Abi as Abi,
+};
+
+const jsonOf = (v: unknown): string => (typeof v === "bigint" ? v.toString() : typeof v === "string" ? v : JSON.stringify(v, (_k, x: unknown) => (typeof x === "bigint" ? x.toString() : x)));
+
+export type DecodedAction = { signature: string; name: string; args: { name: string; type: string; value: string }[] };
+
+/**
+ * `data` decoded against `abi`: the ABI's own canonical signature, and each argument with the ABI's name and type.
+ * A selector that is not a function of `abi` throws.
+ */
+export function decodeAction(abi: Abi, data: Hex): DecodedAction {
+  const selector = data.slice(0, 10).toLowerCase();
+  const fn = abi.find((x): x is AbiFunction => x.type === "function" && toFunctionSelector(x) === selector);
+  if (!fn) throw new Error(`selector ${selector} is not a function of the target's ABI`);
+  const { args } = decodeFunctionData({ abi: [fn], data });
+  return {
+    signature: toFunctionSignature(fn),
+    name: fn.name,
+    args: fn.inputs.map((input, i) => ({ name: input.name ?? "", type: input.type, value: jsonOf((args ?? [])[i]) })),
+  };
+}
+
+/**
+ * The proposal's action checked against the target contract's ABI (`abi`, from `CARD_STACK_ABIS` by the target's
+ * name in the stack record): an unknown target, a selector the ABI does not have, or a stated signature other than the
+ * ABI's (a forged name, or a 4-byte selector collision) throws. Returns the action as the ABI decodes it.
+ */
+export function checkActionAbi(p: Proposal, abi: Abi | undefined): DecodedAction {
+  if (!abi) throw new Error(`the action's target ${p.action.target} is not a contract of the card stack: refused`);
+  const decoded = decodeAction(abi, p.action.data);
+  const stated = toFunctionSignature(parseAbiItem(`function ${p.action.signature}`) as AbiFunction);
+  if (stated !== decoded.signature) throw new Error(`the file states ${stated}, the target's ABI runs ${decoded.signature}: refused`);
+  return decoded;
+}
 export const CALL_TYPEHASH = keccak256(toHex("Call(address target,uint256 value,bytes32 dataHash,uint256 nonce,uint64 deadline)"));
 const ZERO32: Hex = `0x${"00".repeat(32)}`;
 
@@ -253,19 +310,20 @@ export function checkAgainstStack(p: Proposal, stack: { chainId: number; council
  * its stack name when known, function and arguments), its value, the timelock delay and operation id, and each Council
  * call's nonce and deadline.
  */
-export function describeProposal(p: Proposal, names: Record<string, string> = {}): string[] {
+export function describeProposal(p: Proposal, names: Record<string, string>, abi: Abi | undefined): string[] {
   const nameOf = (a: Address) => {
     const hit = Object.entries(names).find(([addr]) => sameHex(addr, a));
     return hit ? `${hit[1]} (${getAddress(a)})` : getAddress(a);
   };
   const scheduled = decodeFunctionData({ abi: TimelockAbi, data: p.schedule.data });
   const [target, value, payload, , , delay] = scheduled.args as readonly [Address, bigint, Hex, Hex, Hex, bigint];
-  const fn = parseAbiItem(`function ${p.action.signature}`) as AbiFunction;
-  const inner = decodeFunctionData({ abi: [fn], data: payload });
-  const args = (inner.args ?? []).map((a) => (typeof a === "bigint" ? a.toString() : Array.isArray(a) ? JSON.stringify(a, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)) : String(a)));
+  // The function and its arguments come from the target contract's ABI, never from the file's text.
+  if (!sameHex(payload, p.action.data)) throw new Error("the scheduled payload is not the action's calldata");
+  const inner = checkActionAbi(p, abi);
+  const args = inner.args.map((a) => `${a.type} ${a.name} = ${a.value}`);
   const lines = [
-    `action    ${nameOf(target)}.${inner.functionName}(${args.join(", ")}), value ${value}`,
-    `timelock  ${getAddress(p.timelock)}: ${scheduled.functionName}, delay ${delay} s, operation ${p.operation.id}`,
+    `action    ${nameOf(target)}.${inner.name}(${args.join(", ")}), value ${value}`,
+    `timelock  ${getAddress(p.timelock)}: ${scheduled.functionName}, delay ${delay} s, predecessor ${p.operation.predecessor}, operation ${p.operation.id}`,
     `council   ${getAddress(p.council)} on chain ${p.chainId}`,
   ];
   for (const stage of STAGES) {
@@ -282,10 +340,14 @@ export function buildCancel(p: Proposal, o: { nonce: bigint; now: number; ttlSec
   return out;
 }
 
-/** Adds `account`'s signature over every call of the proposal (a member that signed already is replaced, never doubled). */
-export async function signProposal(p: Proposal, account: LocalAccount): Promise<Proposal> {
+/**
+ * Adds `account`'s signature over the proposal's calls in `stages` (default: schedule and execute; the cancel call is
+ * signed only when asked for, so a member who opposes the proposal signs nothing else). A member that signed already
+ * is replaced, never doubled.
+ */
+export async function signProposal(p: Proposal, account: LocalAccount, stages: readonly (typeof STAGES)[number][] = ["schedule", "execute"]): Promise<Proposal> {
   const out = structuredClone(p);
-  for (const stage of STAGES) {
+  for (const stage of stages) {
     const call = out[stage];
     if (!call) continue;
     const signature = await account.signTypedData(councilCallTypedData(out.council, out.chainId, callOf(call)));
