@@ -1,7 +1,7 @@
 /**
  * Wires the card service to Stripe, the Hedera credit market (through the MCP server, as the demo agents do), the
- * research worker, the optional Anthropic judge and the optional Hedera tip payout. The decisions are small pure
- * functions; `liveCard` only executes them.
+ * research worker, the optional Anthropic judge, the optional Hedera tip payout and, with `STAKE_VAULT_ADDRESS`, the
+ * on-chain `StakeVault`. The decisions are small pure functions; `liveCard` only executes them.
  */
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -20,7 +20,7 @@ import {
   type AgentWallet,
 } from "@casheth/agents";
 import { evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
-import { RepaymentRouterAbi, loadAddresses, type Env } from "@casheth/shared";
+import { RepaymentRouterAbi, StakeVaultAbi, loadAddresses, type Env } from "@casheth/shared";
 import type { Address, Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { AgentOffer, CardConfig } from "./config.js";
@@ -29,6 +29,7 @@ import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
 import type { CardAppDeps } from "./server.js";
 import { JobService, type PayoutPort } from "./service.js";
+import { vaultStake, type StakePort } from "./stake.js";
 import { JobStore } from "./store.js";
 import { liveStripe } from "./stripe.js";
 import { researchWorker } from "./worker.js";
@@ -108,12 +109,64 @@ export function payoutAccount(env: Source): { accountId: string; privateKey: str
     if (!privateKey) throw new Error("CARD_PAYOUT_ACCOUNT is an account id: set CARD_PAYOUT_KEY too");
     return { accountId: v, privateKey };
   }
-  const prefix = v.toUpperCase();
-  if (!/^[A-Z][A-Z0-9_]*$/.test(prefix)) throw new Error("CARD_PAYOUT_ACCOUNT must be 0.0.x or a demo account prefix");
+  const { accountId, privateKey } = demoAccount(env, "CARD_PAYOUT_ACCOUNT", v, "must be 0.0.x or a demo account prefix");
+  return { accountId, privateKey };
+}
+
+/** A demo account prefix in `name` (e.g. `COORDINATOR`), read as `<PREFIX>_ID` / `<PREFIX>_KEY` from `.env.accounts`. */
+function demoAccount(env: Source, name: string, value: string, shape: string): { prefix: string; accountId: string; privateKey: string } {
+  const prefix = value.toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*$/.test(prefix)) throw new Error(`${name} ${shape}`);
   const accountId = opt(env, `${prefix}_ID`);
   const privateKey = opt(env, `${prefix}_KEY`);
-  if (!accountId || !privateKey) throw new Error(`CARD_PAYOUT_ACCOUNT=${v}: ${prefix}_ID and ${prefix}_KEY are not in the environment`);
-  return { accountId, privateKey };
+  if (!accountId || !privateKey) throw new Error(`${name}=${value}: ${prefix}_ID and ${prefix}_KEY are not in the environment`);
+  return { prefix, accountId, privateKey };
+}
+
+/**
+ * Vault mode: `STAKE_VAULT_CONTROLLER` is the demo account (a prefix, resolved like `CARD_PAYOUT_ACCOUNT`) that signs
+ * the vault's `lock`, `release` and `cover` calls; it must be the vault's `controller()`. Required in vault mode.
+ */
+export function stakeVaultController(env: Source): { prefix: string; accountId: string; privateKey: string } {
+  const v = opt(env, "STAKE_VAULT_CONTROLLER");
+  if (!v) throw new Error("STAKE_VAULT_CONTROLLER is required when STAKE_VAULT_ADDRESS is set (a demo account prefix such as COORDINATOR)");
+  return demoAccount(env, "STAKE_VAULT_CONTROLLER", v, "must be a demo account prefix such as COORDINATOR");
+}
+
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The vault must be controlled by the configured account and sit on the live stack: its `USDC()` and `ROUTER()` must
+ * be `usdc` and `repaymentRouter` of `deployments/testnet/addresses.json`. Otherwise every lock would revert, or the
+ * cover would pay through another market's router.
+ */
+export function assertVaultWiring(
+  onChain: { controller: Address; usdc: Address; router: Address },
+  expected: { controller: Address; usdc: Address; router: Address },
+): void {
+  if (!sameAddress(onChain.controller, expected.controller)) {
+    throw new Error(`StakeVault controller() is ${onChain.controller}, not the STAKE_VAULT_CONTROLLER account ${expected.controller}`);
+  }
+  if (!sameAddress(onChain.usdc, expected.usdc)) throw new Error(`StakeVault USDC() is ${onChain.usdc}, not addresses.json usdc ${expected.usdc}`);
+  if (!sameAddress(onChain.router, expected.router)) {
+    throw new Error(`StakeVault ROUTER() is ${onChain.router}, not addresses.json repaymentRouter ${expected.router}`);
+  }
+}
+
+/** In vault mode the ledger seeds are unused: one warning per seed that is set, so nobody expects it to count. */
+export function vaultModeWarnings(cfg: CardConfig): string[] {
+  const out: string[] = [];
+  if (BigInt(cfg.reserveUsdc) > 0n) out.push(`CARD_RESERVE_USDC=${cfg.reserveUsdc} seeds nothing in vault mode: the reserve is the StakeVault's (fundReserve)`);
+  const staked = cfg.agents.filter((a) => BigInt(a.stakeUsdc) > 0n).map((a) => a.id);
+  if (staked.length > 0) out.push(`CARD_AGENTS stakeUsdc seeds nothing in vault mode (agents: ${staked.join(", ")}): operators bond on the StakeVault`);
+  return out;
+}
+
+/** The URL of a mirror-node GET: a path relative to `/api/v1`, a `links.next` value (starts with `/api/v1`) or a full URL. */
+export function mirrorUrl(base: string, pathOrUrl: string): string {
+  if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+  const root = base.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
+  return pathOrUrl.startsWith("/api/v1") ? `${root}${pathOrUrl}` : `${root}/api/v1${pathOrUrl}`;
 }
 
 export function judgeMode(env: Source): "anthropic" | "deterministic" {
@@ -168,6 +221,33 @@ export function startSweeper(sweep: () => Promise<void>, everyMs: number, log: L
   return () => clearInterval(timer);
 }
 
+async function mirrorGet<T>(env: Env, pathOrUrl: string): Promise<T> {
+  const url = mirrorUrl(env.HEDERA_MIRROR_NODE_URL, pathOrUrl);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`mirror node ${res.status} for ${url}`);
+  return (await res.json()) as T;
+}
+
+/** Reads the vault's controller, USDC, router and minimum lock, refuses a vault wired otherwise, and returns its port. */
+async function connectVault(
+  env: Env,
+  address: Address,
+  controller: { privateKey: string },
+  stack: { usdc: Address; router: Address },
+): Promise<StakePort> {
+  const key = (controller.privateKey.startsWith("0x") ? controller.privateKey : `0x${controller.privateKey}`) as Hex;
+  const clients = evmClients(env, key);
+  const read = { address, abi: StakeVaultAbi } as const;
+  const [onController, onUsdc, onRouter, minLock] = await Promise.all([
+    clients.public.readContract({ ...read, functionName: "controller" }),
+    clients.public.readContract({ ...read, functionName: "USDC" }),
+    clients.public.readContract({ ...read, functionName: "ROUTER" }),
+    clients.public.readContract({ ...read, functionName: "MIN_LOCK" }),
+  ]);
+  assertVaultWiring({ controller: onController, usdc: onUsdc, router: onRouter }, { controller: privateKeyToAccount(key).address, ...stack });
+  return vaultStake({ address, public: clients.public, wallet: clients.wallet!, minLock, mirror: <T,>(path: string) => mirrorGet<T>(env, path) });
+}
+
 export type LiveCard = { app: CardAppDeps & { service: JobService }; sweepEveryMs: number; describe: string };
 
 export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): Promise<LiveCard> {
@@ -177,9 +257,11 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const prefixes = identityPrefixes(raw);
   const payoutFrom = payoutAccount(raw);
   const judging = judgeMode(raw);
-  const { repaymentRouter } = loadAddresses();
+  const { repaymentRouter, usdc } = loadAddresses();
   if (!repaymentRouter) throw new Error("deployments/testnet/addresses.json has no repaymentRouter");
   const spendWallet = spendWalletOf(prefixes.worker);
+  const vaultController = cfg.stakeVaultAddress ? stakeVaultController(raw) : undefined;
+  if (vaultController && !usdc) throw new Error("deployments/testnet/addresses.json has no usdc: the stake vault cannot be checked against it");
 
   const mcpUrl = mcpResourceUrl(env);
   const connect = async (prefix: AgentPrefix) => {
@@ -215,6 +297,15 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     };
   }
 
+  let stake: StakePort | undefined;
+  if (cfg.stakeVaultAddress && vaultController && usdc) {
+    stake = await connectVault(env, cfg.stakeVaultAddress, vaultController, { usdc, router: repaymentRouter });
+    for (const warning of vaultModeWarnings(cfg)) log(warning);
+    log(`stake vault ${cfg.stakeVaultAddress}: operator stake, job locks and the loss cover are on chain (controller ${vaultController.prefix}, min lock ${stake.minLock})`);
+  } else {
+    log("STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the JSON ledger (reserve.json)");
+  }
+
   const stripe = liveStripe(keys);
   const merchants = [longZeroEvmAddress(env.MERCHANT_ACCOUNT_ID) as Address];
   let service: JobService | undefined;
@@ -236,7 +327,9 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     store: new JobStore(cfg.dataFile),
     stripe,
     credit,
-    reserve: new ReserveLedger(reserveFileFor(cfg.dataFile), ledgerSeed(cfg)),
+    // In vault mode the ledger only keeps the tip shares (reserve credit, lender bonus): nothing seeds it.
+    reserve: new ReserveLedger(reserveFileFor(cfg.dataFile), stake ? undefined : ledgerSeed(cfg)),
+    ...(stake ? { stake } : {}),
     worker: workerPort,
     ...(payout ? { payout } : {}),
     ...(judging === "anthropic" ? { judge: anthropicJudge() } : {}),
@@ -252,6 +345,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     `worker ${prefixes.worker} ${worker.identity.address} (spend wallet ${spendWallet})`,
     `judge ${judging}`,
     `tip payout ${payoutFrom?.accountId ?? "off"}`,
+    `stake ${cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "JSON ledger"}`,
     `MCP ${mcpUrl}`,
   ].join(", ");
   return { app: { service, stripe, config: cfg, log }, sweepEveryMs: SWEEP_EVERY_MS, describe };

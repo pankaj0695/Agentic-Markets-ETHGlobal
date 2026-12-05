@@ -28,6 +28,13 @@ describe("loadCardConfig", () => {
     });
   });
 
+  it("takes STAKE_VAULT_ADDRESS (vault mode) when set, and refuses one that is not an address", () => {
+    const vault = "0x00000000000000000000000000000000000057A0";
+    expect(loadCardConfig({ STAKE_VAULT_ADDRESS: ` ${vault} ` }).stakeVaultAddress).toBe(vault);
+    expect(loadCardConfig({ STAKE_VAULT_ADDRESS: " " })).not.toHaveProperty("stakeVaultAddress");
+    for (const bad of ["0x1234", "57a0", `${vault}00`]) expect(() => loadCardConfig({ STAKE_VAULT_ADDRESS: bad })).toThrow(/STAKE_VAULT_ADDRESS/);
+  });
+
   it("rejects a wildcard or malformed CORS origin and accepts a plain one", () => {
     for (const bad of ["*", "https://a.example,*", "a.example", "ftp://a.example", "https://a.example/path", "https://a.example/"]) {
       expect(() => loadCardConfig({ CARD_CORS_ORIGINS: bad })).toThrow(/CARD_CORS_ORIGINS/);

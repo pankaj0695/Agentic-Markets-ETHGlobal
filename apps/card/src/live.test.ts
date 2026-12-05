@@ -4,6 +4,8 @@ import type { AgentOffer, CardConfig } from "./config.js";
 import {
   SWEEP_EVERY_MS,
   assertSellerIdentities,
+  assertVaultWiring,
+  mirrorUrl,
   catalogUrls,
   identityPrefixes,
   judgeMode,
@@ -11,8 +13,10 @@ import {
   logLine,
   payoutAccount,
   reserveFileFor,
+  stakeVaultController,
   startSweeper,
   stripeKeys,
+  vaultModeWarnings,
 } from "./live.js";
 
 const SELLER: Address = "0xAbCdEf0123456789aBcDeF0123456789ABCDEF01";
@@ -110,6 +114,63 @@ describe("payoutAccount", () => {
     expect(payoutAccount({ CARD_PAYOUT_ACCOUNT: "coordinator", COORDINATOR_ID: "0.0.9", COORDINATOR_KEY: "k" })).toEqual({ accountId: "0.0.9", privateKey: "k" });
     expect(() => payoutAccount({ CARD_PAYOUT_ACCOUNT: "COORDINATOR" })).toThrow(/COORDINATOR_ID and COORDINATOR_KEY/);
     expect(() => payoutAccount({ CARD_PAYOUT_ACCOUNT: "not a prefix!" })).toThrow(/CARD_PAYOUT_ACCOUNT/);
+  });
+});
+
+describe("stakeVaultController", () => {
+  it("resolves a demo account prefix like CARD_PAYOUT_ACCOUNT does", () => {
+    expect(stakeVaultController({ STAKE_VAULT_CONTROLLER: " coordinator ", COORDINATOR_ID: "0.0.9", COORDINATOR_KEY: "k" })).toEqual({
+      prefix: "COORDINATOR",
+      accountId: "0.0.9",
+      privateKey: "k",
+    });
+  });
+
+  it("is required in vault mode, must be a prefix and must have its id and key in the environment", () => {
+    expect(() => stakeVaultController({})).toThrow(/STAKE_VAULT_CONTROLLER.*required/);
+    expect(() => stakeVaultController({ STAKE_VAULT_CONTROLLER: "0.0.9" })).toThrow(/STAKE_VAULT_CONTROLLER.*prefix/);
+    expect(() => stakeVaultController({ STAKE_VAULT_CONTROLLER: "COORDINATOR" })).toThrow(/COORDINATOR_ID and COORDINATOR_KEY/);
+  });
+});
+
+describe("assertVaultWiring", () => {
+  const ok = {
+    controller: "0x00000000000000000000000000000000000000C1",
+    usdc: "0x0000000000000000000000000000000000068cDa",
+    router: "0x7baA95E5342d6A0f9Be04b6fF177D05e8e071c34",
+  } as const;
+
+  it("passes when the vault's controller, USDC and router are the expected ones, ignoring case", () => {
+    expect(() => assertVaultWiring({ ...ok, usdc: ok.usdc.toLowerCase() as Address }, ok)).not.toThrow();
+  });
+
+  it("refuses a vault whose controller is not the configured account, naming both", () => {
+    expect(() => assertVaultWiring({ ...ok, controller: OTHER }, ok)).toThrow(new RegExp(`controller\\(\\) is ${OTHER}.*${ok.controller}`));
+  });
+
+  it("refuses a vault on another USDC or router than addresses.json", () => {
+    expect(() => assertVaultWiring({ ...ok, usdc: OTHER }, ok)).toThrow(/USDC\(\) is .*addresses\.json/);
+    expect(() => assertVaultWiring({ ...ok, router: OTHER }, ok)).toThrow(/ROUTER\(\) is .*addresses\.json/);
+  });
+});
+
+describe("vaultModeWarnings", () => {
+  it("warns that CARD_RESERVE_USDC and non-zero stakeUsdc seed nothing in vault mode", () => {
+    expect(vaultModeWarnings(config({ agents: [agent()] }))).toEqual([]);
+    const warnings = vaultModeWarnings(config({ reserveUsdc: "5000000", agents: [agent({ stakeUsdc: "2" }), agent({ id: "b", stakeUsdc: "0" })] }));
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toMatch(/CARD_RESERVE_USDC=5000000/);
+    expect(warnings[1]).toMatch(/stakeUsdc.*research-bot/);
+  });
+});
+
+describe("mirrorUrl", () => {
+  it("resolves a path relative to /api/v1, a links.next value and a full URL, with or without the /api/v1 suffix", () => {
+    for (const base of ["https://testnet.mirrornode.hedera.com", "https://testnet.mirrornode.hedera.com/api/v1/"]) {
+      expect(mirrorUrl(base, "/contracts/0xabc/results/logs?order=asc")).toBe("https://testnet.mirrornode.hedera.com/api/v1/contracts/0xabc/results/logs?order=asc");
+      expect(mirrorUrl(base, "/api/v1/contracts/0xabc/results/logs?timestamp=gt:1")).toBe("https://testnet.mirrornode.hedera.com/api/v1/contracts/0xabc/results/logs?timestamp=gt:1");
+    }
+    expect(mirrorUrl("https://m.example", "https://other.example/api/v1/x")).toBe("https://other.example/api/v1/x");
   });
 });
 

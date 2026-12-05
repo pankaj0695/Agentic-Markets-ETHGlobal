@@ -18,7 +18,7 @@ export type AgentOffer = {
   criteria: { minChars: number; minSources: number; mustInclude: string[] };
   /** Bearer token for `POST /jobs/:id/deliver`, at least 24 chars. */
   operatorToken: string;
-  /** Decimal base units; seeds the operator's stake. */
+  /** Decimal base units; seeds the operator's stake in the JSON ledger (ignored in vault mode). */
   stakeUsdc: string;
 };
 
@@ -30,8 +30,11 @@ export type CardConfig = {
   corsOrigins: string[];
   stripeSecretKey?: string;
   stripeWebhookSecret?: string;
+  /** Seeds the JSON ledger's reserve (ignored in vault mode). */
   reserveUsdc: string;
   agents: AgentOffer[];
+  /** `STAKE_VAULT_ADDRESS`: when set, operator stake, job locks and the loss cover are the on-chain `StakeVault`. */
+  stakeVaultAddress?: Address;
 };
 
 const opt = (env: Source, k: string) => {
@@ -99,6 +102,8 @@ export function loadCardConfig(env: Source): CardConfig {
     fail("STRIPE_SECRET_KEY", "is a live key; set CARD_ALLOW_LIVE=true to use it");
   }
   const stripeWebhookSecret = opt(env, "STRIPE_WEBHOOK_SECRET");
+  const stakeVaultAddress = opt(env, "STAKE_VAULT_ADDRESS");
+  if (stakeVaultAddress && !/^0x[0-9a-fA-F]{40}$/.test(stakeVaultAddress)) fail("STAKE_VAULT_ADDRESS", "must be a 0x-prefixed 20-byte address");
   return {
     port,
     dataFile: opt(env, "CARD_DATA_FILE") ?? "data/card.json",
@@ -108,5 +113,6 @@ export function loadCardConfig(env: Source): CardConfig {
     ...(stripeWebhookSecret ? { stripeWebhookSecret } : {}),
     reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",
     agents: parseAgents(opt(env, "CARD_AGENTS")),
+    ...(stakeVaultAddress ? { stakeVaultAddress: stakeVaultAddress as Address } : {}),
   };
 }
