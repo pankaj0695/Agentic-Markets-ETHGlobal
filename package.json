@@ -23,6 +23,7 @@
     "card:attestor": "pnpm -F @casheth/card attestor",
     "card:evaluator": "pnpm -F @casheth/card evaluator",
     "card:arbiter": "pnpm -F @casheth/card arbiter",
+    "card:reconcile": "pnpm -F @casheth/card reconcile",
     "treasury:provision": "pnpm -F @casheth/treasury treasury:provision",
     "treasury:configure": "pnpm -F @casheth/treasury treasury:configure",
     "treasury:status": "pnpm -F @casheth/treasury treasury:status",

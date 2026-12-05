@@ -43,6 +43,8 @@ export interface StripePort {
    */
   capture(paymentIntentId: string, amountCents: number, idempotencyKey: string): Promise<{ capturedCents: number }>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
+  /** Reconciliation: the payment intent's status and `amount_received` (cents). */
+  received(paymentIntentId: string): Promise<{ status: string; amountReceivedCents: number }>;
   /** Throws on a bad signature. */
   parseWebhook(rawBody: Buffer, signatureHeader: string): CardEvent;
 }
@@ -131,6 +133,11 @@ export function liveStripe(o: { secretKey: string; webhookSecret: string; client
         if (pi?.status === "canceled") return;
         throw err;
       }
+    },
+
+    async received(paymentIntentId) {
+      const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+      return { status: pi.status, amountReceivedCents: pi.amount_received };
     },
 
     parseWebhook(rawBody, signatureHeader) {

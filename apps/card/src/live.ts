@@ -42,7 +42,9 @@ import type { CardAppDeps } from "./server.js";
 import { JobService, type HcsPort, type PayoutPort } from "./service.js";
 import { vaultStake, type StakePort } from "./stake.js";
 import { JobStore, type Job } from "./store.js";
-import { liveStripe } from "./stripe.js";
+import { liveStripe, type StripePort } from "./stripe.js";
+import { reconcileReads } from "./reconcileLive.js";
+import type { ReconcileReads } from "./reconcile.js";
 import { researchWorker, type WorkerIdentity } from "./worker.js";
 
 type Source = Record<string, string | undefined>;
@@ -389,6 +391,21 @@ export function hcsPort(env: Env, cfg: CardConfig): HcsPort | undefined {
   };
 }
 
+/**
+ * The reconciliation's reads for this configuration: governed (the card stack record), vault (`STAKE_VAULT_ADDRESS`)
+ * or ledger mode, over the JSON-RPC node and the Stripe port. Reads only.
+ */
+export function liveReconcileReads(env: Env, cfg: CardConfig, stripe: Pick<StripePort, "received">, stack?: GovernedStack): ReconcileReads {
+  const { repaymentRouter, usdc } = loadAddresses();
+  if (!repaymentRouter) throw new Error("deployments/testnet/addresses.json has no repaymentRouter");
+  const common = { public: evmClients(env).public, router: repaymentRouter, ...(usdc ? { usdc } : {}), stripe };
+  if (stack) {
+    return reconcileReads({ ...common, mode: "governed", stakeVault: stack.stakeVaultV2, settlementVault: stack.settlementVault, holdAttestor: stack.holdAttestor, verdictRegistry: stack.verdictRegistry });
+  }
+  if (cfg.stakeVaultAddress) return reconcileReads({ ...common, mode: "vault", stakeVault: cfg.stakeVaultAddress });
+  return reconcileReads({ ...common, mode: "ledger" });
+}
+
 export type LiveCard = {
   app: CardAppDeps & { service: JobService };
   sweepEveryMs: number;
@@ -566,6 +583,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     worker: workerPort,
     ...(payout ? { payout } : {}),
     ...(hcs ? { hcs } : {}),
+    reconcile: liveReconcileReads(env, cfg, stripe, stack),
     ...(judging === "anthropic" ? { judge: anthropicJudge() } : {}),
     recheckOperators: () => recheckUnchecked(operators, cfg.operators, cfg.agents, checks, log),
     now: () => Math.floor(Date.now() / 1000),

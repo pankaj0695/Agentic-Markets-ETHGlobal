@@ -11,7 +11,8 @@
     "start": "tsx src/index.ts",
     "attestor": "tsx src/signers/main.ts attestor",
     "evaluator": "tsx src/signers/main.ts evaluator",
-    "arbiter": "tsx src/signers/main.ts arbiter"
+    "arbiter": "tsx src/signers/main.ts arbiter",
+    "reconcile": "tsx src/reconcileMain.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.3.0",

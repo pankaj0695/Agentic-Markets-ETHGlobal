@@ -202,6 +202,15 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // The latest reconciliation and proof-of-reserves report.
+  app.get(
+    "/audit/reserves",
+    auditLimit,
+    wrap((_req, res) => {
+      res.json(d.service.latestReport());
+    }),
+  );
+
   // Each catalogue agent's revenue and cost ledger (entries with their proofs, and totals).
   app.get(
     "/audit/agents/:id/ledger",

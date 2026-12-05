@@ -37,12 +37,12 @@ describe("the agent ledger in the sweep", () => {
     const e = view.entries[0]!;
     expect(e).toMatchObject({ jobId, outcome: "passed", revenueUsdc: "24800000", netUsdc: "24150000" });
     expect(e.lines.map((l) => l.kind)).toEqual(["price", "tip", "purchase", "platform_fee"]);
-    expect(e.hcs).toEqual({ sequenceNumber: 1, txId: expect.any(String) });
+    expect(e.hcs).toEqual({ sequenceNumber: expect.any(Number), txId: expect.any(String) });
     const { hcs: _hcs, digest, ...stored } = e;
     expect(digest).toBe(entryDigest(stored));
     expect(view.totals).toEqual({ revenueUsdc: "24800000", costsUsdc: "650000", netUsdc: "24150000", jobsPassed: 1, jobsFailed: 0 });
     expect(audited(h, "agent_ledger_entry")).toEqual([expect.objectContaining({ jobId, fields: expect.objectContaining({ digest, netUsdc: "24150000" }) })]);
-    expect(h.hcs.messages).toEqual([expect.objectContaining({ type: "agent_ledger_entry", jobId, digest })]);
+    expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toEqual([expect.objectContaining({ type: "agent_ledger_entry", jobId, digest })]);
   });
 
   it("an HCS outage leaves the entry unpublished; a later sweep publishes it", async () => {
@@ -53,7 +53,7 @@ describe("the agent ledger in the sweep", () => {
     expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toBeUndefined();
     await h.service.sweep();
     expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toBeDefined();
-    expect(h.hcs.messages).toHaveLength(1);
+    expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toHaveLength(1);
   });
 
   it("a covered job and a job never financed are failed entries; an unfinished job has none", async () => {

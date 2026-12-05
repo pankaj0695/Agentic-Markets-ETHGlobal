@@ -89,6 +89,12 @@ export class FakeStripe implements StripePort {
     this.cancels.add(idempotencyKey);
   }
 
+  async received(paymentIntentId: string): Promise<{ status: string; amountReceivedCents: number }> {
+    const h = this.holds.get(paymentIntentId);
+    if (!h) throw new Error(`no such payment intent ${paymentIntentId}`);
+    return h.status === "captured" ? { status: "succeeded", amountReceivedCents: h.capturedCents! } : { status: h.status, amountReceivedCents: 0 };
+  }
+
   parseWebhook(rawBody: Buffer, signatureHeader: string): CardEvent {
     if (signatureHeader !== "test-signature") throw new Error("bad signature");
     return JSON.parse(rawBody.toString("utf8")) as CardEvent;

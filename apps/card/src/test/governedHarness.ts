@@ -78,6 +78,20 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
     worker,
     payout,
     hcs,
+    reconcile: {
+      mode: "governed",
+      lenderDue: async (id) => (credit.receivables.has(id) ? credit.due(id) : 0n),
+      stripeReceived: (pi) => stripe.received(pi),
+      float: async () => {
+        const v = await gov.settlement.summary();
+        return { available: v.available, outstanding: v.outstanding, revenue: v.revenue, maxOutstanding: v.maxOutstanding };
+      },
+      stake: async () => ({ vaultBalance: [...stake.stakes.values()].reduce((a, b) => a + b, 0n) + stake.reserve, reserve: stake.reserve }),
+      holdsOpenTotal: async () => [...gov.holdRows.values()].filter((r) => r.open).reduce((a, r) => a + r.amount, 0n),
+      isSettled: (id) => gov.settlement.isSettled(id),
+      settledIn: (tx, id) => gov.settlement.settledIn(tx, id),
+      verdictOutcome: async (id) => gov.status(id).outcome,
+    },
     now: clock.now,
     randomBytes: (n: number) => Buffer.alloc(n, ++seq),
     audit: (e) => audits.push(e),

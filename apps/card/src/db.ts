@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
@@ -53,11 +53,26 @@ CREATE TABLE agent_ledger (
 CREATE INDEX agent_ledger_agent ON agent_ledger (agent_id, at);
 `;
 
+/** Schema 5: the reconciliation and proof-of-reserves reports (`reconcile.ts`), each with its digest and HCS message. */
+const REPORTS = `
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  data TEXT NOT NULL CHECK (json_valid(data)),
+  hcs_seq INTEGER,
+  hcs_tx TEXT
+);
+CREATE INDEX reports_at ON reports (at);
+`;
+
 /** Each step takes a database at version `from` to `from + 1`. */
 const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 1, sql: OPERATORS },
   { from: 2, sql: OPERATORS_REMOVED },
   { from: 3, sql: AGENT_LEDGER },
+  { from: 4, sql: REPORTS },
 ];
 
 const SCHEMA = `
@@ -88,7 +103,8 @@ CREATE TABLE ledger_entries (
 CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (kind, memo) WHERE kind <> 'stake';
 ${OPERATORS}
 ${OPERATORS_REMOVED}
-${AGENT_LEDGER}`;
+${AGENT_LEDGER}
+${REPORTS}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };

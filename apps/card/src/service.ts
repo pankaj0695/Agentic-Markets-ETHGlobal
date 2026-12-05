@@ -27,6 +27,7 @@ import { OperatorUnavailable, type OperatorRegistry, type OperatorStatus, type O
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { GovernedFlow, type GovernedDeps } from "./governed/flow.js";
 import { keyedTurns } from "./relayerLock.js";
+import { ReportStore, publishReports, reconcileDue, runReconciliation, type ReconReport, type ReconcileReads } from "./reconcile.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
@@ -78,6 +79,8 @@ export type JobServiceDeps = {
   payout?: PayoutPort;
   /** The HCS audit topic for the agent ledger's entries and the reconciliation reports; absent, they are only stored and audited. */
   hcs?: HcsPort;
+  /** The reads a reconciliation report needs (`reconcile.ts`); absent, the service writes no reports. */
+  reconcile?: ReconcileReads;
   judge?: JudgePort;
   /** Runs the checks of operators whose checks could not be read yet (`OperatorRegistry.recheck`); every sweep calls it first. */
   recheckOperators?(): Promise<void>;
@@ -269,6 +272,8 @@ export class JobService {
   private readonly gov: GovernedFlow | undefined;
   /** The per-agent revenue and cost ledger (`agent_ledger` table). */
   private readonly ledger: AgentLedger;
+  /** The reconciliation reports (`reports` table). */
+  private readonly reports: ReportStore;
   /**
    * Governed mode: one job per seller from the guarantor's check through that job's first lock attempt, so the next
    * job's check reads the position after the previous lock (in-process: nothing is held across a restart).
@@ -278,6 +283,7 @@ export class JobService {
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
     this.ledger = new AgentLedger(d.store.db);
+    this.reports = new ReportStore(d.store.db);
     if (d.governed) {
       if (!d.stake) throw new Error("governed mode needs the stack's StakeVaultV2 as the stake port");
       this.gov = new GovernedFlow(d.governed, {
@@ -460,6 +466,28 @@ export class JobService {
     } catch (err) {
       this.d.log?.("card sweep: agent ledger step failed", { error: errorMessage(err) });
     }
+    try {
+      await this.reconcileStep();
+    } catch (err) {
+      this.d.log?.("card sweep: reconciliation failed", { error: errorMessage(err) });
+    }
+  }
+
+  /**
+   * The sweep's reconciliation: a report once every `RECONCILE_EVERY_SEC` (the first sweep after a start writes one
+   * when the last is older), and every stored report not yet on HCS is published.
+   */
+  private async reconcileStep(): Promise<void> {
+    const deps = { reports: this.reports, ...(this.d.hcs ? { hcs: this.d.hcs } : {}), ...(this.d.log ? { log: this.d.log } : {}) };
+    if (!this.d.reconcile || !reconcileDue(this.reports, this.d.now())) return publishReports(deps);
+    await runReconciliation({ ...deps, reads: this.d.reconcile, jobs: () => this.d.store.list(), now: () => this.d.now(), ...(this.d.audit ? { audit: this.d.audit } : {}) });
+  }
+
+  /** The latest reconciliation report with its digest and HCS message (`GET /audit/reserves`); `NOT_FOUND` before the first. */
+  latestReport(): ReconReport & { digest: Hex; hcs?: { sequenceNumber: number; txId: string } } {
+    const latest = this.reports.latest();
+    if (!latest) throw new JobError("NOT_FOUND", 404, "no reconciliation report yet");
+    return { ...latest.report, digest: latest.digest, ...(latest.hcs ? { hcs: latest.hcs } : {}) };
   }
 
   /**
