@@ -343,10 +343,14 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const stripe = liveStripe(keys);
   const merchants = [longZeroEvmAddress(env.MERCHANT_ACCOUNT_ID) as Address];
   let service: JobService | undefined;
+  const workerIdentity = {
+    key: prefixes.worker,
+    address: worker.identity.address,
+    agent: createWorkerAgent({ client: worker.client, worker: worker.identity.address, spendWallet, catalogUrls: catalogUrls(raw), log }),
+  };
   const workerPort = researchWorker({
-    seller: sellerAgent,
-    worker: createWorkerAgent({ client: worker.client, worker: worker.identity.address, spendWallet, catalogUrls: catalogUrls(raw), log }),
-    workerAddress: worker.identity.address,
+    sellerFor: async () => sellerAgent,
+    workerFor: async () => workerIdentity,
     merchants,
     deliver: (jobId, text) => {
       if (!service) throw new Error("card service is not ready");

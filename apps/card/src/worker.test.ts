@@ -84,9 +84,8 @@ function fakes(
     },
   };
   const port = researchWorker({
-    seller,
-    worker,
-    workerAddress: WORKER,
+    sellerFor: async () => seller,
+    workerFor: async () => ({ key: "WORKER_RESEARCH", address: WORKER, agent: worker }),
     merchants: [MERCHANT],
     deliver: async (jobId, text) => {
       calls.push(`deliver ${jobId}`);
@@ -377,6 +376,116 @@ describe("researchWorker", () => {
     const { fundedUsdc: _f, ...noFunds } = financedJob();
     await expect(f.port.start(noFunds)).rejects.toThrow(/funded/);
     expect(f.calls).toEqual([]);
+  });
+});
+
+describe("researchWorker with several worker identities", () => {
+  const WORKER_B: Address = "0x4444444444444444444444444444444444444444";
+
+  /** Each identity's `buy` waits for the test to answer it; every step is logged in `trace`. */
+  function lanes() {
+    const trace: string[] = [];
+    const answers = new Map<string, ReturnType<typeof deferred<PurchaseOutcome>>>();
+    const agentOf = (name: string) => ({
+      async buy(r: PurchaseRequest) {
+        trace.push(`${name} buy ${r.purchaseId}`);
+        const d = deferred<PurchaseOutcome>();
+        answers.set(r.purchaseId, d);
+        const out = await d.promise;
+        trace.push(`${name} bought ${r.purchaseId}`);
+        return out;
+      },
+      async release() {
+        return { txHash: `0x${"02".repeat(32)}` as Hex };
+      },
+    });
+    const identities = {
+      WORKER_RESEARCH: { key: "WORKER_RESEARCH", address: WORKER, agent: agentOf("research") },
+      WORKER_COMPUTE: { key: "WORKER_COMPUTE", address: WORKER_B, agent: agentOf("compute") },
+    };
+    const budgets: { operator: string; worker: Address }[] = [];
+    const port = researchWorker({
+      sellerFor: async (job) => ({
+        async setBudgets(_id: Hex, b: WorkerBudget[]) {
+          budgets.push({ operator: job.operatorId ?? "?", worker: b[0]!.worker });
+          return { txHash: `0x${"01".repeat(32)}` as Hex };
+        },
+      }),
+      workerFor: async (job) => (job.agentId === "compute-bot" ? identities.WORKER_COMPUTE : identities.WORKER_RESEARCH),
+      merchants: [MERCHANT],
+      deliver: async (jobId) => {
+        trace.push(`deliver ${jobId}`);
+      },
+      drain: { sleep: async () => {} },
+    });
+    const answer = async (jobId: string) => {
+      for (let i = 0; i < 20 && !answers.has(jobId); i++) await flush();
+      answers.get(jobId)!.resolve(COMMITTED);
+    };
+    return { port, trace, budgets, answer };
+  }
+
+  it("two jobs on two workers buy in parallel: both purchases are open at once", async () => {
+    const l = lanes();
+    const a = l.port.start(financedJob({ id: "job_a", operatorId: "acme" }));
+    const b = l.port.start(financedJob({ id: "job_b", agentId: "compute-bot", operatorId: "beta", receivableId: `0x${"ef".repeat(32)}` }));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(l.trace).toEqual(["research buy job_a", "compute buy job_b"]);
+    await l.answer("job_b");
+    await l.answer("job_a");
+    await Promise.all([a, b]);
+    // job_b finished first although job_a started first: neither waited for the other.
+    expect(l.trace.indexOf("compute bought job_b")).toBeLessThan(l.trace.indexOf("research bought job_a"));
+    expect(l.trace).toEqual(expect.arrayContaining(["deliver job_a", "deliver job_b"]));
+    // Each budget goes to the job's own worker, set by the job's own operator.
+    expect(l.budgets).toEqual(expect.arrayContaining([{ operator: "acme", worker: WORKER }, { operator: "beta", worker: WORKER_B }]));
+  });
+
+  it("two jobs on one worker do not overlap: the second buys only after the first finished", async () => {
+    const l = lanes();
+    const a = l.port.start(financedJob({ id: "job_a" }));
+    const b = l.port.start(financedJob({ id: "job_b", receivableId: `0x${"ef".repeat(32)}` }));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(l.trace).toEqual(["research buy job_a"]);
+    await l.answer("job_a");
+    await l.answer("job_b");
+    await Promise.all([a, b]);
+    expect(l.trace.indexOf("research buy job_b")).toBeGreaterThan(l.trace.indexOf("research bought job_a"));
+  });
+
+  it("keeps a reservation pending on its own worker: another worker's purchase does not try to clear it", async () => {
+    const releases: string[] = [];
+    const failing = (name: string) => ({
+      async buy(): Promise<PurchaseOutcome> {
+        return { status: "rejected", stage: "pay", code: "COSIGNER_REFUSED", spendId: SPEND };
+      },
+      async release(spendId: Hex) {
+        releases.push(`${name} ${spendId.slice(0, 6)}`);
+        throw new ToolCallError("release_spend", { code: "RESERVATION_NOT_EXPIRED" });
+      },
+    });
+    const ok = {
+      async buy(): Promise<PurchaseOutcome> {
+        return COMMITTED;
+      },
+      async release(spendId: Hex) {
+        releases.push(`compute ${spendId.slice(0, 6)}`);
+        return { txHash: `0x${"02".repeat(32)}` as Hex };
+      },
+    };
+    const port = researchWorker({
+      sellerFor: async () => ({ setBudgets: async () => ({ txHash: `0x${"01".repeat(32)}` as Hex }) }),
+      workerFor: async (job) =>
+        job.agentId === "compute-bot" ? { key: "WORKER_COMPUTE", address: WORKER_B, agent: ok } : { key: "WORKER_RESEARCH", address: WORKER, agent: failing("research") },
+      merchants: [MERCHANT],
+      deliver: async () => {},
+      drain: { sleep: async () => {}, maxWaitMs: 0 },
+    });
+    await expect(port.start(financedJob({ id: "job_a" }))).rejects.toThrow(/rejected at pay/);
+    await port.start(financedJob({ id: "job_b", agentId: "compute-bot", receivableId: `0x${"ef".repeat(32)}` }));
+    expect(releases).toEqual([]);
+    await expect(port.start(financedJob({ id: "job_c", receivableId: `0x${"12".repeat(32)}` }))).rejects.toThrow(/rejected at pay/);
+    expect(releases).toEqual([`research ${SPEND.slice(0, 6)}`]);
   });
 });
 

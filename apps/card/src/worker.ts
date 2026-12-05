@@ -3,11 +3,14 @@
  * job's receivable, buys the `research` service for the brief over x402, and delivers what it bought as a plain-text
  * report through `JobService.deliver`. The report only renders the purchased body: it never adds sources.
  *
- * Every job shares one worker identity and one spend wallet, which holds at most one open reservation
- * (`WALLET_BUSY`): budgets and purchases therefore run one job at a time; delivery runs outside that queue. A job
- * whose deadline passed while it waited is refused before anything is budgeted or bought.
- * A reservation a failed purchase may have left open is kept as pending and cleared before the next purchase: released
- * (refused until it expires, 600 s + 180 s after a co-signature) or, when it was paid, committed by replaying the buy.
+ * Each catalogue agent names a worker identity, and each worker identity has one spend wallet, which holds at most one
+ * open reservation (`WALLET_BUSY`). So every worker identity has its own lane: a purchase queue and a pending list.
+ * Jobs whose agents use different workers buy in parallel; jobs sharing a worker run their budget and purchase one at
+ * a time. Delivery runs outside the queue. The budget is set by the seller agent of the job's operator, which owns the
+ * receivable. A job whose deadline passed while it waited is refused before anything is budgeted or bought.
+ * A reservation a failed purchase may have left open is kept as pending on its lane and cleared before that lane's
+ * next purchase: released (refused until it expires, 600 s + 180 s after a co-signature) or, when it was paid,
+ * committed by replaying the buy.
  */
 import { PurchaseError, ToolCallError, type Log, type PurchaseOutcome, type PurchaseRequest, type SellerAgent, type WorkerAgent } from "@casheth/agents";
 import type { Address, Hex } from "viem";
@@ -27,10 +30,17 @@ const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolv
 /** A reservation that may still hold the spend wallet: `release` frees an unpaid one, `commit` replays a paid purchase. */
 type Pending = { spendId: Hex; jobId: string; request: PurchaseRequest; action: "release" | "commit" };
 
+/** A worker identity: `key` names its lane (its identity prefix), `address` gets the budget, `agent` buys. */
+export type WorkerIdentity = { key: string; address: Address; agent: Pick<WorkerAgent, "buy" | "release"> };
+
+/** One worker identity's purchase queue and pending reservations. */
+type Lane = { worker: WorkerIdentity; tail: Promise<unknown>; pending: Pending[] };
+
 export function researchWorker(o: {
-  seller: Pick<SellerAgent, "setBudgets">;
-  worker: Pick<WorkerAgent, "buy" | "release">;
-  workerAddress: Address;
+  /** The seller agent of the job's operator: it owns the receivable, so it sets the worker's budget on it. */
+  sellerFor(job: Job): Promise<Pick<SellerAgent, "setBudgets">>;
+  /** The worker identity that buys for the job's agent. */
+  workerFor(job: Job): Promise<WorkerIdentity>;
   merchants: Address[];
   /** `JobService.deliver`. */
   deliver(jobId: string, text: string): Promise<unknown>;
@@ -47,24 +57,32 @@ export function researchWorker(o: {
   const maxWaitMs = o.drain?.maxWaitMs ?? DRAIN_MAX_WAIT_MS;
   const sleep = o.drain?.sleep ?? sleepMs;
 
-  /** The tail of the purchase queue; a failed purchase does not block the next. */
-  let tail: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = tail.then(fn);
-    tail = run.catch(() => undefined);
+  const lanes = new Map<string, Lane>();
+  const laneOf = (worker: WorkerIdentity): Lane => {
+    let lane = lanes.get(worker.key);
+    if (!lane) {
+      lane = { worker, tail: Promise.resolve(), pending: [] };
+      lanes.set(worker.key, lane);
+    }
+    return lane;
+  };
+
+  /** Runs `fn` after the lane's queued purchases; a failed purchase does not block the next. */
+  const serial = <T>(lane: Lane, fn: () => Promise<T>): Promise<T> => {
+    const run = lane.tail.then(fn);
+    lane.tail = run.catch(() => undefined);
     return run;
   };
 
-  const pending: Pending[] = [];
-  const keep = (p: Pending) => {
-    if (!pending.some((q) => q.spendId.toLowerCase() === p.spendId.toLowerCase())) pending.push(p);
+  const keep = (lane: Lane, p: Pending) => {
+    if (!lane.pending.some((q) => q.spendId.toLowerCase() === p.spendId.toLowerCase())) lane.pending.push(p);
   };
 
   /** One attempt to clear a pending reservation; `cleared` when it no longer holds the wallet. Never throws. */
-  async function settle(p: Pending): Promise<{ cleared: boolean; fields: Record<string, unknown> }> {
+  async function settle(lane: Lane, p: Pending): Promise<{ cleared: boolean; fields: Record<string, unknown> }> {
     if (p.action === "commit") {
       try {
-        const replay = await o.worker.buy(p.request);
+        const replay = await lane.worker.agent.buy(p.request);
         if (replay.status === "committed") return { cleared: true, fields: { transactionId: replay.transactionId } };
         return { cleared: false, fields: replay.status === "rejected" ? { stage: replay.stage, code: replay.code } : { reason: replay.reason } };
       } catch (err) {
@@ -72,7 +90,7 @@ export function researchWorker(o: {
       }
     }
     try {
-      const { txHash } = await o.worker.release(p.spendId);
+      const { txHash } = await lane.worker.agent.release(p.spendId);
       return { cleared: true, fields: { txHash } };
     } catch (err) {
       if (err instanceof ToolCallError && err.code === "RESERVATION_NOT_OPEN") return { cleared: true, fields: { code: err.code } };
@@ -88,11 +106,12 @@ export function researchWorker(o: {
    * Retries every pending reservation, then every `everyMs` while any remains, for at most `maxWaitMs`; then the
    * purchase goes ahead and the leftovers stay for the next job. Never throws.
    */
-  async function drain(): Promise<void> {
+  async function drain(lane: Lane): Promise<void> {
+    const { pending } = lane;
     let waited = 0;
     for (;;) {
       for (const p of [...pending]) {
-        const { cleared, fields } = await settle(p);
+        const { cleared, fields } = await settle(lane, p);
         if (cleared) pending.splice(pending.indexOf(p), 1);
         log(cleared ? "card worker: pending reservation cleared" : "card worker: pending reservation still open", { jobId: p.jobId, spendId: p.spendId, action: p.action, ...fields });
       }
@@ -112,9 +131,10 @@ export function researchWorker(o: {
   }
 
   /** Budget, then buy; resolves with the purchased body. */
-  async function purchase(job: Job, id: Hex, funded: bigint): Promise<unknown> {
+  async function purchase(lane: Lane, job: Job, id: Hex, funded: bigint): Promise<unknown> {
+    const worker = lane.worker.agent;
     try {
-      await drain();
+      await drain(lane);
     } catch (err) {
       log("card worker: draining pending reservations failed", { jobId: job.id, error: messageOf(err) });
     }
@@ -122,25 +142,26 @@ export function researchWorker(o: {
     if (job.deadline !== undefined && now() > job.deadline) {
       throw new Error(`job ${job.id} passed its deadline while waiting to buy; nothing was bought`);
     }
-    await o.seller.setBudgets(id, [{ worker: o.workerAddress, alloc: funded, maxPerTx: funded, maxDaily: funded, merchants: [...o.merchants] }]);
+    const seller = await o.sellerFor(job);
+    await seller.setBudgets(id, [{ worker: lane.worker.address, alloc: funded, maxPerTx: funded, maxDaily: funded, merchants: [...o.merchants] }]);
     const request: PurchaseRequest = { id, service: "research", budgetHint: funded, purchaseId: job.id, query: job.brief };
     let outcome: PurchaseOutcome;
     try {
-      outcome = await o.worker.buy(request);
+      outcome = await worker.buy(request);
     } catch (err) {
       if (err instanceof PurchaseError) {
         // One immediate attempt (usually refused before expiry); otherwise it stays pending for the next purchase.
         const entry: Pending = { spendId: err.spendId, jobId: job.id, request, action: "release" };
-        const { cleared, fields } = await settle(entry);
+        const { cleared, fields } = await settle(lane, entry);
         const message = !cleared ? "card worker: could not release the reservation; keeping it pending" : fields.txHash ? "card worker: released the reservation" : "card worker: the reservation is no longer open";
         log(message, { jobId: job.id, spendId: err.spendId, ...fields });
-        if (!cleared) keep(entry);
+        if (!cleared) keep(lane, entry);
       }
       throw err;
     }
     if (outcome.status === "rejected") {
       if (outcome.spendId) {
-        keep({ spendId: outcome.spendId, jobId: job.id, request, action: "release" });
+        keep(lane, { spendId: outcome.spendId, jobId: job.id, request, action: "release" });
         log("card worker: payment refused; the reservation is pending release", { jobId: job.id, spendId: outcome.spendId, code: outcome.code });
       } else if (outcome.stage === "pay") {
         log("card worker: payment refused; the reservation may be left open until it expires", { jobId: job.id, code: outcome.code });
@@ -154,7 +175,7 @@ export function researchWorker(o: {
     for (let attempt = 2; attempt <= COMMIT_ATTEMPTS; attempt++) {
       let retry: PurchaseOutcome;
       try {
-        retry = await o.worker.buy(request);
+        retry = await worker.buy(request);
       } catch (err) {
         log("card worker: commit retry failed", { jobId: job.id, spendId: paid.spendId, attempt, error: messageOf(err) });
         break;
@@ -167,7 +188,7 @@ export function researchWorker(o: {
       paid = retry;
     }
     log("card worker: research paid but not committed; delivering anyway", { jobId: job.id, spendId: paid.spendId, transactionId: paid.transactionId, reason: paid.reason });
-    keep({ spendId: paid.spendId, jobId: job.id, request, action: "commit" });
+    keep(lane, { spendId: paid.spendId, jobId: job.id, request, action: "commit" });
     return paid.body;
   }
 
@@ -178,7 +199,8 @@ export function researchWorker(o: {
       if (job.fundedUsdc === undefined) throw new Error(`job ${job.id} has no funded amount`);
       const funded = BigInt(job.fundedUsdc);
       if (funded <= 0n) throw new Error(`job ${job.id} has no funded amount (${job.fundedUsdc})`);
-      const body = await serial(() => purchase(job, id, funded));
+      const lane = laneOf(await o.workerFor(job));
+      const body = await serial(lane, () => purchase(lane, job, id, funded));
       await o.deliver(job.id, composeReport(job.brief, body));
     },
   };
