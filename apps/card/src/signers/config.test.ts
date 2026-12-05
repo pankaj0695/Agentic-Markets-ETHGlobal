@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CARD_STACK_PATH, loadCardStack } from "./stack.js";
 import { DEFAULT_SIGNER_PORTS, loadSignerConfig } from "./config.js";
@@ -129,6 +130,27 @@ describe("loadCardStack", () => {
     expect(stack.chainId).toBe(296);
     expect(stack.verdictRegistry).toBe("0x0000000000000000000000000000000000000007");
     expect(stack.stakeVaultV2).toBe(A(9));
+  });
+
+  it("reads the deploy script's real record (a copy of the testnet card-stack.json): nested addresses, signer sets as attestorSet, ...", () => {
+    const fixture = fileURLToPath(new URL("../test/fixtures/card-stack.json", import.meta.url));
+    expect(loadCardStack(fixture)).toEqual({
+      chainId: 296,
+      council: "0xD5d977E6703f76AC8387f8Ea863797CFf8F2f7e9",
+      timelock: "0xEc0B4735267D97EbB09B08EFbc0F1dD2205E59F9",
+      attestors: "0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C",
+      evaluators: "0x44C4d6718EcE3D1cC888e6Eb0020BCc6fd247C59",
+      arbiters: "0xc5b12967Ff468897f090e51311D084ac38f40Ad7",
+      holdAttestor: "0xfb172aE6537caec7558414c8edfba03ee6936224",
+      verdictRegistry: "0xe11Ba28e6c81Cd53aea1bC701307a07F0Aea9f6b",
+      settlementVault: "0xb86Ca7Be3B9d16229f46bf24B693Ec9A251977d8",
+      stakeVaultV2: "0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4",
+    });
+  });
+
+  it("refuses a nested record missing an address, naming the key", () => {
+    const nested = { chainId: 296, addresses: { council: A(1), timelock: A(2), attestorSet: A(3), evaluatorSet: A(4), arbiterSet: A(5), holdAttestor: A(6), verdictRegistry: A(7), settlementVault: A(8) } };
+    expect(() => loadCardStack(write(JSON.stringify(nested)))).toThrow(/Invalid .*card-stack\.json: .*addresses\.stakeVaultV2/);
   });
 
   it("refuses a missing file, invalid JSON, the empty placeholder and a malformed address, naming the file and the key", () => {

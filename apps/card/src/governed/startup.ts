@@ -4,91 +4,18 @@
  * and to each other, as the spec says), and the configured signers, whose `/health` addresses must be members of
  * their set (a signer that is down is a warning; one that is not a member stops the start).
  */
-import { existsSync, readFileSync } from "node:fs";
 import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
-import { getAddress, isAddress, type Address, type PublicClient } from "viem";
-import { z } from "zod";
+import type { Address, PublicClient } from "viem";
 import type { SignerEndpoint } from "../signers/client.js";
+import { loadCardStack, type CardStack } from "../signers/stack.js";
 import { SIGNER_ROLES, readSignerSet, signerHealth, type SignerRole, type SignerSetView } from "./signers.js";
 
-export type GovernedStack = {
-  chainId: number;
-  holdAttestor: Address;
-  verdictRegistry: Address;
-  settlementVault: Address;
-  stakeVaultV2: Address;
-  attestors: Address;
-  evaluators: Address;
-  arbiters: Address;
-  council?: Address;
-  timelock?: Address;
-};
+/** The card stack record's addresses (`signers/stack.ts` reads the deploy script's shape). */
+export type GovernedStack = CardStack;
 
-const address = z
-  .string()
-  .refine((v) => isAddress(v, { strict: false }), "not an EVM address")
-  .transform((v) => getAddress(v) as Address);
-
-/** The deploy script's record: nested `addresses` (signer sets as `attestorSet`, ...), `roles` and `parameters`. */
-const Nested = z.looseObject({
-  chainId: z.number().int().positive(),
-  addresses: z.looseObject({
-    council: address.optional(),
-    timelock: address.optional(),
-    attestorSet: address,
-    evaluatorSet: address,
-    arbiterSet: address,
-    holdAttestor: address,
-    verdictRegistry: address,
-    settlementVault: address,
-    stakeVaultV2: address,
-  }),
-});
-/** The flat shape (`signers/stack.ts`): addresses at the top level, signer sets as `attestors`, ... */
-const Flat = z.looseObject({
-  chainId: z.number().int().positive(),
-  council: address.optional(),
-  timelock: address.optional(),
-  attestors: address,
-  evaluators: address,
-  arbiters: address,
-  holdAttestor: address,
-  verdictRegistry: address,
-  settlementVault: address,
-  stakeVaultV2: address,
-});
-
+/** `CARD_STACK_FILE`: the deploy script's record, read and checked by the loader the signer services share. */
 export function loadGovernedStack(path: string): GovernedStack {
-  if (!existsSync(path)) throw new Error(`CARD_STACK_FILE ${path} does not exist: deploy the card stack with contracts/script/05_DeployCardStack.s.sol, which writes it`);
-  let json: unknown;
-  try {
-    json = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    throw new Error(`CARD_STACK_FILE ${path} is not valid JSON`);
-  }
-  const nested = Nested.safeParse(json);
-  if (nested.success) {
-    const a = nested.data.addresses;
-    return {
-      chainId: nested.data.chainId,
-      holdAttestor: a.holdAttestor,
-      verdictRegistry: a.verdictRegistry,
-      settlementVault: a.settlementVault,
-      stakeVaultV2: a.stakeVaultV2,
-      attestors: a.attestorSet,
-      evaluators: a.evaluatorSet,
-      arbiters: a.arbiterSet,
-      ...(a.council ? { council: a.council } : {}),
-      ...(a.timelock ? { timelock: a.timelock } : {}),
-    };
-  }
-  const flat = Flat.safeParse(json);
-  if (flat.success) {
-    const { chainId, holdAttestor, verdictRegistry, settlementVault, stakeVaultV2, attestors, evaluators, arbiters, council, timelock } = flat.data;
-    return { chainId, holdAttestor, verdictRegistry, settlementVault, stakeVaultV2, attestors, evaluators, arbiters, ...(council ? { council } : {}), ...(timelock ? { timelock } : {}) };
-  }
-  const issues = nested.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
-  throw new Error(`CARD_STACK_FILE ${path} is not a card stack record (${issues})`);
+  return loadCardStack(path);
 }
 
 /** What the wiring checks read: the signer sets, the vault's minimum lock and the registry's dispute bond. */

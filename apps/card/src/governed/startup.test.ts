@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
 import { createPublicClient, getAddress, type Address } from "viem";
 import { describe, expect, it } from "vitest";
@@ -9,7 +10,7 @@ import { checkGovernedWiring, checkSigners, loadGovernedStack } from "./startup.
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ROUTER = A(1), USDC = A(2), REGISTRY = A(3), RELAYER = A(4);
-const stack = { chainId: 296, attestors: A(10), evaluators: A(11), arbiters: A(12), holdAttestor: A(13), verdictRegistry: A(14), settlementVault: A(15), stakeVaultV2: A(16) };
+const stack = { chainId: 296, council: A(20), timelock: A(21), attestors: A(10), evaluators: A(11), arbiters: A(12), holdAttestor: A(13), verdictRegistry: A(14), settlementVault: A(15), stakeVaultV2: A(16) };
 const members = [A(100), A(101), A(102)];
 
 function write(json: unknown): string {
@@ -20,26 +21,15 @@ function write(json: unknown): string {
 }
 
 describe("loadGovernedStack", () => {
-  it("reads the deploy script's nested record (signer sets as attestorSet, ...)", () => {
-    const file = write({
-      chainId: 296,
-      addresses: { council: A(20), timelock: A(21), attestorSet: A(10), evaluatorSet: A(11), arbiterSet: A(12), holdAttestor: A(13), verdictRegistry: A(14), settlementVault: A(15), stakeVaultV2: A(16), repaymentRouter: ROUTER },
-      roles: { attestors: members, attestorThreshold: 2 },
-      parameters: { disputeWindow: 86_400 },
-      deployer: A(30),
-      deployedBlock: 7,
-    });
-    expect(loadGovernedStack(file)).toEqual({ ...stack, council: A(20), timelock: A(21) });
-  });
-
-  it("also reads the flat shape", () => {
-    expect(loadGovernedStack(write(stack))).toEqual(stack);
+  it("reads the deploy script's real record (a copy of the testnet card-stack.json)", () => {
+    const stack = loadGovernedStack(fileURLToPath(new URL("../test/fixtures/card-stack.json", import.meta.url)));
+    expect(stack).toMatchObject({ chainId: 296, attestors: "0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C", stakeVaultV2: "0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4" });
   });
 
   it("refuses a missing file, bad JSON and the {} placeholder", () => {
-    expect(() => loadGovernedStack("/no/such/card-stack.json")).toThrow(/does not exist/);
+    expect(() => loadGovernedStack("/no/such/card-stack.json")).toThrow(/Missing/);
     expect(() => loadGovernedStack(write("{"))).toThrow(/not valid JSON/);
-    expect(() => loadGovernedStack(write({}))).toThrow(/not a card stack record/);
+    expect(() => loadGovernedStack(write({}))).toThrow(/Invalid/);
   });
 });
 

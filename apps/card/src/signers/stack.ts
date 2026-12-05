@@ -1,7 +1,8 @@
 /**
  * The card governance stack record, `deployments/testnet/card-stack.json`, written by
- * `contracts/script/05_DeployCardStack.s.sol`. Only the addresses and the chain id are read; the script's other keys
- * (parameters, deployer, block) pass through untouched.
+ * `contracts/script/05_DeployCardStack.s.sol`: top-level `chainId`, `deployedBlock`, `deployer`, `parameters`, `roles`
+ * and an `addresses` object (the signer sets as `attestorSet`, `evaluatorSet`, `arbiterSet`). Only the addresses and
+ * the chain id are read; the flat shape (addresses at the top level, the sets as `attestors`, ...) is read too.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,22 @@ export const CardStackSchema = z.looseObject({
   stakeVaultV2: address,
 });
 
+/** The deploy script's shape: the addresses nested under `addresses`. */
+const DeployedRecordSchema = z.looseObject({
+  chainId: z.number().int().positive(),
+  addresses: z.looseObject({
+    council: address,
+    timelock: address,
+    attestorSet: address,
+    evaluatorSet: address,
+    arbiterSet: address,
+    holdAttestor: address,
+    verdictRegistry: address,
+    settlementVault: address,
+    stakeVaultV2: address,
+  }),
+});
+
 export type CardStack = Pick<z.infer<typeof CardStackSchema>, "chainId" | "council" | "timelock" | "attestors" | "evaluators" | "arbiters" | "holdAttestor" | "verdictRegistry" | "settlementVault" | "stakeVaultV2">;
 
 export function loadCardStack(path: string = CARD_STACK_PATH): CardStack {
@@ -39,6 +56,26 @@ export function loadCardStack(path: string = CARD_STACK_PATH): CardStack {
     json = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     throw new Error(`${path} is not valid JSON`);
+  }
+  if (json !== null && typeof json === "object" && "addresses" in json) {
+    const deployed = DeployedRecordSchema.safeParse(json);
+    if (!deployed.success) {
+      const issues = deployed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
+      throw new Error(`Invalid ${path}: ${issues}`);
+    }
+    const a = deployed.data.addresses;
+    return {
+      chainId: deployed.data.chainId,
+      council: a.council,
+      timelock: a.timelock,
+      attestors: a.attestorSet,
+      evaluators: a.evaluatorSet,
+      arbiters: a.arbiterSet,
+      holdAttestor: a.holdAttestor,
+      verdictRegistry: a.verdictRegistry,
+      settlementVault: a.settlementVault,
+      stakeVaultV2: a.stakeVaultV2,
+    };
   }
   const result = CardStackSchema.safeParse(json);
   if (!result.success) {
