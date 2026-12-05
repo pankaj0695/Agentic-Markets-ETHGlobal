@@ -16,11 +16,12 @@ import {
   type JobEvent,
   type JobState,
 } from "@casheth/engine";
-import { keccak256, toHex, type Address } from "viem";
+import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import type { ReserveLedger } from "./reserve.js";
+import { CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
 
@@ -49,6 +50,11 @@ export type JobServiceDeps = {
   stripe: StripePort;
   credit: CreditPort;
   reserve: ReserveLedger;
+  /**
+   * Vault mode: operator stake is locked in the on-chain `StakeVault` for every financed job and the vault covers a
+   * failed one. Absent: the JSON ledger (`reserve`) and the guarantor cover it, as before.
+   */
+  stake?: StakePort;
   worker: WorkerPort;
   payout?: PayoutPort;
   judge?: JudgePort;
@@ -75,6 +81,10 @@ export type PublicJob = {
   disputed?: boolean;
   history: { event: string; at: number }[];
   deliverable?: { text: string };
+  /** Vault mode: the operator stake locked for the job. */
+  stakeLock?: { amountUsdc: string; tx?: Hex };
+  /** Vault mode, once covered: how the lenders were paid, and the transaction that paid them. */
+  cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; tx?: Hex };
 };
 
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
@@ -104,6 +114,8 @@ export class JobService {
     if (!Number.isSafeInteger(i.maxTipCents)) throw new JobError("BAD_TIP", 400, "maxTipCents must be an integer");
     const terms = checkJobTerms({ priceCents: BigInt(agent.priceCents), maxTipCents: BigInt(i.maxTipCents) });
     if (!terms.ok) throw new JobError(terms.code, 400, `job terms refused: ${terms.code}`);
+    const refusal = await this.stakeRefusalFor(agent.seller);
+    if (refusal) throw new JobError(refusal, 409, `the agent's operator cannot take a job now: ${refusal}`);
 
     const id = `job_${this.d.randomBytes(8).toString("hex")}`;
     const token = this.d.randomBytes(32).toString("hex");
@@ -210,6 +222,11 @@ export class JobService {
     if (j.failure !== undefined) out.failure = j.failure;
     if (j.disputed !== undefined) out.disputed = j.disputed;
     if (j.deliverable && SHOWS_DELIVERABLE.has(j.state)) out.deliverable = { text: j.deliverable.text };
+    if (j.stakeLock) out.stakeLock = { amountUsdc: j.stakeLock.amountUsdc, ...(j.stakeLock.tx ? { tx: j.stakeLock.tx } : {}) };
+    if (this.d.stake && j.state === "covered" && j.cover) {
+      const { owedUsdc, fromStake, fromReserve, lenderLoss, fromGuarantor, repayTx } = j.cover;
+      out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}), ...(repayTx ? { tx: repayTx } : {}) };
+    }
     return out;
   }
 
@@ -262,6 +279,8 @@ export class JobService {
     }
     const total = job.priceCents + job.maxTipCents;
     if (hold.amountCapturableCents !== total) return this.refuse(job, paymentIntentId, ["holdFailed"], "HOLD_AMOUNT_MISMATCH");
+    const refusal = await this.stakeRefusalFor(job.seller);
+    if (refusal) return this.refuse(job, paymentIntentId, ["holdFailed"], refusal);
 
     // No await from here until the job is stored as held: the limits see every other job's committed state.
     const open = this.d.store.openByFingerprint(hold.cardFingerprint);
@@ -329,25 +348,112 @@ export class JobService {
       return;
     }
     delete job.financeUnconfirmed;
-    this.advance(job, "financed", {
+    const funding = {
       receivableId: funded.receivableId,
       fundedUsdc: funded.fundedUsdc.toString(),
       ...(funded.txHash ? { financeTx: funded.txHash } : {}),
-    });
+    };
+    if (!this.d.stake) {
+      this.advance(job, "financed", funding);
+      return;
+    }
+    Object.assign(job, funding);
+    this.d.store.put(job);
+    await this.lockAndFinance(job);
   }
 
-  /** A held job's retry: after an unconfirmed attempt, a receivable already funded is adopted instead of financing again. */
+  /**
+   * A held job's retry: after an unconfirmed attempt, a receivable already funded is adopted instead of financing again.
+   * In vault mode a job that is funded but still held only lacks its stake lock.
+   */
   private async retryFinance(job: Job): Promise<void> {
+    if (this.d.stake && job.receivableId) return this.lockAndFinance(job);
     if (job.financeUnconfirmed) {
       const found = await this.lookupFinance(job);
       if (!found) return; // recorded; the next sweep tries again
       if (found.state === "funded") {
         this.adopt(job, found);
+        if (this.d.stake) return this.lockAndFinance(job);
         this.advance(job, "financed");
         return;
       }
     }
     return this.finance(job);
+  }
+
+  // --- vault mode: stake locks ---
+
+  /** Vault mode: why the operator cannot take a job now (`stakeRefusal` on its vault position); undefined otherwise. */
+  private async stakeRefusalFor(operator: Address): Promise<StakeRefusal | undefined> {
+    if (!this.d.stake) return undefined;
+    return stakeRefusal(await this.d.stake.position(operator), this.d.stake.minLock);
+  }
+
+  /**
+   * Vault mode: a funded job becomes `financed` (and its worker may start) only once its stake is locked, so it never
+   * runs uncovered. A definite refusal (the vault's rules read first, or a reverted lock) fails the job like a
+   * financing failure after funding: the hold is cancelled and, with no lock to cover from, the guarantor repays the
+   * advance (`vaultCover`). Any other error leaves the job held for the sweep, which locks again (reading first).
+   */
+  private async lockAndFinance(job: Job): Promise<void> {
+    try {
+      await this.lockStake(job);
+    } catch (err) {
+      if (err instanceof StakeRefused || err instanceof VaultReverted) {
+        await this.fail(job, "financingFailed", "STAKE_LOCK_FAILED", errorMessage(err));
+        return;
+      }
+      this.recordError(job, "stake lock", err);
+      return;
+    }
+    this.advance(job, "financed");
+  }
+
+  /** Locks `min(free stake, funded)` (at least the vault's `minLock`) for the job's receivable; a lock already on chain is adopted. */
+  private async lockStake(job: Job): Promise<void> {
+    const stake = this.d.stake!;
+    const receivableId = job.receivableId!;
+    const found = await stake.lockOf(receivableId);
+    if (found) return this.recordLock(job, { amountUsdc: found.amount.toString() });
+    const position = await stake.position(job.seller);
+    const refusal = stakeRefusal(position, stake.minLock);
+    if (refusal) throw new StakeRefused(refusal);
+    const funded = BigInt(job.fundedUsdc!);
+    const fit = position.free < funded ? position.free : funded;
+    const amount = fit < stake.minLock ? stake.minLock : fit;
+    const { txHash } = await stake.lock(receivableId, job.seller, amount);
+    this.recordLock(job, { amountUsdc: amount.toString(), ...(txHash ? { tx: txHash } : {}) });
+  }
+
+  private recordLock(job: Job, lock: NonNullable<Job["stakeLock"]>): void {
+    const at = this.d.now();
+    job.stakeLock = lock;
+    job.history.push({ at, event: "stake_locked", detail: `${lock.amountUsdc} USDC base units` });
+    this.d.store.put(job);
+    const fields = { receivableId: job.receivableId, amountUsdc: lock.amountUsdc, ...(lock.tx ? { txHash: lock.tx } : {}) };
+    this.d.audit?.({ type: "stake_locked", jobId: job.id, at, fields });
+  }
+
+  /** Vault mode: a receivable adopted on a path that ends the job is locked so the vault can cover it; failing that, the guarantor will. */
+  private async lockAdopted(job: Job): Promise<void> {
+    if (!this.d.stake || job.stakeLock) return;
+    try {
+      await this.lockStake(job);
+    } catch (err) {
+      this.recordError(job, "stake lock", err);
+    }
+  }
+
+  /** Vault mode, after the guarantor repaid the lenders: frees the job's lock. A no-op without one or once released. */
+  private async releaseStake(job: Job): Promise<void> {
+    if (!job.stakeLock || job.stakeLock.released) return;
+    const { txHash } = await this.d.stake!.release(job.receivableId!);
+    const at = this.d.now();
+    job.stakeLock.released = true;
+    if (txHash) job.stakeLock.releaseTx = txHash;
+    job.history.push({ at, event: "stake_released" });
+    this.d.store.put(job);
+    this.d.audit?.({ type: "stake_released", jobId: job.id, at, fields: { receivableId: job.receivableId, ...(txHash ? { txHash } : {}) } });
   }
 
   /** What exists on chain for the job's hold; a read error is recorded and returned as undefined. */
@@ -390,6 +496,7 @@ export class JobService {
     }
     if (found.state === "funded") {
       this.adopt(job, found);
+      await this.lockAdopted(job);
       return "funded";
     }
     delete job.financeUnconfirmed;
@@ -467,9 +574,22 @@ export class JobService {
         const { capturedCents } = await this.d.stripe.capture(job.paymentIntentId!, Number(amount), `capture:${job.id}`);
         this.advance(job, "captured", { capturedCents });
       }
-      if (job.state === "captured") {
+      if (job.state === "captured" && !this.d.stake) {
         const { txHash } = await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1");
         this.advance(job, "repaid", { repayTx: txHash });
+      } else if (job.state === "captured") {
+        // Vault mode: the repayment is stored first, so a release that fails is retried by the sweep without repaying again.
+        if (!job.repayTx) {
+          job.repayTx = (await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1")).txHash;
+          this.d.store.put(job);
+        }
+        try {
+          await this.releaseStake(job);
+        } catch (err) {
+          this.recordError(job, "stake release", err);
+          return;
+        }
+        this.advance(job, "repaid");
       }
     } catch (err) {
       this.recordError(job, "capture path", err);
@@ -509,7 +629,10 @@ export class JobService {
     await this.failurePath(job);
   }
 
-  /** failed -> cancel the hold -> released -> (if financed) cover the lenders from stake then reserve -> covered. */
+  /**
+   * failed -> cancel the hold -> released -> (if financed) cover the lenders from stake then reserve -> covered. In
+   * vault mode the vault covers (`vaultCover`) instead of the ledger and the guarantor.
+   */
   private async failurePath(job: Job): Promise<void> {
     try {
       if (job.state === "failed") {
@@ -517,6 +640,11 @@ export class JobService {
         this.advance(job, "released");
       }
       if (job.state !== "released" || !job.receivableId) return;
+      if (this.d.stake) {
+        await this.vaultCover(job);
+        this.advance(job, "covered");
+        return;
+      }
       if (!job.cover) {
         const owed = await this.d.credit.owed(job.receivableId);
         const split = this.d.reserve.cover(job.seller, owed, `cover:${job.id}`);
@@ -534,8 +662,58 @@ export class JobService {
       }
       this.advance(job, "covered");
     } catch (err) {
+      // A cover that cannot be told apart from none leaves one audit line for reconciling on chain.
+      if (err instanceof CoverEventMissing && !this.lastErrorOf(job, "failure path")) {
+        this.d.audit?.({ type: "cover_unconfirmed", jobId: job.id, at: this.d.now(), fields: { receivableId: job.receivableId } });
+      }
       this.recordError(job, "failure path", err);
     }
+  }
+
+  /**
+   * Vault mode cover of a released, funded job, recorded once in `job.cover` (resumable). With a stake lock (recorded,
+   * or found on chain) the vault pays: `StakePort.cover` returns the `Covered` split, also after a crash. If stake and
+   * reserve can pay nothing, the whole amount owed is the lenders' loss (`cover_unfunded`). A job that never got a lock
+   * cannot be covered by the vault: the guarantor repays everything owed, as for a financing failure after funding.
+   */
+  private async vaultCover(job: Job): Promise<void> {
+    const stake = this.d.stake!;
+    const receivableId = job.receivableId!;
+    if (!job.cover) {
+      if (!job.stakeLock) {
+        const found = await stake.lockOf(receivableId);
+        if (found) this.recordLock(job, { amountUsdc: found.amount.toString() });
+      }
+      let audit: { type: string; fields: Record<string, unknown> } | undefined;
+      if (job.stakeLock) {
+        try {
+          const s = await stake.cover(receivableId);
+          const amounts = { owedUsdc: s.owed.toString(), fromStake: s.fromStake.toString(), fromReserve: s.fromReserve.toString(), lenderLoss: s.lenderLoss.toString() };
+          job.cover = { ...amounts, repayTx: s.txHash };
+        } catch (err) {
+          if (!(err instanceof NothingToPay)) throw err;
+          const owedUsdc = err.owed.toString();
+          job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: owedUsdc };
+          audit = { type: "cover_unfunded", fields: { receivableId, owedUsdc } };
+        }
+      } else {
+        const owedUsdc = (await this.d.credit.owed(receivableId)).toString();
+        job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: "0", fromGuarantor: owedUsdc };
+        audit = { type: "stake_unwound", fields: { receivableId, owedUsdc } };
+      }
+      this.d.store.put(job);
+      if (audit) this.d.audit?.({ ...audit, jobId: job.id, at: this.d.now() });
+    }
+    const fromGuarantor = BigInt(job.cover.fromGuarantor ?? "0");
+    if (fromGuarantor > 0n && !job.cover.repayTx) {
+      job.cover.repayTx = (await this.d.credit.repay(receivableId, fromGuarantor, "unwind")).txHash;
+    }
+  }
+
+  /** Whether the job's last history entry is an error of `stage`. */
+  private lastErrorOf(job: Job, stage: string): boolean {
+    const last = job.history.at(-1);
+    return last?.event === "error" && last.detail?.startsWith(`${stage}: `) === true;
   }
 
   // --- sweep ---
@@ -550,7 +728,8 @@ export class JobService {
         // covered); with no attempt on record, leave a trail for reconciling it on chain. Only a lookup that found no
         // loan makes this an ordinary financing failure.
         let outcome: Reconciled = "unknown";
-        if (job.financeUnconfirmed) outcome = await this.reconcileFinance(job);
+        // A vault-mode job can be funded and still held (its stake lock is missing): the receivable is known.
+        if (job.financeUnconfirmed || job.receivableId) outcome = await this.reconcileFinance(job);
         else this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
         await this.fail(job, "financingFailed", outcome === "absent" ? "CREDIT_DECLINED" : "FINANCE_UNCONFIRMED");
         return;

@@ -43,7 +43,17 @@ export type Job = {
   tip?: { operator: number; lenders: number; reserve: number };
   repayTx?: Hex;
   tipTx?: string;
-  cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; repayTx?: Hex };
+  /**
+   * Vault mode only: the operator stake locked in the `StakeVault` for this job's receivable (`tx` is absent when the
+   * lock was found on chain rather than sent by this record), and its release once the lenders were repaid.
+   */
+  stakeLock?: { amountUsdc: string; tx?: Hex; released?: boolean; releaseTx?: Hex };
+  /**
+   * How the lenders were covered. Ledger mode: stake and reserve from the ledger, paid by the guarantor (`repayTx`).
+   * Vault mode: the vault's `Covered` split (`repayTx` is the cover transaction), or, for a job that never got a lock,
+   * the guarantor's repayment of everything owed (`fromGuarantor`).
+   */
+  cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; repayTx?: Hex };
   disputed?: boolean;
   failure?: string;
   /** `count` is set on an `error` entry that repeated: consecutive errors of one stage are kept as one entry (latest message). */
