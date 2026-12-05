@@ -283,6 +283,8 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const spendWallet = spendWalletOf(prefixes.worker);
   const vaultController = cfg.stakeVaultAddress ? stakeController(raw) : undefined;
   if (vaultController && !usdc) throw new Error("deployments/testnet/addresses.json has no usdc: the stake vault cannot be checked against it");
+  // A corrupt or newer-schema database stops the service here, before anything connects.
+  const db = openCardDb(cfg, log);
 
   const mcpUrl = mcpResourceUrl(env);
   const connect = async (prefix: AgentPrefix) => {
@@ -343,7 +345,6 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   });
 
   if (judging === "deterministic") log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
-  const db = openCardDb(cfg, log);
   service = new JobService({
     config: cfg,
     store: new JobStore(db),
