@@ -11810,6 +11810,19 @@ export const StakeVaultV2Abi = [
   },
   {
     "type": "function",
+    "name": "CAPTURE_SHIELD",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "CHARGEBACK_LOST",
     "inputs": [],
     "outputs": [
