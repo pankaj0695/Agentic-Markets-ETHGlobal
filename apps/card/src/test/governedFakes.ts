@@ -60,6 +60,15 @@ export class FakeGoverned {
   /** Runs after each successful attestation (a test can change the hold on chain before financing). */
   afterAttest: ((id: Hex) => void) | undefined;
   refreshed: SignerRole[] = [];
+  /** The next this many asks of signer `i` on a path (`"<path>#<i>"`) find it down (not answering). */
+  readonly signerDown: Record<string, number> = {};
+  /**
+   * Attestors that serve their stored Hold / VoidHold while it is fresh, whatever timestamp is requested (the attestor
+   * before it re-signed for a requested time): with it, only a caller that resends one timestamp reaches a quorum
+   * after one attestor was down. Off: every signer re-signs for the requested timestamp, as the services do now.
+   */
+  serveStored = false;
+  private readonly storedAnswers = new Map<string, Record<string, unknown>>();
   /** The next this many settlements land on chain, but the response is lost (a transport error after the broadcast). */
   loseSettleResponse = 0;
   readonly deliveries: { jobId: string; receivableId: Hex; deliverableHash: Hex }[] = [];
@@ -248,11 +257,38 @@ export class FakeGoverned {
         this.captureDisagree--;
         throw new QuorumError(2, 1, [{ url: "http://signer", code: "DISAGREE" }]);
       }
-      let struct = this.structFor(path, b);
+      // Two signers, both needed: each keeps its first answer per question (see `serveStored`) and may be down.
+      const answers: Record<string, unknown>[] = [];
+      for (let i = 0; i < 2; i++) {
+        const down = `${path}#${i}`;
+        if ((this.signerDown[down] ?? 0) > 0) {
+          this.signerDown[down]!--;
+          continue;
+        }
+        const built = this.structFor(path, b);
+        const key = `${path}:${String(built.id)}:${i}`;
+        const prior = this.storedAnswers.get(key);
+        if (prior && this.serveStored && (path === "/attest/hold" || path === "/attest/void") && this.stillFresh(path, prior)) answers.push(prior);
+        else {
+          this.storedAnswers.set(key, built);
+          answers.push(built);
+        }
+      }
+      if (answers.length < 2) throw new QuorumError(2, answers.length, [{ url: "http://signer", code: "UNREACHABLE" }]);
+      if (JSON.stringify(answers[0], (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)) !== JSON.stringify(answers[1], (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v))) {
+        throw new QuorumError(2, 1, [{ url: "http://signer", code: "DISAGREE" }]);
+      }
+      let struct = answers[0]!;
       if (this.tamper) struct = this.tamper(path, struct);
       return { struct: struct as T, typedData: {} as never, signatures: [`0x${"aa".repeat(65)}`, `0x${"bb".repeat(65)}`], signers: SIGNERS, bodies: [{ checks: [{ name: "judge", ok: struct.outcome !== 2, detail: "evaluator's own judgement" }] }, {}] };
     },
   };
+
+  private stillFresh(path: string, signed: Record<string, unknown>): boolean {
+    const now = this.o.now();
+    if (path === "/attest/hold") return now < Number(signed.deadline) - 60;
+    return now < Number(signed.issuedAt) + 23 * 3_600;
+  }
 
   private structFor(path: string, b: Record<string, unknown>): Record<string, unknown> {
     const pi = b.paymentIntentId as string | undefined;

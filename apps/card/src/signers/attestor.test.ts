@@ -208,6 +208,21 @@ describe("POST /attest/hold", () => {
     expect(fresh.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 600 + 600) });
   });
 
+  it("re-signs a stored Hold for a newly requested issuedAt (same facts, new deadline), so a split quorum can be collected again on one value", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const first = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 });
+    h.advance(30);
+    // The same issuedAt gets the stored answer back...
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 })).body).toEqual(first.body);
+    // ...another one is signed for it: the facts are the same, only the deadline follows the requested time.
+    const moved = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 + 30 });
+    expect(moved.body.hold).toEqual({ ...first.body.hold, deadline: String(T0 + 30 + 600) });
+    expect((await recovered(moved.body)).signer).toBe(account.address);
+    // Other facts stay refused, whatever the timestamp.
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "19000000", issuedAt: T0 + 30 })).body.error).toBe("ALREADY_DECIDED");
+  });
+
   it("concurrent requests for one hold are taken one at a time: every answer is the one stored", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
@@ -302,6 +317,16 @@ describe("POST /attest/void", () => {
     const { td, signer } = await recovered(res.body);
     expect(signer).toBe(account.address);
     expect(td.domain).toEqual(holdAttestorDomain(stack.holdAttestor));
+  });
+
+  it("re-signs a stored VoidHold for a newly requested issuedAt; the same one gets the stored answer", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "canceled", amountCapturableCents: 0 }));
+    const first = await h.post("/attest/void", { paymentIntentId: PI, issuedAt: T0 - 30 });
+    h.advance(60);
+    expect((await h.post("/attest/void", { paymentIntentId: PI, issuedAt: T0 - 30 })).body).toEqual(first.body);
+    const moved = await h.post("/attest/void", { paymentIntentId: PI, issuedAt: T0 + 30 });
+    expect(moved.body.voidHold).toEqual({ ...first.body.voidHold, issuedAt: String(T0 + 30) });
   });
 
   it("refuses an intent that is not cancelled, or that received money", async () => {

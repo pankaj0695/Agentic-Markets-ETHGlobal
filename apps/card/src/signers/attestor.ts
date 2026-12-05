@@ -123,7 +123,11 @@ type Decided = {
   keyPart?: string;
   termsExtra?: Record<string, unknown>;
   logFields?: Record<string, unknown>;
-  /** The caller asked for this timestamp: a stored answer with the same terms is re-signed for it when it differs. */
+  /**
+   * The caller asked for this timestamp (a Hold's `issuedAt`, a VoidHold's, a Capture's `capturedAt`): a stored answer
+   * with the same terms is re-signed for it when it differs. The facts never change (other terms stay
+   * `ALREADY_DECIDED`); only the time does, so signers that split on a timestamp can be collected again on one value.
+   */
   requestedTime?: boolean;
 };
 
@@ -274,7 +278,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       amount: b.amountUsdc,
       holdExpiry: BigInt(pi.captureBefore),
       deadline: BigInt(issuedAt + HOLD_DEADLINE_SEC),
-    }) };
+    }), requestedTime: b.issuedAt !== undefined };
   });
 
   const voidHold = route("void", "voidHold", IntentBody, { timeField: "issuedAt", freshFor: NOTICE_FRESH_SEC }, async (b, { id, holdHash }) => {
@@ -282,7 +286,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "canceled") throw new Refusal("NOT_CANCELED", `the payment intent is ${pi.status}, not canceled`);
     if (pi.amountReceivedCents !== 0) throw new Refusal("AMOUNT_RECEIVED", "the payment intent received money");
-    return { td: cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) }) };
+    return { td: cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) }), requestedTime: b.issuedAt !== undefined };
   });
 
   const capture = route("capture", "capture", CaptureBody, { timeField: "capturedAt", freshFor: CAPTURE_FRESH_SEC }, async (b, { id, holdHash }) => {

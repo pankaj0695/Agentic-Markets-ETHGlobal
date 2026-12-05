@@ -55,6 +55,14 @@ const CENT_USDC = 10_000n;
  * or a signer's does not get them refused.
  */
 export const CLOCK_MARGIN_SEC = 30;
+/**
+ * A step's request timestamp is stored on the job (write-ahead) and resent unchanged on every retry while it is at
+ * most this old, so signers that already answered (and keep their answer) and signers asked again all sign one value;
+ * the signers accept a timestamp up to 300 s from their clock.
+ */
+export const SIGNER_TIME_REUSE_SEC = 240;
+/** `HoldAttestor` deadline the attestors give a `Hold`: its `issuedAt` plus this. */
+const HOLD_DEADLINE_SEC = 600;
 
 /** The seller's signature over what it delivered (CardVerdicts domain), which evaluators and arbiters require. */
 export interface DeliverySigner {
@@ -131,6 +139,37 @@ export class GovernedFlow {
     }
   }
 
+  /**
+   * The timestamp a step sends its signers: the one stored on the job while it is at most `SIGNER_TIME_REUSE_SEC`
+   * old, else a new one (`now - behind`), stored before it is sent.
+   */
+  private requestTime(job: Job, step: keyof NonNullable<Job["signerTimes"]>, behind: number): number {
+    const stored = job.signerTimes?.[step];
+    const now = this.h.now();
+    if (stored !== undefined && now - stored <= SIGNER_TIME_REUSE_SEC) return stored;
+    const t = now - behind;
+    job.signerTimes = { ...job.signerTimes, [step]: t };
+    this.h.put(job);
+    return t;
+  }
+
+  /** `collect`, asked once more at once when the signers split on a timestamp (they re-sign for the one requested). */
+  private async collectAgreeing<T>(...args: Parameters<QuorumPort["collect"]>): Promise<Awaited<ReturnType<QuorumPort["collect"]>> & { struct: T }> {
+    try {
+      return (await this.g.quorums.collect<T>(...args)) as never;
+    } catch (err) {
+      if (!(err instanceof QuorumError) || !err.refusals.some((r) => r.code === "DISAGREE")) throw err;
+      return (await this.g.quorums.collect<T>(...args)) as never;
+    }
+  }
+
+  /** A contract refused the timestamp itself (`stale`): the next attempt asks the signers for a new one. */
+  private forgetTimeOn(err: unknown, job: Job, step: keyof NonNullable<Job["signerTimes"]>, stale: string): void {
+    if (refusalName(err) !== stale || !job.signerTimes) return;
+    delete job.signerTimes[step];
+    this.h.put(job);
+  }
+
   private async refreshOn(err: unknown, role: "attestors" | "evaluators" | "arbiters"): Promise<void> {
     if (refusalName(err) === "QUORUM_NOT_MET") await this.g.quorums.refresh(role).catch(() => {});
   }
@@ -152,19 +191,29 @@ export class GovernedFlow {
       this.recordAttestation(job, { signers: [] });
       return {};
     }
-    const q = await this.g.quorums.collect<Hold>(
+    const issuedAt = this.requestTime(job, "hold", 0);
+    const q = await this.collectAgreeing<Hold>(
       "attestors",
       "/attest/hold",
-      { paymentIntentId: job.paymentIntentId, operator: job.seller, amountUsdc: amount.toString(), issuedAt: this.h.now() },
+      { paymentIntentId: job.paymentIntentId, operator: job.seller, amountUsdc: amount.toString(), issuedAt },
       { primaryType: "Hold", domain: holdAttestorDomain(this.g.stack.holdAttestor, this.g.stack.chainId) },
     );
-    this.expectStruct("Hold", q.struct, { id, holdHash, operator: job.seller, amount });
+    this.expectStruct("Hold", q.struct, {
+      id,
+      holdHash,
+      operator: job.seller,
+      amount,
+      deadline: BigInt(issuedAt + HOLD_DEADLINE_SEC),
+      ...(job.captureBefore !== undefined ? { holdExpiry: BigInt(job.captureBefore) } : {}),
+      ...(job.cardFingerprint ? { cardHash: keccak256(toHex(job.cardFingerprint)) } : {}),
+    });
     let txHash: Hex | undefined;
     try {
       txHash = (await this.g.holds.attest(q.struct, q.signatures)).txHash;
     } catch (err) {
       const name = refusalName(err);
       if (name && CAP_REFUSALS.has(name)) return { refused: name };
+      this.forgetTimeOn(err, job, "hold", "EXPIRED");
       await this.refreshOn(err, "attestors");
       throw err;
     }
@@ -245,13 +294,14 @@ export class GovernedFlow {
 
   private async submitVerdict(job: Job, id: Hex): Promise<void> {
     const spec = { id: job.id, agentId: job.agentId, brief: job.brief, criteria: job.criteria, priceCents: job.priceCents, maxTipCents: job.maxTipCents };
-    const q = await this.g.quorums.collect<Verdict>(
+    const issuedAt = this.requestTime(job, "verdict", CLOCK_MARGIN_SEC);
+    const q = await this.collectAgreeing<Verdict>(
       "evaluators",
       "/evaluate",
-      { receivableId: id, spec, deliverable: job.deliverable!.text, deliverySignature: job.deliverySignature, issuedAt: this.h.now() - CLOCK_MARGIN_SEC },
+      { receivableId: id, spec, deliverable: job.deliverable!.text, deliverySignature: job.deliverySignature, issuedAt },
       { primaryType: "Verdict", domain: verdictsDomain(this.g.stack.verdictRegistry, this.g.stack.chainId) },
     );
-    this.expectStruct("Verdict", q.struct, { id, specHash: jobCommitment(job), deliverableHash: job.deliverable!.hash });
+    this.expectStruct("Verdict", q.struct, { id, specHash: jobCommitment(job), deliverableHash: job.deliverable!.hash, issuedAt: BigInt(issuedAt) });
     let txHash: Hex | undefined;
     try {
       txHash = (await this.g.verdicts.submit(q.struct, q.signatures)).txHash;
@@ -261,6 +311,7 @@ export class GovernedFlow {
         this.h.put(job);
         this.h.audit("verdict_stale", job, { receivableId: id, issuedAt: Number(q.struct.issuedAt) });
       }
+      this.forgetTimeOn(err, job, "verdict", "STALE_VERDICT");
       await this.refreshOn(err, "evaluators");
       throw err;
     }
@@ -431,22 +482,14 @@ export class GovernedFlow {
     if (await this.g.settlement.isSettled(id)) return this.recordSettlement(job, undefined, undefined);
     const priceUsdc = centsToUsdc(BigInt(job.priceCents));
     const tipUsdc = centsToUsdc(BigInt(Math.max(0, job.capturedCents! - job.priceCents)));
-    const ask = () =>
-      this.g.quorums.collect<Capture>(
-        "attestors",
-        "/attest/capture",
-        { paymentIntentId: job.paymentIntentId, capturedAt: this.h.now() - CLOCK_MARGIN_SEC },
-        { primaryType: "Capture", domain: settlementDomain(this.g.stack.settlementVault, this.g.stack.chainId) },
-      );
-    let q: Awaited<ReturnType<typeof ask>>;
-    try {
-      q = await ask();
-    } catch (err) {
-      // Attestors that signed different timestamps: once more, all with the same one.
-      if (!(err instanceof QuorumError) || !err.refusals.some((r) => r.code === "DISAGREE")) throw err;
-      q = await ask();
-    }
-    this.expectStruct("Capture", q.struct, { id, chargeHash: holdRef(job.paymentIntentId!), priceUsdc, tipUsdc, vault: this.g.stack.settlementVault });
+    const capturedAt = this.requestTime(job, "capture", CLOCK_MARGIN_SEC);
+    const q = await this.collectAgreeing<Capture>(
+      "attestors",
+      "/attest/capture",
+      { paymentIntentId: job.paymentIntentId, capturedAt },
+      { primaryType: "Capture", domain: settlementDomain(this.g.stack.settlementVault, this.g.stack.chainId) },
+    );
+    this.expectStruct("Capture", q.struct, { id, chargeHash: holdRef(job.paymentIntentId!), priceUsdc, tipUsdc, capturedAt: BigInt(capturedAt), vault: this.g.stack.settlementVault });
     let out: { txHash?: Hex; split?: SettledSplit };
     try {
       out = await this.g.settlement.settle(q.struct, q.signatures, {
@@ -468,6 +511,7 @@ export class GovernedFlow {
         this.h.put(job);
         this.h.audit("settle_blocked", job, { receivableId: id, reason: name });
       }
+      this.forgetTimeOn(err, job, "capture", "STALE_CAPTURE");
       if (err instanceof ContractReverted && job.settlePending) {
         delete job.settlePending; // mined reverted: it will never settle, so the next attempt sends a new one
         this.h.put(job);
@@ -519,17 +563,19 @@ export class GovernedFlow {
       return;
     }
     try {
-      const q = await this.g.quorums.collect<VoidHold>(
+      const issuedAt = this.requestTime(job, "void", CLOCK_MARGIN_SEC);
+      const q = await this.collectAgreeing<VoidHold>(
         "attestors",
         "/attest/void",
-        { paymentIntentId: job.paymentIntentId, issuedAt: this.h.now() - CLOCK_MARGIN_SEC },
+        { paymentIntentId: job.paymentIntentId, issuedAt },
         { primaryType: "VoidHold", domain: holdAttestorDomain(this.g.stack.holdAttestor, this.g.stack.chainId) },
       );
-      this.expectStruct("VoidHold", q.struct, { id, holdHash: on.holdHash });
+      this.expectStruct("VoidHold", q.struct, { id, holdHash: on.holdHash, issuedAt: BigInt(issuedAt) });
       let txHash: Hex | undefined;
       try {
         txHash = (await this.g.holds.voidHold(id, q.struct.issuedAt, q.signatures)).txHash;
       } catch (err) {
+        this.forgetTimeOn(err, job, "void", "STALE_NOTICE");
         await this.refreshOn(err, "attestors");
         throw err;
       }

@@ -92,6 +92,11 @@ export type Job = {
   attestation?: { tx?: Hex; signers: Address[] };
   /** The seller's `Delivery(id, deliverableHash)` signature over the deliverable (the evaluators and arbiters need it). */
   deliverySignature?: Hex;
+  /**
+   * The timestamp each signer step last requested (`issuedAt`, `capturedAt`), stored before it is sent and resent on
+   * retries while recent, so every signer of a set signs one value.
+   */
+  signerTimes?: { hold?: number; verdict?: number; capture?: number; void?: number };
   /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends (absent while unknown). */
   verdict?: { outcome: number; tx?: Hex; signers: Address[]; issuedAt: number; submittedAt: number; finalAt: number };
   /** The one `verdict_stale` audit line was written. */

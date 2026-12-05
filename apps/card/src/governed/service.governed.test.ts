@@ -564,3 +564,49 @@ describe("governed mode: the admin summary", () => {
     expect((await h.plain().summary()).settlement).toBeUndefined();
   });
 });
+
+describe("governed mode: retries resend the same signer request (review I-1)", () => {
+  it("an attestor down on the first try: the retry resends the stored issuedAt, so the one that answered first agrees", async () => {
+    const h = setup();
+    h.gov.serveStored = true; // attestors keep serving their first Hold, whatever is requested
+    h.gov.signerDown["/attest/hold#1"] = 1;
+    const { jobId } = await hire(h);
+    expect(job(h, jobId).state).toBe("held");
+    expect(job(h, jobId).signerTimes).toEqual({ hold: T0 });
+    h.clock.advance(30);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+    expect(h.gov.asked.filter((a) => a.path === "/attest/hold").map((a) => a.body.issuedAt)).toEqual([T0, T0]);
+  });
+
+  it("the same for a VoidHold: the failure path resends the stored issuedAt", async () => {
+    const h = setup();
+    h.gov.serveStored = true;
+    h.gov.signerDown["/attest/void#0"] = 1;
+    h.credit.decline = ["declined"];
+    const { jobId } = await hire(h);
+    expect(job(h, jobId).holdVoided).toBeUndefined();
+    h.clock.advance(60);
+    await h.service.sweep();
+    expect(job(h, jobId).holdVoided).toBeDefined();
+    const times = h.gov.asked.filter((a) => a.path === "/attest/void").map((a) => a.body.issuedAt);
+    expect(new Set(times)).toEqual(new Set([T0 - 30]));
+  });
+
+  it("a stored timestamp older than the reuse window is replaced by a fresh one (the signers re-sign for it)", async () => {
+    const h = setup();
+    h.gov.quorumFails["/attest/hold"] = 1;
+    const { jobId } = await hire(h);
+    h.clock.advance(241);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+    expect(h.gov.asked.filter((a) => a.path === "/attest/hold").map((a) => a.body.issuedAt)).toEqual([T0, T0 + 241]);
+  });
+
+  it("refuses a Hold whose deadline or card is not the job's", async () => {
+    const h = setup();
+    h.gov.tamper = (path, s) => (path === "/attest/hold" ? { ...s, holdExpiry: 1n } : s);
+    const { jobId } = await hire(h);
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/names holdExpiry 1/);
+  });
+});
