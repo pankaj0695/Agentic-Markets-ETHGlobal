@@ -174,6 +174,40 @@ export function agentLedgerEntry(job: Job, o: { governed: boolean; operatorId: s
   };
 }
 
+/**
+ * The entry of a lost chargeback (`<jobId>:chargeback`), written once the loss is recorded: the stake the vault slashed
+ * into the float and the shortfall left as the operator's debt, both proven by the resolving transaction. Undefined
+ * while the job has no lost chargeback.
+ */
+export function chargebackLedgerEntry(job: Job, o: { operatorId: string }): AgentLedgerEntry | undefined {
+  const c = job.chargeback;
+  if (c?.status !== "lost") return undefined;
+  const lines: LedgerLine[] = [];
+  const unproven: string[] = [];
+  if (c.onChain === false) {
+    unproven.push(`chargeback of ${c.claimedUsdc}: lost before it was opened on chain, so nothing was slashed or recorded as debt`);
+  } else if (!c.resolveTx) {
+    unproven.push("chargeback: found resolved on chain without its transaction on record");
+  } else {
+    if (BigInt(c.slashedUsdc ?? "0") > 0n) lines.push(line("cost", "stake_slashed", BigInt(c.slashedUsdc!), c.resolveTx));
+    if (BigInt(c.shortfallUsdc ?? "0") > 0n) lines.push(line("cost", "chargeback_debt", BigInt(c.shortfallUsdc!), c.resolveTx));
+  }
+  const at = [...job.history].reverse().find((e) => e.event === "chargeback_lost")?.at ?? job.history.at(-1)?.at ?? job.createdAt;
+  return {
+    entryId: `${job.id}:chargeback`,
+    kind: "chargeback",
+    agentId: job.agentId,
+    operatorId: o.operatorId,
+    jobId: job.id,
+    at,
+    outcome: job.state === "settled" ? "passed" : "failed",
+    state: job.state,
+    lines,
+    ...sums(lines),
+    unproven,
+  };
+}
+
 /** Revenue, costs and net over `entries`, and the jobs that passed and failed (chargeback entries count no job). */
 export function ledgerTotals(entries: AgentLedgerEntry[]): LedgerTotals {
   let revenue = 0n;

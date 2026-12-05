@@ -92,6 +92,23 @@ export type Job = {
   /** Vault mode: the one `cover_unconfirmed` audit line was written. */
   coverUnconfirmedAudited?: boolean;
   disputed?: boolean;
+  /**
+   * Governed mode: the Stripe chargeback as recorded on StakeVaultV2 (USDC base units): `claimedUsdc` the dispute's
+   * amount, `frozenUsdc` the operator stake frozen for it, and once lost the stake `slashedUsdc` into the float and the
+   * `shortfallUsdc` left as debt. `onChain: false` when the dispute closed before it could be opened on chain.
+   */
+  chargeback?: {
+    status: "open" | "won" | "lost";
+    claimedUsdc: string;
+    frozenUsdc: string;
+    slashedUsdc?: string;
+    shortfallUsdc?: string;
+    openTx?: Hex;
+    resolveTx?: Hex;
+    onChain?: false;
+  };
+  /** Governed mode: a dispute event arrived whose notice is not yet on StakeVaultV2; the sweep retries. */
+  chargebackDue?: boolean;
   // --- governed mode (CARD_STACK_FILE) ---
   /** The hold attestors' quorum attestation on HoldAttestor (`tx` absent when it was found on chain). */
   attestation?: { tx?: Hex; signers: Address[] };
@@ -101,7 +118,7 @@ export type Job = {
    * The timestamp each signer step last requested (`issuedAt`, `capturedAt`), stored before it is sent and resent on
    * retries while recent, so every signer of a set signs one value.
    */
-  signerTimes?: { hold?: number; verdict?: number; capture?: number; void?: number };
+  signerTimes?: { hold?: number; verdict?: number; capture?: number; void?: number; chargeback?: number };
   /** Governed mode: why the last stake lock after funding was refused (the vault's error name or the read refusal); cleared by an attempt that failed otherwise. */
   lockRefusal?: string;
   /**

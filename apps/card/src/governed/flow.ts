@@ -17,8 +17,10 @@ import {
   computeReceivableId,
   holdAttestorDomain,
   settlementDomain,
+  stakeVaultDomain,
   verdictsDomain,
   type Capture,
+  type ChargebackNotice,
   type Hold,
   type Ruling,
   type Verdict,
@@ -587,7 +589,84 @@ export class GovernedFlow {
     return true;
   }
 
-  // --- 6. the hold after the job ---
+  // --- 6. chargebacks ---
+
+  /**
+   * A Stripe dispute on a job whose lock was registered on StakeVaultV2: the attestors' `ChargebackNotice` (they read
+   * Stripe: 1 opened, 2 won, 3 lost) is checked and sent as `openChargeback` or `resolveChargeback`, the vault's record
+   * read first so nothing is sent twice. The job records `chargeback` (history and audit `chargeback_opened`,
+   * `chargeback_won`, `chargeback_lost`) and `chargebackDue` is cleared once the vault matches what the attestors
+   * signed. Never changes the job's state. A dispute that closed before it was opened on chain cannot be (the vault
+   * resolves only an open chargeback, the attestors sign only the dispute's current status): it is recorded with
+   * `onChain: false`. Errors throw (the sweep retries while `chargebackDue` is set).
+   */
+  async chargeback(job: Job): Promise<void> {
+    const stake = this.h.stake;
+    const vault = this.g.stack.stakeVaultV2;
+    if (!stake.chargebackOf || !stake.openChargeback || !stake.resolveChargeback || !vault) throw new Error("the stake vault records no chargebacks (StakeVaultV2 only)");
+    if (job.chargeback && job.chargeback.status !== "open") return this.chargebackDone(job);
+    const id = this.idOf(job);
+    let on = await stake.chargebackOf(id);
+    const issuedAt = this.requestTime(job, "chargeback", CLOCK_MARGIN_SEC);
+    const q = await this.collectAgreeing<ChargebackNotice>(
+      "attestors",
+      "/attest/chargeback",
+      { paymentIntentId: job.paymentIntentId, issuedAt },
+      { primaryType: "ChargebackNotice", domain: stakeVaultDomain(vault, this.g.stack.chainId) },
+    );
+    this.expectStruct("ChargebackNotice", q.struct, { id, vault, issuedAt: BigInt(issuedAt) });
+    const n = q.struct;
+    let txHash: Hex | undefined;
+    try {
+      if (n.status === 1) {
+        if (!on) {
+          txHash = (await stake.openChargeback(n, q.signatures)).txHash;
+          on = await stake.chargebackOf(id);
+        }
+        if (!job.chargeback) {
+          job.chargeback = { status: "open", claimedUsdc: (on?.claimed ?? n.amount).toString(), frozenUsdc: (on?.frozen ?? 0n).toString(), ...(txHash ? { openTx: txHash } : {}) };
+          this.note(job, "chargeback_opened", { receivableId: id, claimedUsdc: job.chargeback.claimedUsdc, frozenUsdc: job.chargeback.frozenUsdc, ...(txHash ? { txHash } : {}) });
+        }
+        return this.chargebackDone(job);
+      }
+      const lost = n.status === 3;
+      const event = lost ? "chargeback_lost" : "chargeback_won";
+      if (!on) {
+        job.chargeback = { status: lost ? "lost" : "won", claimedUsdc: n.amount.toString(), frozenUsdc: "0", onChain: false };
+        this.note(job, event, { receivableId: id, claimedUsdc: job.chargeback.claimedUsdc, onChain: false }, "closed before it was opened on chain: nothing frozen or slashed");
+        return this.chargebackDone(job);
+      }
+      if (on.open) {
+        txHash = (await stake.resolveChargeback(n, q.signatures)).txHash;
+        on = (await stake.chargebackOf(id)) ?? on;
+      }
+      // The vault's rule: a lost chargeback slashes the frozen stake and leaves the rest of the claim as debt.
+      const slashed = lost ? on.frozen : undefined;
+      const shortfall = lost ? on.claimed - on.frozen : undefined;
+      job.chargeback = {
+        ...(job.chargeback ?? {}),
+        status: lost ? "lost" : "won",
+        claimedUsdc: on.claimed.toString(),
+        frozenUsdc: on.frozen.toString(),
+        ...(slashed !== undefined ? { slashedUsdc: slashed.toString(), shortfallUsdc: shortfall!.toString() } : {}),
+        ...(txHash ? { resolveTx: txHash } : {}),
+      };
+      this.note(job, event, { receivableId: id, claimedUsdc: job.chargeback.claimedUsdc, frozenUsdc: job.chargeback.frozenUsdc, ...(slashed !== undefined ? { slashedUsdc: slashed.toString(), shortfallUsdc: shortfall!.toString() } : {}), ...(txHash ? { txHash } : {}) }, txHash ? undefined : "found on chain");
+      return this.chargebackDone(job);
+    } catch (err) {
+      this.forgetTimeOn(err, job, "chargeback", "STALE_NOTICE");
+      await this.refreshOn(err, "attestors");
+      throw err;
+    }
+  }
+
+  private chargebackDone(job: Job): void {
+    if (!job.chargebackDue) return;
+    delete job.chargebackDue;
+    this.h.put(job);
+  }
+
+  // --- 7. the hold after the job ---
 
   /**
    * The failure path's notice that the card hold was cancelled: the attestors' `VoidHold`, submitted (history
@@ -654,8 +733,9 @@ export class GovernedFlow {
     return s.status === "pending";
   }
 
-  /** Whether the sweep still has governed work on a job its state calls final: its hold to void or close. */
+  /** Whether the sweep still has governed work on a job its state calls final: a chargeback to record, its hold to void or close. */
   pending(job: Job): boolean {
+    if (job.chargebackDue) return true;
     if (!job.attestation || job.holdVoided || job.holdClosed) return false;
     return job.state === "released" || job.state === "covered" || job.state === "settled" || job.state === "cancelled";
   }

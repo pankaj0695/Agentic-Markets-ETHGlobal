@@ -28,6 +28,10 @@ describe("toCardEvent", () => {
     });
     expect(toCardEvent(evt("charge.dispute.created", { id: "dp_1", payment_intent: { id: "pi_8" } }))).toMatchObject({ paymentIntentId: "pi_8" });
   });
+  it("maps a closed dispute (won, lost or prevented) using its payment intent", () => {
+    expect(toCardEvent(evt("charge.dispute.closed", { id: "dp_1", payment_intent: "pi_9", status: "lost" }))).toEqual({ id: "evt_1", type: "dispute_closed", paymentIntentId: "pi_9" });
+    expect(toCardEvent(evt("charge.dispute.closed", { id: "dp_1", payment_intent: null }))).toEqual({ id: "evt_1", type: "ignored" });
+  });
   it("ignores a dispute without a payment intent and other types", () => {
     expect(toCardEvent(evt("charge.dispute.created", { id: "dp_1", payment_intent: null }))).toEqual({ id: "evt_1", type: "ignored" });
     expect(toCardEvent(evt("customer.created", { id: "cus_1" }))).toEqual({ id: "evt_1", type: "ignored" });

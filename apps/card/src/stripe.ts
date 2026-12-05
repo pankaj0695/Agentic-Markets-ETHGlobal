@@ -24,6 +24,7 @@ export type CardEvent =
   | { id: string; type: "hold_placed"; paymentIntentId: string; jobId?: string }
   | { id: string; type: "hold_canceled"; paymentIntentId: string; jobId?: string }
   | { id: string; type: "dispute_opened"; paymentIntentId: string }
+  | { id: string; type: "dispute_closed"; paymentIntentId: string }
   | { id: string; type: "ignored" };
 
 export interface StripePort {
@@ -65,9 +66,11 @@ export function toCardEvent(event: Stripe.Event): CardEvent {
         ...(jobId ? { jobId } : {}),
       };
     }
-    case "charge.dispute.created": {
+    case "charge.dispute.created":
+    case "charge.dispute.closed": {
       const paymentIntentId = idOf(event.data.object.payment_intent);
-      return paymentIntentId ? { id: event.id, type: "dispute_opened", paymentIntentId } : { id: event.id, type: "ignored" };
+      const type = event.type === "charge.dispute.created" ? "dispute_opened" : "dispute_closed";
+      return paymentIntentId ? { id: event.id, type, paymentIntentId } : { id: event.id, type: "ignored" };
     }
     default:
       return { id: event.id, type: "ignored" };

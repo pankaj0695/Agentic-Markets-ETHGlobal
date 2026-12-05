@@ -5,6 +5,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort, type FinanceOptions, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
+import type { ChargebackNotice } from "@casheth/shared";
 import {
   BroadcastRejected,
   CoverEventMissing,
@@ -16,6 +17,7 @@ import {
   type CoverOptions,
   type CoverOutcome,
   type CoverSplit,
+  type ChargebackRecord,
   type StakePort,
 } from "../stake.js";
 import type { Job } from "../store.js";
@@ -31,6 +33,8 @@ export type FakeHold = {
   fingerprint: string;
   status: "requires_capture" | "captured" | "canceled";
   capturedCents?: number;
+  /** The charge's dispute (Stripe's status: `needs_response`, `won`, `lost`, ...). */
+  dispute?: { id: string; status: string; amountCents: number };
 };
 
 export class FakeStripe implements StripePort {
@@ -228,6 +232,50 @@ export class FakeStake implements StakePort {
   passed: ((receivableId: Hex) => boolean) | undefined;
   /** V2: the guardian paused new locks. */
   pausedNow = false;
+  /** V2: the chargeback recorded per receivable, and the stake each operator has frozen. */
+  readonly chargebacks = new Map<string, ChargebackRecord>();
+  readonly frozen = new Map<string, bigint>();
+  /** V2: every chargeback write sent (`openChargeback` / `resolveChargeback`). */
+  readonly chargebackWrites: string[] = [];
+
+  async chargebackOf(receivableId: Hex): Promise<ChargebackRecord | undefined> {
+    const c = this.chargebacks.get(receivableId.toLowerCase());
+    return c && { ...c };
+  }
+
+  async openChargeback(n: ChargebackNotice): Promise<{ txHash?: Hex }> {
+    const id = n.id.toLowerCase();
+    if (this.chargebacks.has(id)) return {};
+    this.chargebackWrites.push("openChargeback");
+    const lock = this.locks.get(id);
+    const operator = lock?.operator ?? this.jobOperators.get(id);
+    if (!operator) throw new VaultRefused("openChargeback", "UNKNOWN_JOB");
+    const k = operator.toLowerCase();
+    const free = this.stakeOf(operator) - this.lockedOf(operator) - (this.frozen.get(k) ?? 0n);
+    const frozen = n.amount < free ? n.amount : free > 0n ? free : 0n;
+    this.frozen.set(k, (this.frozen.get(k) ?? 0n) + frozen);
+    this.chargebacks.set(id, { operator, open: true, claimed: n.amount, frozen });
+    return { txHash: this.tx() };
+  }
+
+  async resolveChargeback(n: ChargebackNotice): Promise<{ txHash?: Hex }> {
+    const c = this.chargebacks.get(n.id.toLowerCase());
+    if (c && !c.open) return {};
+    this.chargebackWrites.push("resolveChargeback");
+    if (!c) throw new VaultRefused("resolveChargeback", "NO_OPEN_CHARGEBACK");
+    const k = c.operator.toLowerCase();
+    c.open = false;
+    this.frozen.set(k, (this.frozen.get(k) ?? 0n) - c.frozen);
+    if (n.status === 3) {
+      this.stakes.set(k, this.stakeOf(c.operator) - c.frozen);
+      this.debts.set(k, this.debtOf(c.operator) + c.claimed - c.frozen);
+    }
+    return { txHash: this.tx() };
+  }
+
+  /** V2 `jobOperator`: the operator each id was ever locked for (kept after release). */
+  readonly jobOperators = new Map<string, Address>();
+
   /** V2: each operator's withdrawal request (`withdrawRequestOf`). */
   readonly withdrawRequests = new Map<string, { amount: bigint; availableAt: bigint }>();
 
@@ -315,7 +363,8 @@ export class FakeStake implements StakePort {
     const out = { stake, free: stake - this.lockedOf(operator), debt: this.debtOf(operator), locks: this.openLocks(operator).length };
     if (this.version !== 2) return out;
     const withdrawRequest = this.withdrawRequests.get(operator.toLowerCase());
-    return { ...out, frozen: 0n, allowance: this.allowances.get(operator.toLowerCase()) ?? 0n, ...(withdrawRequest ? { withdrawRequest: { ...withdrawRequest } } : {}) };
+    const frozen = this.frozen.get(operator.toLowerCase()) ?? 0n;
+    return { ...out, free: out.free - frozen, frozen, allowance: this.allowances.get(operator.toLowerCase()) ?? 0n, ...(withdrawRequest ? { withdrawRequest: { ...withdrawRequest } } : {}) };
   }
 
   async lockOf(receivableId: Hex) {
@@ -356,6 +405,7 @@ export class FakeStake implements StakePort {
     const txHash = this.tx();
     if (refused) throw new VaultReverted("lock", txHash, refused);
     this.locks.set(id, { operator, amount: amountUsdc });
+    this.jobOperators.set(id, operator);
     return this.version === 2 ? { txHash, amount: amountUsdc } : { txHash };
   }
 

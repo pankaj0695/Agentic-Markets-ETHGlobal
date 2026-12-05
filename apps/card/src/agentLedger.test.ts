@@ -1,7 +1,7 @@
 /** The per-agent revenue and cost ledger: one entry per finished job, built only from the job record's proven facts. */
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { AgentLedger, agentLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals } from "./agentLedger.js";
+import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals } from "./agentLedger.js";
 import { CardDb } from "./db.js";
 import type { Job } from "./store.js";
 
@@ -149,6 +149,23 @@ describe("agentLedgerEntry", () => {
   it("totals add revenue, costs and net, and count passed and failed jobs", () => {
     const t = ledgerTotals([agentLedgerEntry(settled(), gov)!, agentLedgerEntry(covered(), gov)!]);
     expect(t).toEqual({ revenueUsdc: "24800000", costsUsdc: "1010849", netUsdc: "23789151", jobsPassed: 1, jobsFailed: 1 });
+  });
+});
+
+describe("chargebackLedgerEntry", () => {
+  const RESOLVE: Hex = `0x${"d0".repeat(32)}`;
+  it("a lost chargeback costs the slashed stake and the debt left, proven by the resolving transaction", () => {
+    const j = settled({ chargeback: { status: "lost", claimedUsdc: "26000000", frozenUsdc: "10000000", slashedUsdc: "10000000", shortfallUsdc: "16000000", resolveTx: RESOLVE } });
+    const e = chargebackLedgerEntry(j, { operatorId: "acme" })!;
+    expect(e).toMatchObject({ entryId: `${j.id}:chargeback`, kind: "chargeback", outcome: "passed", costsUsdc: "26000000", netUsdc: "-26000000", unproven: [] });
+    expect(e.lines.map((l) => l.kind)).toEqual(["stake_slashed", "chargeback_debt"]);
+  });
+
+  it("none for an open or won chargeback; a loss never recorded on chain is unproven", () => {
+    expect(chargebackLedgerEntry(settled({ chargeback: { status: "won", claimedUsdc: "1", frozenUsdc: "1" } }), { operatorId: "acme" })).toBeUndefined();
+    const e = chargebackLedgerEntry(settled({ chargeback: { status: "lost", claimedUsdc: "26000000", frozenUsdc: "0", onChain: false } }), { operatorId: "acme" })!;
+    expect(e.lines).toEqual([]);
+    expect(e.unproven).toEqual([expect.stringMatching(/lost before it was opened on chain/)]);
   });
 });
 

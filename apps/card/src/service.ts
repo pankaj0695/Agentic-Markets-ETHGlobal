@@ -18,7 +18,7 @@ import {
 } from "@casheth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
-import { AgentLedger, agentLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, type AgentLedgerEntry, type HcsReceipt, type LedgerTotals } from "./agentLedger.js";
+import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, type AgentLedgerEntry, type HcsReceipt, type LedgerTotals } from "./agentLedger.js";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { JobError } from "./errors.js";
@@ -102,6 +102,8 @@ export type GovernedView = {
   settlement?: { tx?: Hex; split?: Record<string, string>; covered?: boolean };
   /** The attestors' void of the cancelled card hold. */
   holdVoided?: { tx?: Hex };
+  /** A card chargeback as recorded on StakeVaultV2 (USDC base units). */
+  chargeback?: NonNullable<Job["chargeback"]>;
 };
 
 /** What the customer may see: no token hash, card fingerprint, payment intent or seller secrets. */
@@ -204,6 +206,7 @@ function governedView(j: Job): GovernedView {
   }
   if (j.settlement) out.settlement = { ...(j.settlement.tx ? { tx: j.settlement.tx } : {}), ...(j.settlement.split ? { split: { ...j.settlement.split } } : {}), ...(j.settlement.covered ? { covered: true } : {}) };
   if (j.holdVoided) out.holdVoided = { ...(j.holdVoided.tx ? { tx: j.holdVoided.tx } : {}) };
+  if (j.chargeback) out.chargeback = { ...j.chargeback };
   return out;
 }
 
@@ -531,9 +534,15 @@ export class JobService {
    */
   private async ledgerStep(): Promise<void> {
     for (const job of this.d.store.list()) {
-      if (this.ledger.has(job.id)) continue;
-      const entry = agentLedgerEntry(job, { governed: this.gov !== undefined, operatorId: this.operatorIdOf(job) ?? "unknown" });
-      if (entry) this.storeLedgerEntry(entry);
+      const operatorId = this.operatorIdOf(job) ?? "unknown";
+      if (!this.ledger.has(job.id)) {
+        const entry = agentLedgerEntry(job, { governed: this.gov !== undefined, operatorId });
+        if (entry) this.storeLedgerEntry(entry);
+      }
+      if (job.chargeback?.status === "lost" && !this.ledger.has(`${job.id}:chargeback`)) {
+        const entry = chargebackLedgerEntry(job, { operatorId });
+        if (entry) this.storeLedgerEntry(entry);
+      }
     }
     const hcs = this.d.hcs;
     if (!hcs) return;
@@ -791,10 +800,23 @@ export class JobService {
         await this.fail(job, "holdLost", "HOLD_LOST");
         return;
       }
-      job.disputed = true;
+      if (event.type === "dispute_opened") job.disputed = true;
+      // Governed mode, a job whose lock was registered: the chargeback goes to StakeVaultV2 (retried by the sweep).
+      const onVault = this.gov !== undefined && job.stakeLock !== undefined;
+      if (onVault) job.chargebackDue = true;
       this.d.store.put(job);
-      this.d.audit?.({ type: "dispute_opened", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
+      this.d.audit?.({ type: event.type, jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
+      if (onVault) await this.governedChargeback(job);
     });
+  }
+
+  /** Governed mode: records the job's chargeback on StakeVaultV2; a failure is recorded and retried by the sweep. */
+  private async governedChargeback(job: Job): Promise<void> {
+    try {
+      await this.gov!.chargeback(job);
+    } catch (err) {
+      this.recordError(job, "chargeback", err);
+    }
   }
 
   private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<void> {
@@ -1609,6 +1631,7 @@ export class JobService {
   private async resume(jobId: string): Promise<void> {
     const job = this.d.store.get(jobId);
     if (!job) return;
+    if (this.gov && job.chargebackDue) await this.governedChargeback(job);
     switch (job.state) {
       case "requested":
         // Nobody paid within a day: the checkout is closed as abandoned (no hold exists, so nothing is cancelled).

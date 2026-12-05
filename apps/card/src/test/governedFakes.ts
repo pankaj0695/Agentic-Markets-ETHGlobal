@@ -22,6 +22,7 @@ export const STACK = {
   holdAttestor: getAddress("0x00000000000000000000000000000000000a0001"),
   verdictRegistry: getAddress("0x00000000000000000000000000000000000a0002"),
   settlementVault: getAddress("0x00000000000000000000000000000000000a0003"),
+  stakeVaultV2: getAddress("0x00000000000000000000000000000000000a0004"),
 };
 export const RELAYER: Address = getAddress("0x00000000000000000000000000000000000000e0");
 export const USDC: Address = getAddress("0x00000000000000000000000000000000000a0005");
@@ -313,6 +314,12 @@ export class FakeGoverned {
       case "/evaluate": {
         const outcome = this.evaluatorOutcome(b.deliverable as string);
         return { id, specHash: jobCommitment(b.spec as Parameters<typeof jobCommitment>[0]), deliverableHash: keccak256(toHex(b.deliverable as string)), outcome, reason: outcome === 2 ? 1 : 0, issuedAt: BigInt(b.issuedAt as number) };
+      }
+      case "/attest/chargeback": {
+        const d = this.o.stripe.holds.get(pi!)?.dispute;
+        if (!d) throw new QuorumError(2, 0, [{ url: "http://signer", code: "NO_DISPUTE" }]);
+        const status = d.status === "won" ? 2 : d.status === "lost" ? 3 : 1;
+        return { id, status, amount: BigInt(d.amountCents) * 10_000n, issuedAt: BigInt(b.issuedAt as number), vault: STACK.stakeVaultV2 };
       }
       case "/rule":
         return { id, outcome: this.rulingOutcome, disputedAt: BigInt(this.status(id).disputedAt) };
