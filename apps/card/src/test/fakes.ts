@@ -18,6 +18,8 @@ import {
 } from "../stake.js";
 import type { Job } from "../store.js";
 import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
+import type { OnChainReceivable, OnChainVerdict, ReceivableReader, VerdictReader } from "../signers/chain.js";
+import type { PaymentIntentFacts, StripeReader } from "../signers/stripeReader.js";
 
 export type FakeHold = {
   paymentIntentId: string;
@@ -495,3 +497,48 @@ export class FakePayout implements PayoutPort {
     return { txId };
   }
 }
+
+/** The signer services' Stripe reader: payment intents by id; `fail` makes every read throw (Stripe unreachable). */
+export class FakeStripeReader implements StripeReader {
+  readonly intents = new Map<string, PaymentIntentFacts>();
+  fail: Error | undefined;
+  reads = 0;
+
+  async paymentIntent(id: string): Promise<PaymentIntentFacts | undefined> {
+    this.reads++;
+    if (this.fail) throw this.fail;
+    const pi = this.intents.get(id);
+    return pi && structuredClone(pi);
+  }
+}
+
+/** The signer services' chain: receivables and verdicts by id (absent: all zero); `fail` makes every read throw. */
+export class FakeSignerChain implements ReceivableReader, VerdictReader {
+  readonly receivables = new Map<Hex, OnChainReceivable>();
+  readonly verdicts = new Map<Hex, OnChainVerdict>();
+  fail: Error | undefined;
+
+  async receivable(id: Hex): Promise<OnChainReceivable> {
+    if (this.fail) throw this.fail;
+    return this.receivables.get(id.toLowerCase() as Hex) ?? { seller: ZERO, buyer: ZERO, amount: 0n, state: 0, detailsCommitment: ZERO32 };
+  }
+
+  async verdict(id: Hex): Promise<OnChainVerdict> {
+    if (this.fail) throw this.fail;
+    return (
+      this.verdicts.get(id.toLowerCase() as Hex) ?? {
+        specHash: ZERO32,
+        deliverableHash: ZERO32,
+        outcome: 0,
+        submittedAt: 0n,
+        challenger: ZERO,
+        disputedAt: 0n,
+        resolved: false,
+        disputed: false,
+      }
+    );
+  }
+}
+
+const ZERO: Address = "0x0000000000000000000000000000000000000000";
+const ZERO32: Hex = `0x${"00".repeat(32)}`;
