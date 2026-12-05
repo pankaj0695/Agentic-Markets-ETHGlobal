@@ -456,3 +456,65 @@
     width: 100%;
   }
 }
+
+/* Governed mode: who checked this, dispute, public audit */
+.govList {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 10px;
+  line-height: 1.5;
+}
+.txLink {
+  color: var(--accent);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.disputeBox {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+}
+.secondary {
+  justify-self: start;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.buttonRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.timelineAt {
+  color: var(--muted, inherit);
+  font-size: 13px;
+  margin-right: 8px;
+}
+.contracts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.addr {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

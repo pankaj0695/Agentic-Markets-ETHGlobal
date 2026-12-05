@@ -32,6 +32,7 @@ function deps(job: PublicJob | (() => PublicJob), over: Partial<JobStatusDeps> =
   return {
     get: vi.fn(async () => (typeof job === "function" ? job() : job)),
     accept: vi.fn(async () => ({ ...passed, state: "accepted" as const })),
+    dispute: vi.fn(async () => passed),
     intervalMs: 3000,
     ...over,
   };

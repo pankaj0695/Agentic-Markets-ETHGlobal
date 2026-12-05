@@ -7,20 +7,23 @@
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { acceptJob, CardApiError, getJob, type PublicJob } from "@/lib/hire/api";
+import { acceptJob, CardApiError, disputeJob, getJob, type PublicJob } from "@/lib/hire/api";
 import { chargeFor, dollars, isTerminal, stateLabel } from "@/lib/hire/format";
+import { GovernedBlock, isGoverned, useNowSec } from "./GovernedBlock";
 import { HireChrome, PromiseBanner } from "./HireApp";
 import styles from "./Hire.module.css";
 
 export type JobStatusDeps = {
   get: (id: string, token: string) => Promise<PublicJob>;
   accept: (id: string, token: string, rating: number | null) => Promise<PublicJob>;
+  dispute: (id: string, token: string) => Promise<PublicJob>;
   intervalMs?: number;
 };
 
 const defaultDeps: JobStatusDeps = {
   get: (id, token) => getJob(id, token),
   accept: (id, token, rating) => acceptJob(id, token, rating),
+  dispute: (id, token) => disputeJob(id, token),
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -55,6 +58,10 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const [rating, setRating] = useState<number | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | undefined>();
+  const [confirmingDispute, setConfirmingDispute] = useState(false);
+  const [disputing, setDisputing] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | undefined>();
+  const nowSec = useNowSec(job?.verdict?.finalAt);
   // Bumped when an accept resolves, so a poll that began earlier cannot overwrite the newer job.
   const generation = useRef(0);
 
@@ -132,6 +139,22 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
     }
   }
 
+  async function dispute() {
+    if (!token || disputing) return;
+    setDisputing(true);
+    setDisputeError(undefined);
+    try {
+      const updated = await deps.dispute(jobId, token);
+      generation.current += 1;
+      setJob(updated);
+      setConfirmingDispute(false);
+    } catch (e) {
+      setDisputeError(message(e));
+    } finally {
+      setDisputing(false);
+    }
+  }
+
   if (!token) {
     return (
       <HireChrome>
@@ -151,6 +174,8 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const currentIdx = stopped ? -1 : STEPS.findIndex((s) => !done.has(s.event));
   const tone = !job ? "" : job.state === "settled" ? styles.toneOk : NO_CHARGE.has(job.state) ? styles.toneMuted : styles.toneLive;
   const charge = job ? chargeFor(job.priceCents, job.maxTipCents, rating) : undefined;
+  const disputeOpen = job?.dispute?.status === "open";
+  const canDispute = !!job && job.state === "passed" && !!job.verdict && !job.dispute && nowSec < job.verdict.finalAt;
   const tip = job && job.capturedCents !== undefined ? Math.max(0, job.capturedCents - job.priceCents) : 0;
 
   return (
@@ -193,6 +218,8 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           </ol>
         )}
       </section>
+
+      {job && <GovernedBlock job={job} />}
 
       {job?.evaluation && (
         <section className={styles.panel} aria-label="Checks">
@@ -248,10 +275,43 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
             Your card will be charged <strong className={styles.amount}>{dollars(charge!.totalCents)}</strong>
             {charge!.tipCents > 0 ? ` (price ${dollars(job.priceCents)} + tip ${dollars(charge!.tipCents)})` : " (price only, no tip)"}.
           </p>
-          <button type="button" className={styles.cta} onClick={() => void accept()} disabled={accepting}>
+          {disputeOpen && <p className={styles.muted}>While the dispute is open you cannot accept: the charge waits until the arbiters rule.</p>}
+          <button type="button" className={styles.cta} onClick={() => void accept()} disabled={accepting || disputeOpen}>
             {accepting ? "Accepting…" : `Accept and pay ${dollars(charge!.totalCents)}`}
           </button>
+          {canDispute && (
+            <div className={styles.disputeBox}>
+              {!confirmingDispute ? (
+                <button type="button" className={styles.secondary} onClick={() => setConfirmingDispute(true)}>
+                  Dispute this result
+                </button>
+              ) : (
+                <>
+                  <p>Independent arbiters re-check the work, and the charge waits until they rule.</p>
+                  {disputeError && (
+                    <p role="alert" className={styles.error}>
+                      {disputeError}
+                    </p>
+                  )}
+                  <div className={styles.buttonRow}>
+                    <button type="button" className={styles.secondary} onClick={() => void dispute()} disabled={disputing}>
+                      {disputing ? "Disputing…" : "Yes, dispute this result"}
+                    </button>
+                    <button type="button" className={styles.secondary} onClick={() => { setConfirmingDispute(false); setDisputeError(undefined); }} disabled={disputing}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </section>
+      )}
+
+      {job && isGoverned(job) && (
+        <p className={styles.hint}>
+          <Link href={`/audit/${encodeURIComponent(jobId)}`}>Public record of this job</Link>
+        </p>
       )}
     </HireChrome>
   );
