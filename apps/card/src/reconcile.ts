@@ -50,7 +50,14 @@ export type ReconcileReads = {
 
 export type Mismatch = { jobId: string; kind: "missing_settlement" | "amount_difference" | "settlement_without_capture"; detail: string };
 
+/**
+ * The report format: 2 since errors are stable codes (fix round 1 of S3). A stored report of another version (one
+ * written before an upgrade, which may carry raw error text) is never served.
+ */
+export const REPORT_VERSION = 2;
+
 export type ReconReport = {
+  version: number;
   at: number;
   mode: ReconcileReads["mode"];
   float?: { availableUsdc: string; outstandingUsdc: string; revenueUsdc: string; maxOutstandingUsdc: string };
@@ -112,6 +119,7 @@ export async function buildReport(r: ReconcileReads, jobs: Job[], now: number, o
     }
   };
   const report: ReconReport = {
+    version: REPORT_VERSION,
     at: now,
     mode: r.mode,
     obligations: { openJobs: 0, lendersOwedUsdc: "0" },
@@ -257,15 +265,16 @@ export class ReportStore {
     return Number(r.lastInsertRowid);
   }
 
+  /** The latest report of the current version (`REPORT_VERSION`). */
   latest(): { id: number; report: ReconReport; digest: Hex; hcs?: HcsReceipt } | undefined {
-    const row = this.db.sql.prepare("SELECT id, data, digest, hcs_seq, hcs_tx FROM reports ORDER BY at DESC, id DESC LIMIT 1").get() as (Row & { hcs_seq: number | null; hcs_tx: string | null }) | undefined;
+    const row = this.db.sql.prepare("SELECT id, data, digest, hcs_seq, hcs_tx FROM reports WHERE json_extract(data, '$.version') = ? ORDER BY at DESC, id DESC LIMIT 1").get(REPORT_VERSION) as (Row & { hcs_seq: number | null; hcs_tx: string | null }) | undefined;
     if (!row) return undefined;
     const hcs = row.hcs_seq !== null ? { sequenceNumber: Number(row.hcs_seq), txId: row.hcs_tx! } : undefined;
     return { id: Number(row.id), report: JSON.parse(row.data) as ReconReport, digest: row.digest as Hex, ...(hcs ? { hcs } : {}) };
   }
 
   unpublished(): { id: number; report: ReconReport; digest: Hex; pendingAt?: number }[] {
-    const rows = this.db.sql.prepare("SELECT id, data, digest, hcs_pending_at FROM reports WHERE hcs_seq IS NULL ORDER BY at, id").all() as (Row & { hcs_pending_at: number | null })[];
+    const rows = this.db.sql.prepare("SELECT id, data, digest, hcs_pending_at FROM reports WHERE hcs_seq IS NULL AND json_extract(data, '$.version') = ? ORDER BY at, id").all(REPORT_VERSION) as (Row & { hcs_pending_at: number | null })[];
     return rows.map((r) => ({ id: Number(r.id), report: JSON.parse(r.data) as ReconReport, digest: r.digest as Hex, ...(r.hcs_pending_at !== null ? { pendingAt: Number(r.hcs_pending_at) } : {}) }));
   }
 

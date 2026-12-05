@@ -2,7 +2,7 @@
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { CardDb } from "./db.js";
-import { ReportStore, buildReport, redact, reportDigest, reportHcsMessage, runReconciliation, type ReconcileReads } from "./reconcile.js";
+import { REPORT_VERSION, ReportStore, buildReport, reconcileDue, redact, reportDigest, reportHcsMessage, runReconciliation, type ReconcileReads } from "./reconcile.js";
 import { FakeHcs } from "./test/fakes.js";
 import type { Job } from "./store.js";
 
@@ -192,6 +192,22 @@ describe("ReportStore (the reports table)", () => {
     expect(store.unpublished().map((u) => u.report.at)).toEqual([NOW, NOW + 86_400]);
     store.markPublished(ida, { sequenceNumber: 3, txId: "0.0.2@1.2" });
     expect(store.unpublished().map((u) => u.report.at)).toEqual([NOW + 86_400]);
+  });
+});
+
+describe("report versions (S3 re-review 2 N-7)", () => {
+  it("a report written before the redaction (no version) is never served and makes a new report due at once", async () => {
+    const db = CardDb.open();
+    const store = new ReportStore(db);
+    db.sql.prepare("INSERT INTO reports (at, ok, digest, data) VALUES (?, 0, ?, ?)").run(NOW, `0x${"00".repeat(32)}`, JSON.stringify({ at: NOW, errors: ["stripe job_1: No such payment_intent: 'pi_x'"] }));
+    expect(store.latest()).toBeUndefined();
+    expect(store.unpublished()).toEqual([]); // nor published
+    expect(reconcileDue(store, NOW + 60)).toBe(true);
+    const report = await buildReport(reads(), [], NOW + 60);
+    expect(report.version).toBe(REPORT_VERSION);
+    store.put(report);
+    expect(store.latest()?.report.at).toBe(NOW + 60);
+    expect(reconcileDue(store, NOW + 120)).toBe(false);
   });
 });
 
