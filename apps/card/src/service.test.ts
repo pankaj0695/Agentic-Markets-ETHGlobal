@@ -808,6 +808,12 @@ describe("hold_placed", () => {
     h.clock.advance(3_590);
     h.store.put({ ...job(h, jobId), workerFailedAt: T0 + 3_590 }); // the first attempt failed just before the deadline
     h.clock.advance(60);
+    // The sweep's own deadline check (resume) would fail the job first; switch it off to reach the worker's guard.
+    const resume = vi.spyOn(h.service as unknown as { resume(id: string): Promise<void> }, "resume").mockResolvedValue(undefined);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+    expect(h.worker.started).toHaveLength(1);
+    resume.mockRestore();
     await h.service.sweep();
     expect(h.worker.started).toHaveLength(1);
     expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "DEADLINE_PASSED" });
