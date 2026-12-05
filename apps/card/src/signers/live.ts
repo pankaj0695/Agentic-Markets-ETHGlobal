@@ -4,7 +4,7 @@
  * addresses, checks that the RPC is on the record's chain, warns when its address is not in its on-chain signer set,
  * and serves until SIGINT or SIGTERM. It shares code with the card service but no state.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -24,6 +24,9 @@ import { loadCardStack } from "./stack.js";
 import { liveStripeReader } from "./stripeReader.js";
 
 type Source = Record<string, string | undefined>;
+
+/** The private keys a signer env file may hold inline. */
+const INLINE_KEYS = ["ATTESTOR_KEY", "EVALUATOR_KEY", "ARBITER_KEY"] as const;
 
 /** Adds the `.env` text's variables that `env` does not hold yet (the process environment wins). */
 export function mergeEnvFile(env: Source, text: string): void {
@@ -104,10 +107,17 @@ export function loadSignerEnv(env: Source = process.env): Source {
   const file = env.SIGNER_ENV_FILE?.trim();
   if (!file) return env;
   let text: string;
+  let mode: number;
   try {
     text = readFileSync(file, "utf8");
+    mode = statSync(file).mode;
   } catch {
     throw new Error(`SIGNER_ENV_FILE: ${file} cannot be read`);
+  }
+  // An inline key is as secret as a key file: the same owner-only rule.
+  const inline = INLINE_KEYS.filter((k) => Object.hasOwn(parseEnv(text), k));
+  if (inline.length > 0 && (mode & 0o077) !== 0) {
+    throw new Error(`SIGNER_ENV_FILE: ${file} holds ${inline.join(", ")} but its group or others can read or write it; chmod 600 it`);
   }
   mergeEnvFile(env, text);
   return env;

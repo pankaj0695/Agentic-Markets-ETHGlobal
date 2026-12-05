@@ -1,6 +1,6 @@
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertChainId, dataFileFor, loadSignerEnv, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
@@ -27,6 +27,27 @@ describe("signer start-up helpers", () => {
     expect(loadSignerEnv({ SIGNER_ENV_FILE: file, EVALUATOR_PORT: undefined }).EVALUATOR_PORT).toBe("4072");
     expect(loadSignerEnv({ EVALUATOR_PORT: "4062" })).toEqual({ EVALUATOR_PORT: "4062" });
     expect(() => loadSignerEnv({ SIGNER_ENV_FILE: "/nonexistent/signer.env" })).toThrow(/SIGNER_ENV_FILE/);
+  });
+
+  it("refuses an inline key in a SIGNER_ENV_FILE its group or others can read; an owner-only file may hold one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "signer-env-"));
+    const file = join(dir, "attestor-1.env");
+    writeFileSync(file, `ATTESTOR_KEY=0x${"ab".repeat(32)}\nATTESTOR_PORT=4071\n`);
+    chmodSync(file, 0o644);
+    let err: Error | undefined;
+    try {
+      loadSignerEnv({ SIGNER_ENV_FILE: file });
+    } catch (e) {
+      err = e as Error;
+    }
+    expect(err?.message).toMatch(/SIGNER_ENV_FILE.*ATTESTOR_KEY.*chmod 600/);
+    expect(err?.message).not.toContain("abab");
+    chmodSync(file, 0o600);
+    expect(loadSignerEnv({ SIGNER_ENV_FILE: file }).ATTESTOR_KEY).toBe(`0x${"ab".repeat(32)}`);
+    const noKey = join(dir, "attestor-2.env");
+    writeFileSync(noKey, "ATTESTOR_KEY_FILE=/keys/a2\n");
+    chmodSync(noKey, 0o644);
+    expect(loadSignerEnv({ SIGNER_ENV_FILE: noKey }).ATTESTOR_KEY_FILE).toBe("/keys/a2");
   });
 
   it("refuses an RPC on another chain than the card stack record's", () => {
