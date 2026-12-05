@@ -1,7 +1,7 @@
 /**
  * The arbiter (`pnpm card:arbiter`): one of an independent set of signers whose quorum resolves a dispute on a
- * verdict. Given a receivable id, the job spec and the deliverable, it checks the spec against the receivable's
- * commitment, reads the VerdictRegistry itself (a dispute must be open, and the deliverable must be the one the verdict
+ * verdict. Given a receivable id, the job spec, the deliverable and the seller's `Delivery` signature over it, it checks
+ * the spec against the receivable's commitment and the signature against the receivable's seller, reads the VerdictRegistry itself (a dispute must be open, and the deliverable must be the one the verdict
  * was given on), re-evaluates the work independently (deterministic checks, then its own judge when configured) and
  * signs `Ruling(id, outcome, disputedAt)` with the dispute's `disputedAt` as read on chain.
  */
@@ -11,11 +11,11 @@ import { z } from "zod";
 import type { VerdictReader } from "./chain.js";
 import { decisionLog, type JudgeSignerDeps } from "./evaluator.js";
 import { Refusal, Unavailable, createSignerApp, hex32, parseBody, signCard, wrap } from "./http.js";
-import { DeliverableSchema, SpecSchema, checkSpec, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
+import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
 
 export type ArbiterDeps = JudgeSignerDeps & { verdicts: VerdictReader };
 
-const RuleBody = z.strictObject({ receivableId: hex32, spec: SpecSchema, deliverable: DeliverableSchema });
+const RuleBody = z.strictObject({ receivableId: hex32, spec: SpecSchema, deliverable: DeliverableSchema, deliverySignature: DeliverySignatureSchema });
 
 export function createArbiterApp(d: ArbiterDeps): express.Express {
   const now = d.now ?? Date.now;
@@ -32,7 +32,8 @@ export function createArbiterApp(d: ArbiterDeps): express.Express {
           const b = parseBody(RuleBody, req.body);
           const receivableId = b.receivableId.toLowerCase() as `0x${string}`;
           const answer = await decisionLog(log, "arbiter", receivableId, async () => {
-            await checkSpec(d.receivables, receivableId, b.spec);
+            const { seller } = await checkSpec(d.receivables, receivableId, b.spec);
+            await checkDelivery(d.stack, receivableId, b.deliverable, b.deliverySignature, seller);
             let verdict;
             try {
               verdict = await d.verdicts.verdict(receivableId);

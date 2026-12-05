@@ -3,6 +3,7 @@ import { concat, encodeAbiParameters, hashStruct, keccak256, recoverTypedDataAdd
 import { privateKeyToAccount } from "viem/accounts";
 import {
   CARD_CHAIN_ID,
+  CARD_DOMAIN_NAMES,
   CARD_TYPES,
   cardTypedData,
   cardTypedDataFromJson,
@@ -26,6 +27,7 @@ const TYPE_STRINGS: Record<CardPrimaryType, string> = {
   Ruling: "Ruling(bytes32 id,uint8 outcome,uint64 disputedAt)",
   Capture: "Capture(bytes32 id,bytes32 chargeHash,uint256 priceUsdc,uint256 tipUsdc,uint64 capturedAt,address vault)",
   ChargebackNotice: "ChargebackNotice(bytes32 id,uint8 status,uint256 amount,uint64 issuedAt,address vault)",
+  Delivery: "Delivery(bytes32 id,bytes32 deliverableHash)",
 };
 
 const H = (s: string): Hex => keccak256(toHex(s));
@@ -81,6 +83,10 @@ const cases: { td: CardTypedData; encoded: Hex }[] = [
       [{ type: "bytes32" }, { type: "bytes32" }, { type: "uint8" }, { type: "uint256" }, { type: "uint64" }, { type: "address" }],
       [H(TYPE_STRINGS.ChargebackNotice), ID, 3, 26_000_000n, 1_800_000_000n, STAKE_VAULT],
     ),
+  },
+  {
+    td: cardTypedData("Delivery", verdictsDomain(VERDICTS), { id: ID, deliverableHash: H("text") }),
+    encoded: encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }, { type: "bytes32" }], [H(TYPE_STRINGS.Delivery), ID, H("text")]),
   },
 ];
 
@@ -158,6 +164,10 @@ describe("card typed data", () => {
     ];
     expect(sortSignatures(sigs).map((s) => s.signature)).toEqual(["0x01", "0x03", "0x02"]);
     expect(sigs[0]!.signature).toBe("0x02");
+  });
+
+  it("signs a Delivery under the VerdictRegistry's CardVerdicts domain (off chain: the seller's statement of what it delivered)", () => {
+    expect(CARD_DOMAIN_NAMES.Delivery).toBe("CardVerdicts");
   });
 
   it("keeps the type tables in step with the struct fields", () => {

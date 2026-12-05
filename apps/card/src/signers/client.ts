@@ -53,7 +53,10 @@ type Valid = { url: string; signer: Address; signature: Hex; typedData: CardType
 const sameDomain = (a: CardDomain, b: CardDomain) =>
   a.name === b.name && a.version === b.version && a.chainId === b.chainId && a.verifyingContract.toLowerCase() === b.verifyingContract.toLowerCase();
 
-async function ask(url: string, token: string, path: string, body: unknown, o: CollectOptions): Promise<Valid | SignerRefusal> {
+/** One signer of a set: its URL and its own bearer token. */
+export type SignerEndpoint = { url: string; token: string };
+
+async function ask({ url, token }: SignerEndpoint, path: string, body: unknown, o: CollectOptions): Promise<Valid | SignerRefusal> {
   const doFetch = o.fetch ?? fetch;
   const target = `${url.replace(/\/+$/, "")}${path}`;
   let res: Response;
@@ -102,13 +105,12 @@ async function ask(url: string, token: string, path: string, body: unknown, o: C
 }
 
 /**
- * Calls `path` on every signer in `urls` with `body`, in parallel, each within the timeout (15 s by default), and
+ * Calls `path` on every signer (each with its own token) with `body`, in parallel, each within the timeout (15 s by default), and
  * returns the struct at least `threshold` distinct signers agree on (by `agree`, all fields by default) with their
  * signatures ascending by signer. Throws `QuorumError` with each signer's refusal code otherwise.
  */
 export async function collect<T>(
-  urls: string[],
-  token: string,
+  signers: SignerEndpoint[],
   path: string,
   body: unknown,
   threshold: number,
@@ -116,7 +118,7 @@ export async function collect<T>(
   o: CollectOptions = {},
 ): Promise<Quorum<T>> {
   if (!Number.isInteger(threshold) || threshold < 1) throw new Error("collect: threshold must be a positive integer");
-  const answers = await Promise.all(urls.map((url) => ask(url, token, path, body, o)));
+  const answers = await Promise.all(signers.map((s) => ask(s, path, body, o)));
   const refusals: SignerRefusal[] = [];
   const groups = new Map<string, Map<string, Valid>>();
   for (const a of answers) {

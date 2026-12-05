@@ -4,7 +4,9 @@
  * - `Hold`, `VoidHold`: domain `CardHoldAttestor` / `1`, verifying contract the HoldAttestor;
  * - `Verdict`, `Ruling`: domain `CardVerdicts` / `1`, the VerdictRegistry;
  * - `Capture`: domain `CardSettlement` / `1`, the SettlementVault;
- * - `ChargebackNotice`: domain `CardStakeVault` / `1`, StakeVaultV2.
+ * - `ChargebackNotice`: domain `CardStakeVault` / `1`, StakeVaultV2;
+ * - `Delivery`: domain `CardVerdicts` / `1`, the VerdictRegistry, but off chain only: the receivable's seller signs
+ *   what it delivered, and evaluators and arbiters judge only a deliverable so signed (no contract verifies it).
  * Each contract builds the digest under its own domain, so a signature for one is useless at another.
  */
 import { getAddress, hashTypedData, type Address, type Hex, type TypedDataDomain } from "viem";
@@ -67,6 +69,12 @@ export const CARD_TYPES = {
       { name: "vault", type: "address" },
     ],
   },
+  Delivery: {
+    Delivery: [
+      { name: "id", type: "bytes32" },
+      { name: "deliverableHash", type: "bytes32" },
+    ],
+  },
 } as const;
 
 export type CardPrimaryType = keyof typeof CARD_TYPES;
@@ -80,6 +88,8 @@ export type Ruling = { id: Hex; outcome: number; disputedAt: bigint };
 export type Capture = { id: Hex; chargeHash: Hex; priceUsdc: bigint; tipUsdc: bigint; capturedAt: bigint; vault: Address };
 /** `status` 1 opened, 2 won (the operator keeps the money), 3 lost. */
 export type ChargebackNotice = { id: Hex; status: number; amount: bigint; issuedAt: bigint; vault: Address };
+/** The seller's statement that `deliverableHash` (keccak256 of the deliverable's UTF-8 bytes) is what it delivered. */
+export type Delivery = { id: Hex; deliverableHash: Hex };
 
 export type CardMessages = {
   Hold: Hold;
@@ -88,6 +98,7 @@ export type CardMessages = {
   Ruling: Ruling;
   Capture: Capture;
   ChargebackNotice: ChargebackNotice;
+  Delivery: Delivery;
 };
 
 export const CARD_DOMAIN_NAMES = {
@@ -97,6 +108,7 @@ export const CARD_DOMAIN_NAMES = {
   Ruling: "CardVerdicts",
   Capture: "CardSettlement",
   ChargebackNotice: "CardStakeVault",
+  Delivery: "CardVerdicts",
 } as const satisfies Record<CardPrimaryType, string>;
 
 export type CardDomain = { name: string; version: "1"; chainId: number; verifyingContract: Address } & TypedDataDomain;

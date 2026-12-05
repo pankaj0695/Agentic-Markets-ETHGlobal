@@ -4,7 +4,8 @@
  * deliverable (the deterministic checks, then the judge when one is configured). They never take a verdict from the
  * caller.
  */
-import { keccak256, toHex, type Hex } from "viem";
+import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { z } from "zod";
 import { jobCommitment } from "../commitment.js";
 import { evaluate, type Evaluation, type JudgePort } from "../evaluate.js";
@@ -29,8 +30,11 @@ export type Spec = z.infer<typeof SpecSchema>;
 /** The deliverable text as sent (the 200 kb body limit bounds it; the checks refuse more than 60,000 characters). */
 export const DeliverableSchema = z.string();
 
-/** The spec's commitment, once it equals the receivable's `detailsCommitment` on chain. */
-export async function checkSpec(receivables: ReceivableReader, receivableId: Hex, spec: Spec): Promise<Hex> {
+/** The seller's `Delivery` signature over the deliverable (65-byte hex). */
+export const DeliverySignatureSchema = z.string().regex(/^0x[0-9a-fA-F]{2,200}$/, "must be a hex signature");
+
+/** The spec's commitment, once it equals the receivable's `detailsCommitment` on chain, and the receivable's seller. */
+export async function checkSpec(receivables: ReceivableReader, receivableId: Hex, spec: Spec): Promise<{ commitment: Hex; seller: Address }> {
   let r;
   try {
     r = await receivables.receivable(receivableId);
@@ -40,7 +44,30 @@ export async function checkSpec(receivables: ReceivableReader, receivableId: Hex
   if (r.state === RECEIVABLE_NONE) throw new Refusal("UNKNOWN_RECEIVABLE", "no receivable exists with this id");
   const commitment = jobCommitment(spec);
   if (commitment.toLowerCase() !== r.detailsCommitment.toLowerCase()) throw new Refusal("SPEC_MISMATCH", "the spec does not match the receivable's detailsCommitment");
-  return commitment;
+  return { commitment, seller: r.seller };
+}
+
+/**
+ * The deliverable must be what the receivable's seller delivered: a non-empty text whose `Delivery { id,
+ * deliverableHash }` (CardVerdicts domain, verifying contract the VerdictRegistry) the seller signed. Nothing else is
+ * judged, so neither an empty text nor one the caller made up can be given a verdict or a ruling.
+ */
+export async function checkDelivery(
+  stack: { chainId: number; verdictRegistry: Address },
+  receivableId: Hex,
+  deliverable: string,
+  signature: string,
+  seller: Address,
+): Promise<void> {
+  if (deliverable.trim().length === 0) throw new Refusal("EMPTY_DELIVERABLE", "an empty deliverable is never judged");
+  const td = cardTypedData("Delivery", verdictsDomain(stack.verdictRegistry, stack.chainId), { id: receivableId, deliverableHash: deliverableHash(deliverable) });
+  let signer: Address | undefined;
+  try {
+    signer = await recoverTypedDataAddress({ ...td, signature: signature as Hex } as Parameters<typeof recoverTypedDataAddress>[0]);
+  } catch {
+    signer = undefined;
+  }
+  if (!signer || signer.toLowerCase() !== seller.toLowerCase()) throw new Refusal("DELIVERY_NOT_SIGNED", "the deliverable is not signed by the receivable's seller");
 }
 
 /** The signer's own evaluation; a judge that cannot answer is `503 JUDGE_UNAVAILABLE` (nothing is signed). */

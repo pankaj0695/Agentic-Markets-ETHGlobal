@@ -71,6 +71,7 @@ export type {
   CardTypedData,
   CardTypedDataJson,
   ChargebackNotice,
+  Delivery,
   Hold,
   Ruling,
   Verdict,

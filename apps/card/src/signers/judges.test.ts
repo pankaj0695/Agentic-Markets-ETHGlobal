@@ -1,4 +1,4 @@
-import { cardTypedDataFromJson, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, cardTypedDataFromJson, verdictsDomain } from "@casheth/shared";
 import request from "supertest";
 import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -25,7 +25,13 @@ const spec = {
 };
 const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
 const BAD = "too short";
-const receivable = (detailsCommitment: Hex = jobCommitment(spec)) => ({ seller: "0x1111111111111111111111111111111111111111" as Address, buyer: "0x00000000000000000000000000000000000000b1" as Address, amount: 20_000_000n, state: 2, detailsCommitment });
+const sellerKey = privateKeyToAccount(`0x${"5e".repeat(32)}`);
+/** The receivable's seller signs what it delivered (`Delivery`, CardVerdicts domain). */
+const deliverySig = (text: string, key = sellerKey, id: Hex = ID) =>
+  key.signTypedData(cardTypedData("Delivery", verdictsDomain(VERDICTS), { id, deliverableHash: keccak256(toHex(text)) }) as Parameters<typeof key.signTypedData>[0]);
+const SIG_GOOD = await deliverySig(GOOD);
+const SIG_BAD = await deliverySig(BAD);
+const receivable = (detailsCommitment: Hex = jobCommitment(spec)) => ({ seller: sellerKey.address as Address, buyer: "0x00000000000000000000000000000000000000b1" as Address, amount: 20_000_000n, state: 2, detailsCommitment });
 
 function setup(role: "evaluator" | "arbiter", judge?: JudgePort) {
   const chain = new FakeSignerChain();
@@ -43,7 +49,7 @@ async function recovered(body: { typedData: unknown; signature: Hex }) {
 }
 
 describe("POST /evaluate", () => {
-  const body = (over: Record<string, unknown> = {}) => ({ receivableId: ID, spec, deliverable: GOOD, issuedAt: T0, ...over });
+  const body = (over: Record<string, unknown> = {}) => ({ receivableId: ID, spec, deliverable: GOOD, deliverySignature: SIG_GOOD, issuedAt: T0, ...over });
 
   it("recomputes the spec commitment, runs the checks itself and signs a Pass verdict", async () => {
     const h = setup("evaluator");
@@ -62,7 +68,7 @@ describe("POST /evaluate", () => {
   it("signs a Fail verdict with reason 1 when a check fails, without asking the judge", async () => {
     const judge = new FakeJudge();
     const h = setup("evaluator", judge);
-    const res = await h.post("/evaluate", body({ deliverable: BAD }));
+    const res = await h.post("/evaluate", body({ deliverable: BAD, deliverySignature: SIG_BAD }));
     expect(res.body.verdict).toMatchObject({ outcome: 2, reason: 1, deliverableHash: keccak256(toHex(BAD)) });
     expect(judge.calls).toBe(0);
   });
@@ -91,6 +97,21 @@ describe("POST /evaluate", () => {
     const unknown = await h.post("/evaluate", body({ receivableId: keccak256(toHex("other")) }));
     expect(unknown.body.error).toBe("UNKNOWN_RECEIVABLE");
     expect(h.logs.at(-1)?.fields).toMatchObject({ code: "UNKNOWN_RECEIVABLE" });
+  });
+
+  it("judges only a deliverable its receivable's seller signed (DELIVERY_NOT_SIGNED otherwise), and never an empty one", async () => {
+    const h = setup("evaluator");
+    expect((await h.post("/evaluate", body({ deliverySignature: undefined }))).status).toBe(400);
+    const stranger = privateKeyToAccount(`0x${"77".repeat(32)}`);
+    for (const deliverySignature of [await deliverySig(GOOD, stranger), SIG_BAD, await deliverySig(GOOD, sellerKey, keccak256(toHex("other id"))), "0x1234"]) {
+      const res = await h.post("/evaluate", body({ deliverySignature }));
+      expect(res.status).toBe(422);
+      expect(res.body.error).toBe("DELIVERY_NOT_SIGNED");
+    }
+    for (const empty of ["", "   \n"]) {
+      const res = await h.post("/evaluate", body({ deliverable: empty, deliverySignature: await deliverySig(empty) }));
+      expect(res.body.error).toBe("EMPTY_DELIVERABLE");
+    }
   });
 
   it("refuses an issuedAt more than 300 s from its own clock (CLOCK_SKEW), either way", async () => {
@@ -131,7 +152,7 @@ describe("POST /rule", () => {
     disputed: true,
     ...over,
   });
-  const body = (over: Record<string, unknown> = {}) => ({ receivableId: ID, spec, deliverable: GOOD, ...over });
+  const body = (over: Record<string, unknown> = {}) => ({ receivableId: ID, spec, deliverable: GOOD, deliverySignature: SIG_GOOD, ...over });
 
   it("re-evaluates an open dispute independently and signs a Ruling bound to its disputedAt", async () => {
     const h = setup("arbiter");
@@ -164,9 +185,18 @@ describe("POST /rule", () => {
   it("refuses a deliverable other than the one the verdict was given on (DELIVERABLE_MISMATCH)", async () => {
     const h = setup("arbiter");
     h.chain.verdicts.set(ID, disputed());
-    const res = await h.post("/rule", body({ deliverable: `${GOOD} (edited)` }));
+    const edited = `${GOOD} (edited)`;
+    const res = await h.post("/rule", body({ deliverable: edited, deliverySignature: await deliverySig(edited) }));
     expect(res.status).toBe(422);
     expect(res.body.error).toBe("DELIVERABLE_MISMATCH");
+  });
+
+  it("rules only on a deliverable the seller signed, and never on an empty one", async () => {
+    const h = setup("arbiter");
+    h.chain.verdicts.set(ID, disputed());
+    expect((await h.post("/rule", body({ deliverySignature: await deliverySig(GOOD, privateKeyToAccount(`0x${"77".repeat(32)}`)) }))).body.error).toBe("DELIVERY_NOT_SIGNED");
+    h.chain.verdicts.set(ID, disputed({ deliverableHash: keccak256(toHex("")) }));
+    expect((await h.post("/rule", body({ deliverable: "", deliverySignature: await deliverySig("") }))).body.error).toBe("EMPTY_DELIVERABLE");
   });
 
   it("refuses a spec whose commitment is not the receivable's", async () => {

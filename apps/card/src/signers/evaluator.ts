@@ -1,7 +1,8 @@
 /**
  * The evaluator (`pnpm card:evaluator`): one of an independent set of signers whose quorum the VerdictRegistry needs
- * for a verdict. Given a receivable id, the job spec and the deliverable, it checks the spec against the receivable's
- * commitment on chain, evaluates the deliverable itself (deterministic checks, then its own judge when
+ * for a verdict. Given a receivable id, the job spec, the deliverable and the seller's `Delivery` signature over it, it
+ * checks the spec against the receivable's commitment on chain and the signature against the receivable's seller,
+ * refuses an empty deliverable, evaluates the deliverable itself (deterministic checks, then its own judge when
  * `ANTHROPIC_API_KEY` is set) and signs `Verdict` (outcome 1 Pass / 2 Fail, reason 1 when failed). The caller's
  * `issuedAt` is signed as given, so every evaluator signs the same struct, but only within 300 s of its own clock.
  */
@@ -12,7 +13,7 @@ import { z } from "zod";
 import type { JudgePort } from "../evaluate.js";
 import type { ReceivableReader } from "./chain.js";
 import { Refusal, Unavailable, createSignerApp, hex32, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
-import { DeliverableSchema, SpecSchema, checkSpec, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
+import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
 import type { CardStack } from "./stack.js";
 
 export type JudgeSignerDeps = {
@@ -27,7 +28,7 @@ export type JudgeSignerDeps = {
   log?: SignerLog;
 };
 
-const EvaluateBody = z.strictObject({ receivableId: hex32, spec: SpecSchema, deliverable: DeliverableSchema, issuedAt: unixSeconds });
+const EvaluateBody = z.strictObject({ receivableId: hex32, spec: SpecSchema, deliverable: DeliverableSchema, deliverySignature: DeliverySignatureSchema, issuedAt: unixSeconds });
 
 /** Logs one decision (id, code and outcome; never the brief or the deliverable). */
 export function decisionLog<T extends { outcome: number }>(log: SignerLog, role: string, id: string, run: () => Promise<T>): Promise<T> {
@@ -59,7 +60,8 @@ export function createEvaluatorApp(d: JudgeSignerDeps): express.Express {
           const receivableId = b.receivableId.toLowerCase() as `0x${string}`;
           const answer = await decisionLog(log, "evaluator", receivableId, async () => {
             const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
-            const specHash = await checkSpec(d.receivables, receivableId, b.spec);
+            const { commitment: specHash, seller } = await checkSpec(d.receivables, receivableId, b.spec);
+            await checkDelivery(d.stack, receivableId, b.deliverable, b.deliverySignature, seller);
             const evaluation = await evaluateOwn(b.spec, b.deliverable, d.judge);
             const outcome = outcomeOf(evaluation);
             const td = cardTypedData("Verdict", verdictsDomain(d.stack.verdictRegistry, d.stack.chainId), {
