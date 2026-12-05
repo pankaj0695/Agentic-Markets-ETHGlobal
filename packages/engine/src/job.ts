@@ -55,7 +55,8 @@ const TRANSITIONS: Readonly<Partial<Record<JobState, Partial<Record<JobEvent, Jo
   financed: { delivered: "delivered", deadlinePassed: "failed", holdLost: "failed" },
   delivered: { evaluatedPass: "passed", evaluatedFail: "failed", holdLost: "failed" },
   passed: { accepted: "accepted", holdLost: "failed" },
-  accepted: { captured: "captured" },
+  // A capture that finds the hold cancelled or expired: the lenders are covered like any other lost hold.
+  accepted: { captured: "captured", holdLost: "failed" },
   captured: { repaid: "settled" },
   failed: { released: "released" },
   released: { covered: "covered" },

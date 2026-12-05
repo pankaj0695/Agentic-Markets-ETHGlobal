@@ -18,6 +18,7 @@ const LEGAL: [JobState, JobEvent, JobState][] = [
   ["financed", "holdLost", "failed"],
   ["delivered", "holdLost", "failed"],
   ["passed", "holdLost", "failed"],
+  ["accepted", "holdLost", "failed"],
   ["failed", "released", "released"],
   ["released", "covered", "covered"],
 ];
@@ -31,7 +32,6 @@ describe("nextJobState", () => {
     ["requested", "financed"],
     ["held", "delivered"],
     ["settled", "released"],
-    ["accepted", "holdLost"],
     ["captured", "holdLost"],
     ["cancelled", "holdConfirmed"],
   ])("rejects %s --%s-->", (from, event) => {
