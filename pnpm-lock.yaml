@@ -165,6 +165,9 @@ importers:
       '@casheth/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@casheth/hedera':
+        specifier: workspace:*
+        version: link:../../packages/hedera
       '@casheth/shared':
         specifier: workspace:*
         version: link:../../packages/shared
