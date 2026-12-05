@@ -313,7 +313,9 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const credit = mcpCredit({
     guarantor: createBuyerAgent({ client: guarantor.client, account: privateKeyToAccount(guarantor.identity.key), send: sender(guarantor.identity) }),
     guarantorAddress: guarantor.identity.address,
-    sellers: Object.fromEntries(cfg.agents.map((a) => [a.id, sellerAgent])),
+    // One seller agent for now: its address is the only usable operators' seller (mcpCredit refuses any other).
+    seller: async () => sellerAgent,
+    reader: async () => sellerAgent,
     lenderDue: (receivableId: Hex) => evm.readContract({ address: repaymentRouter, abi: RepaymentRouterAbi, functionName: "lenderDue", args: [receivableId] }),
   });
 

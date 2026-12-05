@@ -1,7 +1,7 @@
 /**
  * The card service's way into the Hedera credit market: a job's hold becomes a receivable with the card guarantor as
- * its buyer, lenders fund it, and the guarantor repays it. `mcpCredit` drives the existing MCP tools through the
- * seller and buyer agents.
+ * its buyer, lenders fund it, and the guarantor repays it. `mcpCredit` drives the existing MCP tools through each
+ * operator's seller agent and the one guarantor (buyer) agent.
  */
 import { ToolCallError, type BuyerAgent, type SellerAgent } from "@casheth/agents";
 import { computeReceivableId } from "@casheth/shared";
@@ -31,6 +31,8 @@ export interface CreditPort {
   finance(i: {
     jobId: string;
     agentId: string;
+    /** The job's operator: its seller agent uploads the receivable and opens the facility. */
+    operatorId: string;
     seller: Address;
     amountUsdc: bigint;
     dueDate: bigint;
@@ -107,17 +109,18 @@ const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(
 export function mcpCredit(o: {
   guarantor: BuyerAgent;
   guarantorAddress: Address;
-  /** By agentId. */
-  sellers: Record<string, SellerAgent>;
+  /** The seller agent of an operator (connected on first use); throws for an operator it cannot serve. */
+  seller(operatorId: string): Promise<SellerAgent>;
+  /** Any seller agent, to read receivable statuses with (`get_receivable_status` is open to every role). */
+  reader(): Promise<SellerAgent>;
   /** Reads `RepaymentRouter.lenderDue`. */
   lenderDue(receivableId: Hex): Promise<bigint>;
 }): CreditPort {
   return {
     guarantor: o.guarantorAddress,
 
-    async finance({ agentId, seller: sellerAddress, amountUsdc, dueDate, buyerRef, detailsCommitment }) {
-      const seller = Object.hasOwn(o.sellers, agentId) ? o.sellers[agentId] : undefined;
-      if (!seller) throw new Error(`no seller agent for agent ${agentId}`);
+    async finance({ operatorId, seller: sellerAddress, amountUsdc, dueDate, buyerRef, detailsCommitment }) {
+      const seller = await o.seller(operatorId);
       const receivableId = computeReceivableId(o.guarantorAddress, buyerRef);
       const checkSeller = (actual: string) => {
         if (!sameAddress(actual, sellerAddress)) throw new Error(`receivable ${receivableId} names seller ${actual}, not ${sellerAddress}`);
@@ -153,9 +156,7 @@ export function mcpCredit(o: {
     },
 
     async lookup(buyerRef) {
-      // `get_receivable_status` is open to any role: any seller agent's session can read it.
-      const reader = Object.values(o.sellers)[0];
-      if (!reader) throw new Error("no seller agent to read receivables with");
+      const reader = await o.reader();
       const receivableId = computeReceivableId(o.guarantorAddress, buyerRef);
       return lookupOf(receivableId, await statusOf(reader, receivableId));
     },

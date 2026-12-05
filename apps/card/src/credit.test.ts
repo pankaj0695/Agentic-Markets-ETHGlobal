@@ -89,14 +89,19 @@ describe("mcpCredit through the real auth and MCP servers", () => {
   const recordingSeller = (tools: string[]) => createSellerAgent(recorded(connect(sellerKya, "seller"), tools));
 
   /** A fresh guarantor (a KYA level 3 buyer) and the credit port over it; `tools` records the guarantor's tool calls. */
-  const guarantorOf = (o: { send?: Parameters<typeof createBuyerAgent>[0]["send"]; seller?: SellerAgent; tools?: string[] } = {}) => {
+  const guarantorOf = (o: { send?: Parameters<typeof createBuyerAgent>[0]["send"]; seller?: SellerAgent; sellers?: Record<string, SellerAgent>; tools?: string[] } = {}) => {
     const kya = stack.registerAgent(ROLES.Buyer, 3);
     stack.orchestrator.chain.agents.set(kya.address.toLowerCase(), kyaAgent(3, ROLES.Buyer, "card-guarantor"));
     const client = connect(kya, "buyer");
     const account = privateKeyToAccount(kya.privateKey);
     const agent = createBuyerAgent({ client: o.tools ? recorded(client, o.tools) : client, account, send: o.send });
-    const sellers = { "research-bot": o.seller ?? seller };
-    const credit = mcpCredit({ guarantor: agent, guarantorAddress: kya.address, sellers, lenderDue: async (id) => dues.get(id) ?? 0n });
+    const byOperator = o.sellers ?? { acme: o.seller ?? seller };
+    const sellerOf = async (operatorId: string) => {
+      const found = Object.hasOwn(byOperator, operatorId) ? byOperator[operatorId] : undefined;
+      if (!found) throw new Error(`no seller agent for operator ${operatorId}`);
+      return found;
+    };
+    const credit = mcpCredit({ guarantor: agent, guarantorAddress: kya.address, seller: sellerOf, reader: async () => o.seller ?? seller, lenderDue: async (id) => dues.get(id) ?? 0n });
     return { kya, credit, client, account, agent };
   };
 
@@ -108,6 +113,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
   const financeInput = (paymentIntentId: string) => ({
     jobId: "job_1",
     agentId: "research-bot",
+    operatorId: "acme",
     seller: sellerKya.address,
     amountUsdc: 10_000_000n,
     dueDate: NOW + 7n * 86_400n,
@@ -183,6 +189,17 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     expect(stack.orchestrator.events.list().at(-1)).toMatchObject({ type: "FacilityFunded", id: out.receivableId, txHash: out.txHash });
   });
 
+  it("finances each operator's job through that operator's own seller agent", async () => {
+    const beta = sellerAgent();
+    const { kya, credit } = guarantorOf({ sellers: { acme: seller, beta: beta.agent } });
+    fundWith(4_000_000n);
+    const input = { ...financeInput("pi_beta"), operatorId: "beta", seller: beta.kya.address };
+    const out = await credit.finance(input);
+    expect(stack.orchestrator.chain.receivables.get(out.receivableId.toLowerCase())).toMatchObject({ seller: beta.kya.address, buyer: kya.address });
+    // The acme seller agent cannot finance beta's job: the upload would name acme as the seller.
+    await expect(credit.finance({ ...financeInput("pi_beta_2"), operatorId: "acme", seller: beta.kya.address })).rejects.toThrow(/names seller/);
+  });
+
   it("owed reads what the lenders are due for that receivable", async () => {
     const { credit } = guarantorOf();
     const id = keccak256(toHex("receivable-owed"));
@@ -241,10 +258,10 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     expect((error as CreditDeclined).reasons).toEqual(["NO_LENDER_FUNDS"]);
   });
 
-  it("refuses an agent it has no seller for, before calling any tool", async () => {
+  it("refuses an operator it has no seller agent for, before calling any tool", async () => {
     const { credit } = guarantorOf();
     const before = stack.orchestrator.chain.sent.length;
-    await expect(credit.finance({ ...financeInput("pi_unknown"), agentId: "nobody" })).rejects.toThrow(/nobody/);
+    await expect(credit.finance({ ...financeInput("pi_unknown"), operatorId: "nobody" })).rejects.toThrow(/nobody/);
     expect(stack.orchestrator.chain.sent.length).toBe(before);
   });
 

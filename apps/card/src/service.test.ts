@@ -234,6 +234,7 @@ describe("hold_placed", () => {
     expect(financeSpy).toHaveBeenCalledWith({
       jobId,
       agentId: "research-bot",
+      operatorId: "acme",
       seller,
       amountUsdc: 20_000_000n,
       dueDate: BigInt(T0 + 7 * DAY),
@@ -2387,6 +2388,19 @@ describe("operators", () => {
     const j = job(h, a.jobId);
     const json = JSON.stringify(list);
     for (const secret of [j.tokenHash, "fp_card_1", a.pi, BRIEF, BAD]) expect(json).not.toContain(secret);
+  });
+
+  it("a held record written before operators existed is financed through the operator whose seller it names", async () => {
+    const h = setup();
+    h.credit.financeErrors = 1;
+    const { jobId } = await hire(h, { agentId: "big-bot", maxTipCents: 0 });
+    const legacy = job(h, jobId);
+    expect(legacy.state).toBe("held");
+    delete legacy.operatorId;
+    h.store.put(legacy);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+    expect(h.credit.calls.filter((c) => c.method === "finance").map((c) => (c.args[0] as { operatorId: string }).operatorId)).toEqual(["big", "big"]);
   });
 
   it("a record written before operators existed belongs to the operator whose seller it names", async () => {

@@ -625,9 +625,12 @@ export class JobService {
   }
 
   private financeInput(job: Job): Parameters<CreditPort["finance"]>[0] {
+    const operatorId = this.operatorIdOf(job);
+    if (operatorId === undefined) throw new Error(`job ${job.id}: no operator has its seller ${job.seller}`);
     return {
       jobId: job.id,
       agentId: job.agentId,
+      operatorId,
       seller: job.seller,
       amountUsdc: centsToUsdc(BigInt(job.priceCents)),
       dueDate: BigInt(job.captureBefore!),
