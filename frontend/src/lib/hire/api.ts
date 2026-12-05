@@ -199,3 +199,93 @@ export async function getStack(): Promise<CardStack | null> {
     throw e;
   }
 }
+
+/** USDC amounts in the reports below are base units (6 decimals) as decimal strings; `netUsdc` may be negative. */
+export type Mismatch = { jobId: string; kind: "missing_settlement" | "amount_difference" | "settlement_without_capture" | string; detail: string };
+
+/** `GET /audit/reserves`: the latest reconciliation of card money against chain money, written every 24 hours. */
+export type ReservesReport = {
+  version: number;
+  at: number;
+  mode: string;
+  ok: boolean;
+  obligations: { openJobs: number; lendersOwedUsdc: string };
+  jobs: { jobId: string; receivableId?: string; capturedAt: number; stripeReceivedUsdc?: string; settledUsdc?: string; settleTx?: string }[];
+  mismatches: Mismatch[];
+  coveredThenCaptured: { jobId: string; receivableId?: string; capturedUsdc: string }[];
+  capturedThenFailed: { jobId: string; receivableId?: string; capturedUsdc: string; reason: string }[];
+  absent: string[];
+  settlementSource: "chain" | "job_record";
+  errors: { part: string; jobId?: string; code: "UNREADABLE" | "NOT_FOUND" | string }[];
+  errorCount: number;
+  float?: { availableUsdc: string; outstandingUsdc: string; revenueUsdc: string; maxOutstandingUsdc: string };
+  stake?: { vaultBalanceUsdc: string; reserveUsdc: string };
+  holds?: { openTotalUsdc: string };
+  /** A hash of the report anyone can recompute. */
+  digest: string;
+  /** The HCS message carrying the digest, once published. */
+  hcs?: { sequenceNumber: number; txId: string };
+};
+
+export type LedgerLine = {
+  side: "revenue" | "cost";
+  kind: "price" | "tip" | "purchase" | "lenders_fee" | "platform_fee" | "stake_slashed" | "chargeback_debt" | string;
+  amountUsdc: string;
+  merchant?: string;
+  tx: string;
+  url: string;
+};
+
+export type LedgerEntry = {
+  entryId: string;
+  kind: "job" | "chargeback";
+  agentId: string;
+  operatorId: string;
+  jobId: string;
+  at: number;
+  outcome: "passed" | "failed";
+  state: JobState;
+  lines: LedgerLine[];
+  revenueUsdc: string;
+  costsUsdc: string;
+  netUsdc: string;
+  unproven: string[];
+  digest: string;
+  hcs?: { sequenceNumber: number; txId: string };
+};
+
+export type LedgerTotals = { revenueUsdc: string; costsUsdc: string; netUsdc: string; jobsPassed: number; jobsFailed: number; entriesWithUnproven: number };
+
+/** `GET /audit/agents/:id/ledger`: one agent's revenue and costs per job, each line with the transaction that proves it. */
+export type AgentLedger = { agentId: string; entries: LedgerEntry[]; totals: LedgerTotals };
+
+/** `GET /operator/jobs`: one of the operator's jobs, with the brief and criteria it must deliver against. */
+export type OperatorJob = {
+  id: string;
+  agentId: string;
+  state: JobState;
+  createdAt: number;
+  priceCents: number;
+  maxTipCents: number;
+  brief: string;
+  criteria?: unknown;
+  deadline?: number;
+  acceptBy?: number;
+  capturedCents?: number;
+  fundedUsdc?: string;
+  failure?: string;
+};
+
+/** The latest proof-of-reserves report, or null before the first one is written (404). */
+export async function getReserves(): Promise<ReservesReport | null> {
+  try {
+    return await call<ReservesReport>("/audit/reserves");
+  } catch (e) {
+    if (e instanceof CardApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+export const getLedger = (agentId: string): Promise<AgentLedger> => call<AgentLedger>(`/audit/agents/${encodeURIComponent(agentId)}/ledger`);
+
+export const getOperatorJobs = (token: string): Promise<OperatorJob[]> => call<OperatorJob[]>("/operator/jobs", { headers: auth(token) });

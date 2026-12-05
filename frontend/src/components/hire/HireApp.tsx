@@ -38,18 +38,32 @@ function safeCheckoutUrl(raw: string): string | undefined {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Header shared by the customer pages. */
-export function HireChrome({ children }: { children: ReactNode }) {
+/** The public card pages, linked from every header. */
+const NAV: { href: string; label: string }[] = [
+  { href: "/hire", label: "Hire" },
+  { href: "/audit/agents", label: "Agents" },
+  { href: "/audit/reserves", label: "Reserves" },
+  { href: "/operator", label: "Operators" },
+];
+
+/** Header shared by the customer and public audit pages. `wide` gives tables more room. */
+export function HireChrome({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className={styles.app}>
       <header className={styles.bar}>
         <Link href="/" className={styles.brand}>
           Cash2ETH
         </Link>
-        <span className={styles.barNote}>Hire an agent</span>
+        <nav className={styles.nav} aria-label="Card jobs">
+          {NAV.map((n) => (
+            <Link key={n.href} href={n.href} className={styles.navLink}>
+              {n.label}
+            </Link>
+          ))}
+        </nav>
         <span className={styles.testnet}>Testnet · test cards only</span>
       </header>
-      <main className={styles.main}>{children}</main>
+      <main className={`${styles.main} ${wide ? styles.mainWide : ""}`}>{children}</main>
     </div>
   );
 }

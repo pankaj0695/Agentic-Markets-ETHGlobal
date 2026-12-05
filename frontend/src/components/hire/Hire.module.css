@@ -544,3 +544,31 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.nav {
+  display: flex;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line-2);
+  overflow-x: auto;
+}
+.navLink {
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.navLink:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+.mainWide {
+  max-width: 1040px;
+}
+@media (max-width: 640px) {
+  .testnet {
+    display: none;
+  }
+}
