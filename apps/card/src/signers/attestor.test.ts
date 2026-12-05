@@ -353,6 +353,29 @@ describe("POST /attest/capture", () => {
     expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.capture.capturedAt).toBe(String(T0 + 60));
   });
 
+  it("takes the caller's capturedAt (not in the future, at most 300 s behind) and re-signs a stored Capture for it, so a split quorum can be re-collected on one timestamp", async () => {
+    const a = setupCapture();
+    const b = setupCapture();
+    for (const h of [a, b]) {
+      h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+      h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));
+    }
+    a.advance(59);
+    b.advance(60);
+    const sa = await a.post("/attest/capture", { paymentIntentId: PI });
+    const sb = await b.post("/attest/capture", { paymentIntentId: PI });
+    expect([sa.body.capture.capturedAt, sb.body.capture.capturedAt]).toEqual([String(T0), String(T0 + 60)]); // split on a minute
+    a.advance(120);
+    b.advance(119);
+    const ra = await a.post("/attest/capture", { paymentIntentId: PI, capturedAt: T0 + 60 });
+    const rb = await b.post("/attest/capture", { paymentIntentId: PI, capturedAt: T0 + 60 });
+    expect(ra.body.capture).toEqual(rb.body.capture);
+    expect(ra.body.capture.capturedAt).toBe(String(T0 + 60));
+    expect(rb.body).toEqual(sb.body); // b already had it: the same signed answer
+    expect((await a.post("/attest/capture", { paymentIntentId: PI, capturedAt: T0 + 179 + 1 })).body.error).toBe("CLOCK_SKEW"); // in the future
+    expect((await a.post("/attest/capture", { paymentIntentId: PI, capturedAt: T0 + 179 - 301 })).body.error).toBe("CLOCK_SKEW"); // too far behind
+  });
+
   it("refuses a receivable that is not financed, overdue or defaulted (NOT_FINANCED)", async () => {
     const h = setupCapture();
     h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));

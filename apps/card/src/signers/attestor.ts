@@ -6,7 +6,8 @@
  * - `Hold` (HoldAttestor): a live manual-capture USD hold that covers the amount and lasts at least an hour more;
  * - `VoidHold` (HoldAttestor): a cancelled intent that received nothing;
  * - `Capture` (SettlementVault): a captured intent whose charge kept all its money (no refund, no open or lost
- *   dispute), priced at the receivable's amount, the rest of it being the tip, stamped with the attestor's own clock;
+ *   dispute), priced at the receivable's amount, the rest of it being the tip, stamped with the attestor's clock or a
+ *   caller's `capturedAt` no later than now and at most 300 s behind;
  * - `ChargebackNotice` (StakeVaultV2): the charge's dispute and its status.
  * Every refusal is `422 { error, message }` (`409 NO_DISPUTE` for a charge without a dispute), with nothing signed.
  * One log line per decision names the receivable id, the hold hash and the code, never the payment intent id.
@@ -26,7 +27,7 @@ import { holdRef } from "../commitment.js";
 import type { HoldReader, ReceivableReader } from "./chain.js";
 import type { DecisionStore } from "./decisions.js";
 import { RECEIVABLE_NONE } from "./chain.js";
-import { Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
+import { MAX_CLOCK_SKEW_SEC, Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
 import type { CardStack } from "./stack.js";
 import type { PaymentIntentFacts, StripeReader } from "./stripeReader.js";
 
@@ -83,8 +84,11 @@ const usdcAmount = z
 
 const HoldBody = z.object({ paymentIntentId, operator: address, amountUsdc: usdcAmount, issuedAt: unixSeconds.optional() });
 const IntentBody = z.object({ paymentIntentId, issuedAt: unixSeconds.optional() });
-/** A capture is stamped with the attestor's own clock only (the vault refuses a Capture older than 6 hours). */
-const CaptureBody = z.strictObject({ paymentIntentId });
+/**
+ * A capture is stamped with the attestor's clock, or with the caller's `capturedAt` when that is not in the future
+ * and at most `MAX_CLOCK_SKEW_SEC` behind (an older stamp only shortens the Capture's 6-hour life on chain).
+ */
+const CaptureBody = z.strictObject({ paymentIntentId, capturedAt: unixSeconds.optional() });
 /** `capturedAt` granularity: the attestor's clock rounded down to the minute, so attestors asked together agree. */
 export const CAPTURED_AT_STEP_SEC = 60;
 
@@ -113,7 +117,14 @@ function termsOf(td: CardTypedData, timeField: string, extra?: Record<string, un
 }
 
 /** What a route decided: the struct to sign, and how its decision is keyed, recorded and logged beyond `route:id`. */
-type Decided = { td: CardTypedData; keyPart?: string; termsExtra?: Record<string, unknown>; logFields?: Record<string, unknown> };
+type Decided = {
+  td: CardTypedData;
+  keyPart?: string;
+  termsExtra?: Record<string, unknown>;
+  logFields?: Record<string, unknown>;
+  /** The caller asked for this timestamp: a stored answer with the same terms is re-signed for it when it differs. */
+  requestedTime?: boolean;
+};
 
 /** A struct as JSON: bigints as decimal strings. */
 const json = (message: object): Record<string, unknown> => Object.fromEntries(Object.entries(message).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
@@ -171,14 +182,16 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     async function handle(body: B, ids: { id: Hex; holdHash: Hex }, res: express.Response): Promise<void> {
       let logged: Record<string, unknown> = { route: path, ...ids };
       try {
-        const { td, keyPart, termsExtra, logFields } = await decide(body, ids);
+        const { td, keyPart, termsExtra, logFields, requestedTime } = await decide(body, ids);
         logged = { ...logged, ...logFields };
         const key = `${path}:${ids.id}${keyPart ? `:${keyPart}` : ""}`;
         const terms = termsOf(td, o.timeField, termsExtra);
         const at = unixNow(now);
         const stored = d.decisions.get(key);
         if (stored && stored.terms !== terms) throw new Refusal("ALREADY_DECIDED", "this attestor already signed other terms for this receivable");
-        if (stored && isFresh(stored.response[name], o, at)) {
+        const storedTime = String((stored?.response[name] as Record<string, unknown> | undefined)?.[o.timeField]);
+        const otherTime = requestedTime === true && storedTime !== String((td.message as Record<string, unknown>)[o.timeField]);
+        if (stored && !otherTime && isFresh(stored.response[name], o, at)) {
           log("attestor decision", { ...logged, code: "REPEATED" });
           res.json(stored.response);
           return;
@@ -244,7 +257,10 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
 
   const capture = route("capture", "capture", CaptureBody, { timeField: "capturedAt", freshFor: CAPTURE_FRESH_SEC }, async (b, { id, holdHash }) => {
     const nowSec = unixNow(now);
-    const capturedAt = nowSec - (nowSec % CAPTURED_AT_STEP_SEC);
+    if (b.capturedAt !== undefined && (b.capturedAt > nowSec || b.capturedAt < nowSec - MAX_CLOCK_SKEW_SEC)) {
+      throw new Refusal("CLOCK_SKEW", `capturedAt must not be in the future nor more than ${MAX_CLOCK_SKEW_SEC} s behind the attestor's clock`);
+    }
+    const capturedAt = b.capturedAt ?? nowSec - (nowSec % CAPTURED_AT_STEP_SEC);
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "succeeded") throw new Refusal("NOT_CAPTURED", `the payment intent is ${pi.status}, not succeeded`);
     if (pi.currency.toLowerCase() !== "usd") throw new Refusal("NOT_USD", "the payment intent is not in USD");
@@ -274,7 +290,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       tipUsdc: received - r.amount,
       capturedAt: BigInt(capturedAt),
       vault: d.stack.settlementVault,
-    }) };
+    }), requestedTime: b.capturedAt !== undefined };
   });
 
   const chargeback = route("chargeback", "notice", IntentBody, { timeField: "issuedAt", freshFor: NOTICE_FRESH_SEC }, async (b, { id }) => {
