@@ -40,7 +40,7 @@ describe("the agent ledger in the sweep", () => {
     expect(e.hcs).toEqual({ sequenceNumber: expect.any(Number), txId: expect.any(String) });
     const { hcs: _hcs, digest, ...stored } = e;
     expect(digest).toBe(entryDigest(stored));
-    expect(view.totals).toEqual({ revenueUsdc: "24800000", costsUsdc: "650000", netUsdc: "24150000", jobsPassed: 1, jobsFailed: 0 });
+    expect(view.totals).toEqual({ revenueUsdc: "24800000", costsUsdc: "650000", netUsdc: "24150000", jobsPassed: 1, jobsFailed: 0, entriesWithUnproven: 0 });
     expect(audited(h, "agent_ledger_entry")).toEqual([expect.objectContaining({ jobId, fields: expect.objectContaining({ digest, netUsdc: "24150000" }) })]);
     expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toEqual([expect.objectContaining({ type: "agent_ledger_entry", jobId, digest })]);
   });

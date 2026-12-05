@@ -148,7 +148,8 @@ describe("agentLedgerEntry", () => {
 
   it("totals add revenue, costs and net, and count passed and failed jobs", () => {
     const t = ledgerTotals([agentLedgerEntry(settled(), gov)!, agentLedgerEntry(covered(), gov)!]);
-    expect(t).toEqual({ revenueUsdc: "24800000", costsUsdc: "1010849", netUsdc: "23789151", jobsPassed: 1, jobsFailed: 1 });
+    expect(t).toEqual({ revenueUsdc: "24800000", costsUsdc: "1010849", netUsdc: "23789151", jobsPassed: 1, jobsFailed: 1, entriesWithUnproven: 0 });
+    expect(ledgerTotals([agentLedgerEntry(settled({ purchases: undefined }), gov)!]).entriesWithUnproven).toBe(1);
   });
 });
 

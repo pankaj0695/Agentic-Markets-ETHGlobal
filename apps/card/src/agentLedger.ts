@@ -49,7 +49,8 @@ export type AgentLedgerEntry = {
   unproven: string[];
 };
 
-export type LedgerTotals = { revenueUsdc: string; costsUsdc: string; netUsdc: string; jobsPassed: number; jobsFailed: number };
+/** `entriesWithUnproven`: entries that left a figure out, so the net may be overstated (or understated) by it. */
+export type LedgerTotals = { revenueUsdc: string; costsUsdc: string; netUsdc: string; jobsPassed: number; jobsFailed: number; entriesWithUnproven: number };
 
 /** SettlementVault's `TIP_RESERVE_BPS`: the reserve's share of a tip (the operator gets what the lenders and the reserve do not). */
 const TIP_RESERVE_BPS = 1_000n;
@@ -223,6 +224,7 @@ export function ledgerTotals(entries: AgentLedgerEntry[]): LedgerTotals {
     netUsdc: (revenue - costs).toString(),
     jobsPassed: jobs.filter((e) => e.outcome === "passed").length,
     jobsFailed: jobs.filter((e) => e.outcome === "failed").length,
+    entriesWithUnproven: entries.filter((e) => e.unproven.length > 0).length,
   };
 }
 
