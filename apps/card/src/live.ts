@@ -22,11 +22,18 @@ import {
   type SellerAgent,
 } from "@casheth/agents";
 import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
-import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, loadAddresses, type Env } from "@casheth/shared";
+import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, cardTypedData, loadAddresses, verdictsDomain, type Env } from "@casheth/shared";
+import { resolve as resolvePath } from "node:path";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
+import type { DeliverySigner, GovernedDeps } from "./governed/flow.js";
+import { holdAttestor } from "./governed/holds.js";
+import { settlementVault } from "./governed/settlement.js";
+import { liveQuorums, readSignerSet } from "./governed/signers.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack, type GovernedStack } from "./governed/startup.js";
+import { verdictRegistry } from "./governed/verdicts.js";
 import { OperatorRegistry, OperatorUnavailable, checkOperators, recheckUnchecked, type OperatorChecks, type OperatorView } from "./operators.js";
 import { CardDb, MEMORY } from "./db.js";
 import { anthropicJudge } from "./judge.js";
@@ -389,8 +396,10 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   // Every worker an agent names must have a registered spend wallet: a misconfigured agent stops the start.
   const spendWallets = new Map<string, Address>();
   for (const prefix of new Set([...cfg.agents.map((a) => a.worker), prefixes.worker])) spendWallets.set(prefix, spendWalletOf(prefix));
-  const vaultController = cfg.stakeVaultAddress ? stakeController(raw) : undefined;
+  const vaultController = cfg.stakeVaultAddress || cfg.governed ? stakeController(raw) : undefined;
   if (vaultController && !usdc) throw new Error("deployments/testnet/addresses.json has no usdc: the stake vault cannot be checked against it");
+  // Governed mode: the card stack record is read (and refused when malformed) before anything connects.
+  const stack: GovernedStack | undefined = cfg.governed ? loadGovernedStack(resolvePath(cfg.governed.stackFile)) : undefined;
   // A corrupt or newer-schema database stops the service here, before anything connects.
   const db = openCardDb(cfg, log);
 
@@ -405,12 +414,39 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const guarantorClient = clientOf(guarantorIdentity);
 
   let stake: StakePort | undefined;
-  if (cfg.stakeVaultAddress && vaultController && usdc) {
+  let governedPorts: Omit<GovernedDeps, "delivery"> | undefined;
+  if (cfg.governed && stack && vaultController && usdc) {
+    const key = asHex(vaultController.privateKey);
+    const relayerClients = evmClients(env, key);
+    const relayer = privateKeyToAccount(key).address;
+    const chainId = await relayerClients.public.getChainId();
+    if (chainId !== stack.chainId) throw new Error(`CARD_STACK_FILE is for chain ${stack.chainId}, but HEDERA_JSON_RPC_URL serves chain ${chainId}`);
+    const wiring = await checkGovernedWiring(relayerClients.public, stack, { router: repaymentRouter, usdc, relayer });
+    const { warnings } = await checkSigners(cfg.governed.signers, wiring.sets);
+    for (const w of warnings) log(`governed mode: ${w}`);
+    const chain = { public: relayerClients.public, wallet: relayerClients.wallet!, mirror: <T,>(path: string) => mirrorGet<T>(env, path) };
+    stake = vaultStake({ address: stack.stakeVaultV2, ...chain, minLock: wiring.minLock, v2: { usdc, verdicts: stack.verdictRegistry } });
+    governedPorts = {
+      holds: holdAttestor({ ...chain, address: stack.holdAttestor }),
+      verdicts: verdictRegistry({ ...chain, address: stack.verdictRegistry }),
+      settlement: settlementVault({ ...chain, address: stack.settlementVault }),
+      quorums: liveQuorums({
+        endpoints: cfg.governed.signers,
+        sets: { attestors: stack.attestors, evaluators: stack.evaluators, arbiters: stack.arbiters },
+        read: (address) => readSignerSet(relayerClients.public, address),
+        initial: wiring.sets,
+      }),
+      stack: { chainId: stack.chainId, holdAttestor: stack.holdAttestor, verdictRegistry: stack.verdictRegistry, settlementVault: stack.settlementVault },
+    };
+    for (const warning of vaultModeWarnings(cfg)) log(warning);
+    const sets = (["attestors", "evaluators", "arbiters"] as const).map((r) => `${r} ${wiring.sets[r].threshold} of ${wiring.sets[r].members.length}`).join(", ");
+    log(`governed mode ${cfg.governed.stackFile}: StakeVaultV2 ${stack.stakeVaultV2}, relayer ${vaultController.prefix} ${relayer}, ${sets}, min lock ${wiring.minLock}`);
+  } else if (cfg.stakeVaultAddress && vaultController && usdc) {
     stake = await connectVault(env, cfg.stakeVaultAddress, vaultController, { usdc, router: repaymentRouter });
     for (const warning of vaultModeWarnings(cfg)) log(warning);
     log(`stake vault ${cfg.stakeVaultAddress}: operator stake, job locks and the loss cover are on chain (controller ${vaultController.prefix}, min lock ${stake.minLock})`);
   } else {
-    log(`STAKE_VAULT_ADDRESS is not set: operator stake and the loss reserve are the off-chain ledger in ${cfg.dbFile}`);
+    log(`neither CARD_STACK_FILE nor STAKE_VAULT_ADDRESS is set: operator stake and the loss reserve are the off-chain ledger in ${cfg.dbFile}`);
   }
 
   // Start-up checks per operator: a failing one is logged and refused; the others run.
@@ -486,7 +522,17 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     log,
   });
 
-  if (judging === "deterministic") log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
+  // Governed mode: the service's own worker path delivers signed by the job's operator seller (Delivery typed data).
+  const delivery: DeliverySigner | undefined = governedPorts && {
+    async sign(job, receivableId, deliverableHash) {
+      const operatorId = operatorOf(job);
+      const identity = await operatorSellerIdentity(operators.get(operatorId), operatorId, async (prefix) => sellerIdentities.get(prefix) ?? loadPrefixIdentity(env, prefix, "seller"));
+      const td = cardTypedData("Delivery", verdictsDomain(governedPorts.stack.verdictRegistry, governedPorts.stack.chainId), { id: receivableId, deliverableHash });
+      return privateKeyToAccount(identity.key).signTypedData(td as Parameters<ReturnType<typeof privateKeyToAccount>["signTypedData"]>[0]);
+    },
+  };
+
+  if (judging === "deterministic" && !governedPorts) log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
   service = new JobService({
     config: cfg,
     store: new JobStore(db),
@@ -496,6 +542,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     // In vault mode the ledger only keeps the tip shares (reserve credit, lender bonus): nothing seeds it.
     reserve: new ReserveLedger(db, stake ? undefined : ledgerSeed(cfg, (id) => operators.get(id)?.seller)),
     ...(stake ? { stake } : {}),
+    ...(governedPorts ? { governed: { ...governedPorts, ...(delivery ? { delivery } : {}) } } : {}),
     worker: workerPort,
     ...(payout ? { payout } : {}),
     ...(judging === "anthropic" ? { judge: anthropicJudge() } : {}),
@@ -517,7 +564,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     `workers ${[...spendWallets].map(([p, w]) => `${p} (spend wallet ${w})`).join(", ")}`,
     `judge ${judging}`,
     `tip payout ${payoutFrom?.accountId ?? "off"}`,
-    `stake ${cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "off-chain ledger"}`,
+    `stake ${stack ? `governed (StakeVaultV2 ${stack.stakeVaultV2})` : cfg.stakeVaultAddress ? `vault ${cfg.stakeVaultAddress}` : "off-chain ledger"}`,
     `database ${cfg.dbFile}`,
     `MCP ${mcpUrl}`,
   ].join(", ");
