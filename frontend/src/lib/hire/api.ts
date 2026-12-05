@@ -6,8 +6,12 @@
 import type { JobState } from "./format";
 
 export const CARD_URL = process.env.NEXT_PUBLIC_CARD_URL || "http://localhost:4050";
-/** The HCS topic the card service publishes its events, ledger entries and reserve digests to (optional: links only). */
-export const CARD_HCS_TOPIC = process.env.NEXT_PUBLIC_CARD_HCS_TOPIC_ID || "";
+/**
+ * The HCS topic the card service publishes its events, ledger entries and reserve digests to, for HashScan links:
+ * the project's audit topic by default (as `scripts/card-demo/card.sh` uses); set it empty to show sequence numbers
+ * without links (for example against the in-memory `dev:fake` service, whose numbers are not on any topic).
+ */
+export const CARD_HCS_TOPIC = process.env.NEXT_PUBLIC_CARD_HCS_TOPIC_ID ?? "0.0.11338927";
 
 export type Agent = {
   id: string;
