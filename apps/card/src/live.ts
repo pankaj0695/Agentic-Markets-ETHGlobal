@@ -32,7 +32,7 @@ import type { DeliverySigner, GovernedDeps } from "./governed/flow.js";
 import { holdAttestor } from "./governed/holds.js";
 import { settlementVault } from "./governed/settlement.js";
 import { liveQuorums, readSignerSet } from "./governed/signers.js";
-import { checkGovernedWiring, checkSigners, loadGovernedStack, type GovernedStack } from "./governed/startup.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack, wiringWarnings, type GovernedStack } from "./governed/startup.js";
 import { verdictRegistry } from "./governed/verdicts.js";
 import { OperatorRegistry, OperatorUnavailable, checkOperators, recheckUnchecked, type OperatorChecks, type OperatorView } from "./operators.js";
 import { CardDb, MEMORY } from "./db.js";
@@ -423,7 +423,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     if (chainId !== stack.chainId) throw new Error(`CARD_STACK_FILE is for chain ${stack.chainId}, but HEDERA_JSON_RPC_URL serves chain ${chainId}`);
     const wiring = await checkGovernedWiring(relayerClients.public, stack, { router: repaymentRouter, usdc, relayer });
     const { warnings } = await checkSigners(cfg.governed.signers, wiring.sets);
-    for (const w of warnings) log(`governed mode: ${w}`);
+    for (const w of [...wiringWarnings(wiring), ...warnings]) log(`governed mode: ${w}`);
     const chain = { public: relayerClients.public, wallet: relayerClients.wallet!, mirror: <T,>(path: string) => mirrorGet<T>(env, path) };
     stake = vaultStake({ address: stack.stakeVaultV2, ...chain, minLock: wiring.minLock, v2: { usdc, verdicts: stack.verdictRegistry } });
     governedPorts = {

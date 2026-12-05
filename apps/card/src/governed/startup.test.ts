@@ -6,7 +6,7 @@ import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, 
 import { createPublicClient, getAddress, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { rpcNode, testChain } from "../test/rpcNode.js";
-import { checkGovernedWiring, checkSigners, loadGovernedStack } from "./startup.js";
+import { checkGovernedWiring, checkSigners, loadGovernedStack, wiringWarnings } from "./startup.js";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ROUTER = A(1), USDC = A(2), REGISTRY = A(3), RELAYER = A(4);
@@ -33,16 +33,17 @@ describe("loadGovernedStack", () => {
   });
 });
 
-function wiredNode(over: Partial<Record<string, Address | bigint>> = {}) {
+function wiredNode(over: Partial<Record<string, Address | bigint | boolean>> = {}) {
   const { node, transport } = rpcNode();
   const v = (k: string, d: Address | bigint) => () => over[k] ?? d;
   node.add(ROUTER, { abi: RepaymentRouterAbi, view: { USDC: v("routerUsdc", USDC), REGISTRY: v("routerRegistry", REGISTRY) } });
-  node.add(stack.holdAttestor, { abi: HoldAttestorAbi, view: { ATTESTORS: v("hAtt", stack.attestors), REGISTRY: v("hReg", REGISTRY) } });
+  const flag = (k: string) => () => (over as Record<string, unknown>)[k] === true;
+  node.add(stack.holdAttestor, { abi: HoldAttestorAbi, view: { ATTESTORS: v("hAtt", stack.attestors), REGISTRY: v("hReg", REGISTRY), paused: flag("hPaused") } });
   node.add(stack.verdictRegistry, {
     abi: VerdictRegistryAbi,
-    view: { EVALUATORS: v("vEval", stack.evaluators), ARBITERS: v("vArb", stack.arbiters), REGISTRY: v("vReg", REGISTRY), USDC: v("vUsdc", USDC), CUSTOMER_RELAY: v("vRelay", RELAYER), DISPUTE_BOND: v("bond", 1_000_000n) },
+    view: { EVALUATORS: v("vEval", stack.evaluators), ARBITERS: v("vArb", stack.arbiters), REGISTRY: v("vReg", REGISTRY), USDC: v("vUsdc", USDC), CUSTOMER_RELAY: v("vRelay", RELAYER), DISPUTE_BOND: v("bond", 1_000_000n), DISPUTE_WINDOW: v("window", 300n) },
   });
-  node.add(stack.settlementVault, { abi: SettlementVaultAbi, view: { ROUTER: v("sRouter", ROUTER), ATTESTORS: v("sAtt", stack.attestors), VERDICTS: v("sVer", stack.verdictRegistry), stakeVault: v("sStake", stack.stakeVaultV2) } });
+  node.add(stack.settlementVault, { abi: SettlementVaultAbi, view: { ROUTER: v("sRouter", ROUTER), ATTESTORS: v("sAtt", stack.attestors), VERDICTS: v("sVer", stack.verdictRegistry), stakeVault: v("sStake", stack.stakeVaultV2), paused: flag("sPaused") } });
   node.add(stack.stakeVaultV2, {
     abi: StakeVaultV2Abi,
     view: {
@@ -54,6 +55,7 @@ function wiredNode(over: Partial<Record<string, Address | bigint>> = {}) {
       USDC: v("kUsdc", USDC),
       controller: v("kController", RELAYER),
       MIN_LOCK: v("minLock", 1_000_000n),
+      paused: flag("kPaused"),
     },
   });
   for (const set of [stack.attestors, stack.evaluators, stack.arbiters]) node.add(set, { abi: SignerSetAbi, view: { signers: () => members, threshold: () => (set === stack.arbiters ? 3 : 2) } });
@@ -70,7 +72,10 @@ describe("checkGovernedWiring", () => {
       minLock: 1_000_000n,
       disputeBond: 1_000_000n,
       usdc: USDC,
+      disputeWindow: 300,
+      paused: { holdAttestor: false, settlementVault: false, stakeVaultV2: false },
     });
+    expect(wiringWarnings(out)).toEqual([]);
   });
 
   it("refuses, naming every wrong cross-reference", async () => {
@@ -81,6 +86,15 @@ describe("checkGovernedWiring", () => {
     expect(m).toMatch(/VerdictRegistry CUSTOMER_RELAY\(\)/);
     expect(m).toMatch(/SettlementVault stakeVault\(\)/);
     expect(m).toMatch(/HoldAttestor REGISTRY\(\)/);
+  });
+
+  it("warns about a dispute window longer than the accept window and about paused contracts", async () => {
+    const out = await checkGovernedWiring(wiredNode({ window: 86_401n, kPaused: true, hPaused: true }), stack, expected);
+    expect(wiringWarnings(out)).toEqual([
+      expect.stringMatching(/DISPUTE_WINDOW is 86401 s, longer than the 86400 s accept window/),
+      "holdAttestor is paused by its guardian",
+      "stakeVaultV2 is paused by its guardian",
+    ]);
   });
 
   it("refuses a router on another USDC and a zero minimum lock", async () => {

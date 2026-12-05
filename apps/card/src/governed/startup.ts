@@ -5,6 +5,7 @@
  * their set (a signer that is down is a warning; one that is not a member stops the start).
  */
 import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
+import { ACCEPT_WINDOW_SEC } from "@casheth/engine";
 import type { Address, PublicClient } from "viem";
 import type { SignerEndpoint } from "../signers/client.js";
 import { loadCardStack, type CardStack } from "../signers/stack.js";
@@ -19,7 +20,16 @@ export function loadGovernedStack(path: string): GovernedStack {
 }
 
 /** What the wiring checks read: the signer sets, the vault's minimum lock and the registry's dispute bond. */
-export type GovernedWiring = { sets: Record<SignerRole, SignerSetView>; minLock: bigint; disputeBond: bigint; usdc: Address };
+export type GovernedWiring = {
+  sets: Record<SignerRole, SignerSetView>;
+  minLock: bigint;
+  disputeBond: bigint;
+  usdc: Address;
+  /** `VerdictRegistry.DISPUTE_WINDOW`, in seconds. */
+  disputeWindow: number;
+  /** Which of the pausable contracts the guardian has paused now. */
+  paused: { holdAttestor: boolean; settlementVault: boolean; stakeVaultV2: boolean };
+};
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -57,10 +67,16 @@ export async function checkGovernedWiring(
     r<Address>(K, StakeVaultV2Abi, "controller"),
     r<bigint>(K, StakeVaultV2Abi, "MIN_LOCK"),
     r<bigint>(V, VerdictRegistryAbi, "DISPUTE_BOND"),
+    r<bigint>(V, VerdictRegistryAbi, "DISPUTE_WINDOW"),
+    r<boolean>(H, HoldAttestorAbi, "paused"),
+    r<boolean>(S, SettlementVaultAbi, "paused"),
+    r<boolean>(K, StakeVaultV2Abi, "paused"),
   ]);
   const [hAtt, hReg, vEval, vArb, vReg, vUsdc, vRelay, sRouter, sAtt, sVer, sStake, kRouter, kHolds, kAtt, kVer, kSet, kUsdc, kController] = reads as Address[];
   const minLock = reads[18] as bigint;
   const disputeBond = reads[19] as bigint;
+  const disputeWindow = Number(reads[20] as bigint);
+  const paused = { holdAttestor: reads[21] as boolean, settlementVault: reads[22] as boolean, stakeVaultV2: reads[23] as boolean };
   const checks: [string, string, string][] = [
     ["RepaymentRouter USDC()", routerUsdc, expected.usdc],
     ["HoldAttestor ATTESTORS()", hAtt!, stack.attestors],
@@ -90,7 +106,24 @@ export async function checkGovernedWiring(
   for (const role of SIGNER_ROLES) {
     if (sets[role].threshold < 1 || sets[role].threshold > sets[role].members.length) throw new Error(`the ${role} SignerSet has threshold ${sets[role].threshold} for ${sets[role].members.length} members`);
   }
-  return { sets, minLock, disputeBond, usdc: routerUsdc };
+  return { sets, minLock, disputeBond, usdc: routerUsdc, disputeWindow, paused };
+}
+
+/** The customer's accept window after the deadline (`ACCEPT_WINDOW_SEC` of the engine). */
+const ACCEPT_WINDOW = Number(ACCEPT_WINDOW_SEC);
+
+/**
+ * What start-up should warn about: a dispute window longer than the accept window (every automatic accept then waits
+ * past `acceptBy` for the verdict to be final, up to the hold's last safe moment), and contracts the guardian paused
+ * (no new job is taken while HoldAttestor or StakeVaultV2 is paused, and no settlement runs while the vault is).
+ */
+export function wiringWarnings(w: GovernedWiring): string[] {
+  const out: string[] = [];
+  if (w.disputeWindow > ACCEPT_WINDOW) {
+    out.push(`VerdictRegistry DISPUTE_WINDOW is ${w.disputeWindow} s, longer than the ${ACCEPT_WINDOW} s accept window: automatic accepts wait for final verdicts past acceptBy`);
+  }
+  for (const [name, on] of Object.entries(w.paused)) if (on) out.push(`${name} is paused by its guardian`);
+  return out;
 }
 
 /**

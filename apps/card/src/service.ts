@@ -1499,16 +1499,29 @@ export class JobService {
 
   // --- governed mode ---
 
-  /** A passed job: its dispute is driven (an overturned Pass fails it); after `acceptBy`, with Pass on chain and no open dispute, it is accepted. */
+  /**
+   * A passed job: its dispute is driven (an overturned Pass fails it); after `acceptBy` it is accepted once the verdict
+   * is Final with Pass on chain and no open dispute, so the customer's dispute window is never cut short, except at
+   * the last safe moment before the hold expires (one `dispute_window_cut` history entry and audit line).
+   */
   private async resumeGovernedPassed(job: Job): Promise<void> {
     const gov = this.gov!;
+    let cut = false;
     try {
       if (await gov.passedDispute(job)) return;
       if (job.state !== "passed" || this.d.now() <= job.acceptBy!) return;
-      await gov.requireAcceptable(job);
+      const can = await gov.autoAcceptable(job);
+      if (!can.ok) return;
+      cut = can.cut === true;
     } catch (err) {
       this.recordError(job, "dispute", err);
       return;
+    }
+    if (cut) {
+      const at = this.d.now();
+      job.history.push({ at, event: "dispute_window_cut", detail: "accepted before the verdict was final: the hold expires soon" });
+      this.d.store.put(job);
+      this.d.audit?.({ type: "dispute_window_cut", jobId: job.id, at, fields: { receivableId: job.receivableId, finalAt: job.verdict?.finalAt, captureBefore: job.captureBefore } });
     }
     this.advance(job, "accepted", { rating: null });
     await this.capturePath(job);

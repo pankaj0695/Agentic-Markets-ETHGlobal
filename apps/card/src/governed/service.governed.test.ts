@@ -610,3 +610,49 @@ describe("governed mode: retries resend the same signer request (review I-1)", (
     expect(job(h, jobId).history.at(-1)!.detail).toMatch(/names holdExpiry 1/);
   });
 });
+
+describe("governed mode: the automatic accept waits for a final verdict (review I-2)", () => {
+  it("a verdict submitted late: the sweep does not accept at acceptBy while its dispute window is open, and does once it is final", async () => {
+    const h = setup();
+    h.gov.quorumFails["/evaluate"] = 1;
+    const { jobId } = await delivered(h);
+    h.clock.advance(12 * 3_600);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "passed", verdict: { submittedAt: T0 + 12 * 3_600, finalAt: T0 + 12 * 3_600 + WINDOW } });
+    h.clock.advance(job(h, jobId).acceptBy! - h.clock.now() + 1);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("passed");
+    // The customer may still dispute inside the window the contract advertises.
+    await h.service.disputeAsCustomer(jobId);
+    expect(job(h, jobId).dispute?.status).toBe("open");
+  });
+
+  it("accepts once the window is over", async () => {
+    const h = setup();
+    h.gov.quorumFails["/evaluate"] = 1;
+    const { jobId } = await delivered(h);
+    h.clock.advance(12 * 3_600);
+    await h.service.sweep();
+    h.clock.advance(WINDOW + 1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "settled", rating: null });
+    expect(events(h, jobId)).not.toContain("dispute_window_cut");
+  });
+
+  it("a window that would outlast the hold is cut at the last safe moment, with one dispute_window_cut line", async () => {
+    const h = setup();
+    h.gov.quorumFails["/evaluate"] = 1;
+    const captureBefore = T0 + 3_600 + DAY + 21_600; // the shortest hold the window check allows
+    const hired = await hire(h, { captureBefore });
+    await h.service.deliver(hired.jobId, GOOD);
+    h.clock.advance(12 * 3_600);
+    await h.service.sweep();
+    h.clock.advance(captureBefore - 10_800 - 1 - h.clock.now());
+    await h.service.sweep();
+    expect(job(h, hired.jobId).state).toBe("passed");
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(job(h, hired.jobId).state).toBe("settled");
+    expect(audited(h, "dispute_window_cut")).toHaveLength(1);
+  });
+});

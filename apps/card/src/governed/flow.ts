@@ -61,6 +61,11 @@ export const CLOCK_MARGIN_SEC = 30;
  * the signers accept a timestamp up to 300 s from their clock.
  */
 export const SIGNER_TIME_REUSE_SEC = 240;
+/**
+ * The automatic accept waits for the verdict to be Final, but no later than this long before the hold's
+ * `capture_before` (half the engine's `HOLD_BUFFER_SEC`): the capture and the settlement must still fit.
+ */
+export const AUTO_ACCEPT_HOLD_MARGIN_SEC = 10_800;
 /** `HoldAttestor` deadline the attestors give a `Hold`: its `issuedAt` plus this. */
 const HOLD_DEADLINE_SEC = 600;
 
@@ -450,6 +455,20 @@ export class GovernedFlow {
     const s = await this.disputes(job, { drive: false });
     if (s.status === "disputed" || job.dispute?.status === "open") throw new JobError("DISPUTE_OPEN", 409, "a dispute on this job's verdict is open");
     if (s.outcome !== PASS) throw new JobError("NOT_PASSED", 409, "the job's verdict on chain is not Pass");
+  }
+
+  /**
+   * Whether the automatic accept at `acceptBy` may run: the on-chain outcome is Pass, no dispute is open, and the
+   * verdict is Final, so the customer's dispute window was never cut short. A Pending verdict whose window would
+   * outlast the hold is accepted at the last safe moment (`AUTO_ACCEPT_HOLD_MARGIN_SEC` before `capture_before`),
+   * reported as `cut`.
+   */
+  async autoAcceptable(job: Job): Promise<{ ok: boolean; cut?: boolean }> {
+    const s = await this.disputes(job, { drive: false });
+    if (s.status === "disputed" || job.dispute?.status === "open" || s.outcome !== PASS) return { ok: false };
+    if (s.status === "final") return { ok: true };
+    if (job.captureBefore !== undefined && this.h.now() >= job.captureBefore - AUTO_ACCEPT_HOLD_MARGIN_SEC) return { ok: true, cut: true };
+    return { ok: false };
   }
 
   /** Claims the relayer's credited dispute bonds (sweep). */
