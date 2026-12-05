@@ -11,6 +11,7 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
+    "@casheth/agents": "workspace:*",
     "@casheth/engine": "workspace:*",
     "@casheth/shared": "workspace:*",
     "express": "^5.3.0",

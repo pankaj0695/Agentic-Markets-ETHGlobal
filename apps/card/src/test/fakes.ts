@@ -1,5 +1,8 @@
 /** In-memory test doubles for the card service's ports. Later tasks add their fakes here. */
 import type { Buffer } from "node:buffer";
+import { computeReceivableId } from "@casheth/shared";
+import { keccak256, toHex, type Address, type Hex } from "viem";
+import { CreditDeclined, type CreditPort } from "../credit.js";
 import type { CardEvent, HoldDetails, StripePort } from "../stripe.js";
 
 export type FakeHold = {
@@ -70,5 +73,66 @@ export class FakeStripe implements StripePort {
   parseWebhook(rawBody: Buffer, signatureHeader: string): CardEvent {
     if (signatureHeader !== "test-signature") throw new Error("bad signature");
     return JSON.parse(rawBody.toString("utf8")) as CardEvent;
+  }
+}
+
+type FinanceInput = Parameters<CreditPort["finance"]>[0];
+
+export type FakeReceivable = FinanceInput & { receivableId: Hex; fundedUsdc: bigint; txHash: Hex; repaidUsdc: bigint };
+
+/**
+ * The credit market in memory: funds `advanceBps` of the amount (40% by default), owes that plus `feeUsdc`, and
+ * repays idempotently per (receivable, amount, attempt) like the real `repay_receivable`.
+ */
+export class FakeCredit implements CreditPort {
+  readonly guarantor: Address = "0x00000000000000000000000000000000000000c0";
+  /** When set, `finance` declines with these reasons. */
+  decline: string[] | undefined;
+  advanceBps = 4000;
+  feeUsdc = 0n;
+  readonly receivables = new Map<Hex, FakeReceivable>();
+  readonly calls: { method: "finance" | "owed" | "repay"; args: unknown[] }[] = [];
+  private readonly repays = new Map<string, { txHash: Hex }>();
+  private txs = 0;
+
+  async finance(i: FinanceInput) {
+    this.calls.push({ method: "finance", args: [i] });
+    if (this.decline) throw new CreditDeclined(this.decline);
+    const receivableId = computeReceivableId(this.guarantor, i.buyerRef);
+    const existing = this.receivables.get(receivableId); // the same hold again replays, like the idempotent tools
+    if (existing) return { receivableId, fundedUsdc: existing.fundedUsdc, txHash: existing.txHash };
+    const fundedUsdc = (i.amountUsdc * BigInt(this.advanceBps)) / 10_000n;
+    if (fundedUsdc === 0n) throw new CreditDeclined(["NO_LENDER_FUNDS"]);
+    const txHash = this.tx();
+    this.receivables.set(receivableId, { ...i, receivableId, fundedUsdc, txHash, repaidUsdc: 0n });
+    return { receivableId, fundedUsdc, txHash };
+  }
+
+  async owed(receivableId: Hex) {
+    this.calls.push({ method: "owed", args: [receivableId] });
+    const r = this.receivable(receivableId);
+    const owed = r.fundedUsdc + this.feeUsdc - r.repaidUsdc;
+    return owed > 0n ? owed : 0n;
+  }
+
+  async repay(receivableId: Hex, amountUsdc: bigint, attempt: string) {
+    this.calls.push({ method: "repay", args: [receivableId, amountUsdc, attempt] });
+    const key = `${receivableId.toLowerCase()}:${amountUsdc}:${attempt}`;
+    const prior = this.repays.get(key);
+    if (prior) return prior;
+    this.receivable(receivableId).repaidUsdc += amountUsdc;
+    const out = { txHash: this.tx() };
+    this.repays.set(key, out);
+    return out;
+  }
+
+  private receivable(id: Hex): FakeReceivable {
+    const r = this.receivables.get(id);
+    if (!r) throw new Error(`unknown receivable ${id}`);
+    return r;
+  }
+
+  private tx(): Hex {
+    return keccak256(toHex(`fake-credit-tx-${++this.txs}`));
   }
 }

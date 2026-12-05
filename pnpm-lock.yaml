@@ -156,6 +156,9 @@ importers:
 
   apps/card:
     dependencies:
+      '@casheth/agents':
+        specifier: workspace:*
+        version: link:../../agents
       '@casheth/engine':
         specifier: workspace:*
         version: link:../../packages/engine
