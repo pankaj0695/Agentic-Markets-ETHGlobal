@@ -219,15 +219,20 @@ function fakeMirror(logs: MirrorEvent[]) {
   };
 }
 
+/** The clock the mirror's freshness is measured against; the mirror is up to date unless a test says otherwise. */
+const NOW = 1_800_000_100;
+
 function setup(mirrorLogs: MirrorEvent[] = []) {
   const { node, transport } = fakeNode();
   const mirror = fakeMirror(mirrorLogs);
+  mirror.latestBlock = { number: 5, timestamp: { from: `${NOW - 2}.000000001`, to: `${NOW - 1}.999999999` } };
   const port = vaultStake({
     address: VAULT,
     public: createPublicClient({ chain, transport, pollingInterval: 1 }),
     wallet: createWalletClient({ account: CONTROLLER, chain, transport, pollingInterval: 1 }),
     minLock: 1_000_000n,
     mirror: mirror.get,
+    now: () => NOW,
   });
   return { node, mirror, port };
 }
@@ -434,7 +439,8 @@ describe("vaultStake cover", () => {
     const out = await s.port.cover(ID, { since: 1_800_000_000 });
     expect(out).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 5_000_000n, lenderLoss: 0n, txHash: coverTx });
     expect(s.node.sent).toEqual([]);
-    expect(s.mirror.requests).toEqual([`${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
+    // The mirror's freshness is read first; a fresh mirror then serves the logs.
+    expect(s.mirror.requests).toEqual(["/blocks?order=desc&limit=1", `${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
   });
 
   it("with an emptied lock and loss still owed: returns the earlier event, sends nothing", async () => {
@@ -443,7 +449,7 @@ describe("vaultStake cover", () => {
     locked(s, 0n);
     s.node.previews.set(ID, [5_000_000n, 0n, 0n, 5_000_000n]);
     expect(await s.port.cover(ID)).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 0n, lenderLoss: 5_000_000n, txHash: coverTx });
-    expect(s.mirror.requests).toEqual([LOGS_PATH]);
+    expect(s.mirror.requests).toEqual(["/blocks?order=desc&limit=1", LOGS_PATH]);
     expect(s.node.sent).toEqual([]);
   });
 
@@ -489,7 +495,8 @@ describe("vaultStake coverEvent (the mirror's record of a cover)", () => {
       { id: OTHER_ID, split: [1n, 1n, 0n, 0n], txHash: keccak256(toHex("other")), timestamp: "3.0" },
     ]);
     expect(await s.port.coverEvent(ID, 1_800_000_000)).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 4_000_000n, lenderLoss: 1_000_000n, txHash: coverTx });
-    expect(s.mirror.requests).toEqual([`${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
+    // The mirror's freshness is read first; a fresh mirror then serves the logs.
+    expect(s.mirror.requests).toEqual(["/blocks?order=desc&limit=1", `${LOGS_PATH}&timestamp=gt:1800000000.000000000`]);
     expect(await setup().port.coverEvent(ID)).toBeUndefined();
     expect(s.node.sent).toEqual([]);
   });
@@ -503,8 +510,11 @@ describe("vaultStake mirrorBlockTime (how fresh the mirror's view is)", () => {
     expect(s.mirror.requests).toEqual(["/blocks?order=desc&limit=1"]);
   });
 
-  it("throws when the mirror reports no block", async () => {
-    await expect(setup().port.mirrorBlockTime()).rejects.toThrow(/no block/);
+  it("falls back to the JSON-RPC node's latest block when the mirror reports no block", async () => {
+    const s = setup();
+    s.mirror.latestBlock = undefined as never;
+    expect(await s.port.mirrorBlockTime()).toBe(1); // the fake node's latest block is stamped 0x1
+    expect(s.node.requests).toContain("eth_getBlockByNumber");
   });
 });
 

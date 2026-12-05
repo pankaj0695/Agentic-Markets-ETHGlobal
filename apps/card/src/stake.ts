@@ -42,6 +42,12 @@ export const LOCK_GAS = 1_000_000n;
 export const RELEASE_GAS = 1_000_000n;
 /** StakeVaultV2 chargebacks: a lost one approves and pays the float (HTS), so both get the HTS limit. */
 export const CHARGEBACK_GAS = 3_000_000n;
+/** The mirror node counts as stale when its latest block is this much older than the clock: its reads then fall back to the JSON-RPC node. */
+export const MIRROR_STALE_SEC = 120;
+/** `eth_getLogs` is asked for at most this many blocks at a time (the relay's limit). */
+export const RPC_LOG_RANGE = 1_000n;
+/** At most this many ranges are scanned back for a `Covered` log through the JSON-RPC node (about 4.6 days of blocks). */
+export const RPC_LOG_MAX_RANGES = 200;
 
 export type CoverSplit = { owed: bigint; fromStake: bigint; fromReserve: bigint; lenderLoss: bigint };
 /** What became of a cover transaction sent earlier: its split, a revert, or no receipt (yet). */
@@ -77,9 +83,15 @@ export interface StakePort {
    * the transport may resubmit the signed bytes until then. `since` (unix seconds) bounds the mirror-log fallback.
    */
   cover(receivableId: Hex, o?: CoverOptions): Promise<CoverSplit & { txHash: Hex }>;
-  /** The last `Covered` event for `receivableId` in the vault's mirror-node logs after `since` (unix seconds). Reads only. */
+  /**
+   * The last `Covered` event for `receivableId` in the vault's logs after `since` (unix seconds): from the mirror node,
+   * or, when it is unreachable or stale, from the JSON-RPC node (`eth_getLogs`, 1,000 blocks at a time). Reads only.
+   */
   coverEvent(receivableId: Hex, since?: number): Promise<(CoverSplit & { txHash: Hex }) | undefined>;
-  /** The consensus time (unix seconds) up to which the mirror node has imported blocks: how fresh its view is. Reads only. */
+  /**
+   * The time (unix seconds) up to which the chain view is known complete: the mirror node's latest block, or, when the
+   * mirror is unreachable or more than `MIRROR_STALE_SEC` behind the clock, the JSON-RPC node's latest block. Reads only.
+   */
   mirrorBlockTime(): Promise<number>;
   /** The outcome of the cover transaction `txHash` sent earlier for `receivableId`. Reads only. */
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
@@ -245,7 +257,9 @@ export function revertReasonOf(errorMessage: string | null | undefined, abi: typ
 
 export function vaultStake(o: {
   address: Address;
-  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt" | "getTransactionReceipt"> & Partial<Pick<PublicClient, "simulateContract">>;
+  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt" | "getTransactionReceipt"> & Partial<Pick<PublicClient, "simulateContract" | "getBlock" | "getBlockNumber" | "getLogs">>;
+  /** The clock (unix seconds) the mirror's staleness is measured against. */
+  now?: () => number;
   /** The controller's wallet: it must carry a local (private-key) account, which signs every write. */
   wallet: WalletClient;
   minLock: bigint;
@@ -260,6 +274,43 @@ export function vaultStake(o: {
   const { address } = o;
   const v2 = o.v2;
   const errorsAbi = v2 ? StakeVaultV2Abi : StakeVaultAbi;
+  const clock = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const coveredEvent = StakeVaultAbi.find((x) => x.type === "event" && x.name === "Covered")!;
+
+  /** The mirror's latest block time when the mirror answers and is at most `MIRROR_STALE_SEC` behind the clock. */
+  async function freshMirrorTime(): Promise<number | undefined> {
+    try {
+      const { blocks } = await o.mirror<{ blocks: { timestamp: { to: string } }[] }>("/blocks?order=desc&limit=1");
+      const latest = blocks[0];
+      if (!latest) return undefined;
+      const t = Number(latest.timestamp.to.split(".")[0]); // whole seconds: a float would round 0.999999999 up
+      return clock() - t > MIRROR_STALE_SEC ? undefined : t;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function rpc() {
+    const { getBlock, getBlockNumber, getLogs } = o.public;
+    if (!getBlock || !getBlockNumber || !getLogs) throw new Error("the mirror node is unreachable or stale and this client cannot read blocks and logs from the JSON-RPC node");
+    return { getBlock, getBlockNumber, getLogs };
+  }
+
+  /** The vault's last `Covered` log for `id` through the JSON-RPC node, newest ranges first, back to `since`. */
+  async function rpcCoverEvent(id: Hex, since: number | undefined): Promise<(CoverSplit & { txHash: Hex }) | undefined> {
+    const r = rpc();
+    let to = await r.getBlockNumber();
+    for (let i = 0; i < RPC_LOG_MAX_RANGES; i++) {
+      const from = to >= RPC_LOG_RANGE - 1n ? to - (RPC_LOG_RANGE - 1n) : 0n;
+      const logs = await r.getLogs({ address, event: coveredEvent, args: { id }, fromBlock: from, toBlock: to } as never);
+      const found = lastCovered(logs as Log[], id);
+      if (found) return found;
+      if (from === 0n) return undefined;
+      if (since !== undefined && Number((await r.getBlock({ blockNumber: from })).timestamp) < since) return undefined;
+      to = from - 1n;
+    }
+    return undefined;
+  }
 
   /** Best effort: the decoded revert of `txHash` from the mirror node (undefined when it has none yet). */
   async function revertReason(txHash: Hex): Promise<string | undefined> {
@@ -398,16 +449,23 @@ export function vaultStake(o: {
     },
 
     async coverEvent(receivableId, since) {
-      const after = since !== undefined ? `${since}.000000000` : undefined;
-      const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
-      return lastCovered(logs, receivableId);
+      if ((await freshMirrorTime()) !== undefined) {
+        try {
+          const after = since !== undefined ? `${since}.000000000` : undefined;
+          const { logs } = await mirrorContractLogs(o.mirror, address, { ...(after ? { after } : {}), keep: (l) => l.topics[0]?.toLowerCase() === COVERED_TOPIC });
+          return lastCovered(logs, receivableId);
+        } catch {
+          // the mirror failed between the two reads: the JSON-RPC node answers instead
+        }
+      }
+      return rpcCoverEvent(receivableId, since);
     },
 
     async mirrorBlockTime() {
-      const { blocks } = await o.mirror<{ blocks: { timestamp: { to: string } }[] }>("/blocks?order=desc&limit=1");
-      const latest = blocks[0];
-      if (!latest) throw new Error("the mirror node reports no block");
-      return Number(latest.timestamp.to.split(".")[0]); // whole seconds: a float would round 0.999999999 up
+      const fresh = await freshMirrorTime();
+      if (fresh !== undefined) return fresh;
+      const { getBlock } = rpc();
+      return Number((await getBlock({ blockTag: "latest" })).timestamp);
     },
 
     async coverOutcome(receivableId, txHash) {

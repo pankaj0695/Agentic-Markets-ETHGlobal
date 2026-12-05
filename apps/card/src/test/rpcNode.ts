@@ -79,6 +79,8 @@ export function rpcNode(o: { now?: () => number } = {}) {
     revertNext: undefined as Revert | undefined,
     /** Every RPC method asked, in order. */
     requests: [] as string[],
+    /** Every `eth_getLogs` block range asked. */
+    logRanges: [] as { from: number; to: number }[],
     /** When set, every RPC request throws (the node is unreachable). */
     down: false,
     add(address: Address, sim: ContractSim) {
@@ -191,6 +193,7 @@ export function rpcNode(o: { now?: () => number } = {}) {
   const getLogs = (filter: { address?: string | string[]; fromBlock?: Hex; toBlock?: Hex; topics?: (Hex | Hex[] | null)[] }) => {
     const from = filter.fromBlock && filter.fromBlock !== "earliest" ? Number(filter.fromBlock) : 0;
     const to = filter.toBlock && filter.toBlock !== "latest" ? Number(filter.toBlock) : node.block;
+    node.logRanges.push({ from, to });
     const addresses = filter.address === undefined ? undefined : (Array.isArray(filter.address) ? filter.address : [filter.address]).map((a) => a.toLowerCase());
     return node.logs
       .filter((l) => l.blockNumber >= from && l.blockNumber <= to)
