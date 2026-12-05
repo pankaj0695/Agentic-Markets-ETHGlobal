@@ -1,1 +1,69 @@
-{}
+{
+  "addresses": {
+    "arbiterSet": "0xc5b12967Ff468897f090e51311D084ac38f40Ad7",
+    "attestorSet": "0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C",
+    "council": "0xD5d977E6703f76AC8387f8Ea863797CFf8F2f7e9",
+    "evaluatorSet": "0x44C4d6718EcE3D1cC888e6Eb0020BCc6fd247C59",
+    "holdAttestor": "0xfb172aE6537caec7558414c8edfba03ee6936224",
+    "repaymentRouter": "0x7baA95E5342d6A0f9Be04b6fF177D05e8e071c34",
+    "settlementVault": "0xb86Ca7Be3B9d16229f46bf24B693Ec9A251977d8",
+    "stakeVaultV2": "0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4",
+    "timelock": "0xEc0B4735267D97EbB09B08EFbc0F1dD2205E59F9",
+    "verdictRegistry": "0xe11Ba28e6c81Cd53aea1bC701307a07F0Aea9f6b"
+  },
+  "chainId": 296,
+  "deployedBlock": 43970397,
+  "deployer": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
+  "parameters": {
+    "disputeBond": 1000000,
+    "disputeWindow": 300,
+    "feeBps": 200,
+    "feeBpsLimit": 1000,
+    "holdCapLimit": 10000000000,
+    "holdMaxOpenTotal": 1000000000,
+    "holdMaxPerCard": 200000000,
+    "holdMaxPerDay": 1000000000,
+    "holdMaxPerJob": 20000000,
+    "maxDebtPerOperator": 20000000,
+    "maxOutstanding": 1000000000,
+    "maxPerSettle": 50000000,
+    "maxReservePerCover": 20000000,
+    "minLock": 1000000,
+    "reserveCapLimit": 100000000,
+    "reserveFeeShareBps": 5000,
+    "rulingTimeout": 3600,
+    "settlementCapLimit": 10000000000,
+    "timelockDelay": 120,
+    "withdrawDelay": 86400
+  },
+  "roles": {
+    "arbiterThreshold": 2,
+    "arbiters": [
+      "0xC1485D53980DC924EA706EbF611b1eFA25d6527A",
+      "0x670CA8864B58b5F46dc960545f457335C4B89a2D",
+      "0xF24Ebec3Be9c48d12fFdbaD7B4D83f930f0680dA"
+    ],
+    "attestorThreshold": 2,
+    "attestors": [
+      "0x7a1e2A4cFD92F78A811A738ef1aC70536d164ceB",
+      "0x3288b1DFD3907Eb4BCA8bF30c3b2d450091D8d0c",
+      "0xC10acBA0b247Bb229B9A29f505FDA34FAF392Abf"
+    ],
+    "controller": "0xDd479F3ca489d481374d04A409D7f0e7a972C9E4",
+    "councilMembers": [
+      "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
+      "0x8918f395C2E80066901A01d2cBe134ca9D31F582",
+      "0xDd479F3ca489d481374d04A409D7f0e7a972C9E4"
+    ],
+    "councilThreshold": 2,
+    "customerRelay": "0xDd479F3ca489d481374d04A409D7f0e7a972C9E4",
+    "evaluatorThreshold": 2,
+    "evaluators": [
+      "0xa439Cbbf8A73ba6ae4816f126A6E99B7610fc4DD",
+      "0x78bC9e2b5A4EEF057121E4Ce8bD8611c0Bf55142",
+      "0xc38A09caE9C60B3D1e2c9d46208e150A909aCc95"
+    ],
+    "guardian": "0x8918f395C2E80066901A01d2cBe134ca9D31F582",
+    "treasury": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68"
+  }
+}
