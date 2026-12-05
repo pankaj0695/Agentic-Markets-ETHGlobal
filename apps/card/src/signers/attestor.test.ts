@@ -1,0 +1,278 @@
+import { cardTypedDataFromJson, computeReceivableId, holdAttestorDomain, settlementDomain, stakeVaultDomain } from "@casheth/shared";
+import request from "supertest";
+import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { describe, expect, it } from "vitest";
+import { FakeSignerChain, FakeStripeReader } from "../test/fakes.js";
+import { chargebackStatus, createAttestorApp } from "./attestor.js";
+import type { PaymentIntentFacts } from "./stripeReader.js";
+
+const T0 = 1_800_000_000;
+const TOKEN = "attestor-auth-token-0123456789";
+const account = privateKeyToAccount(`0x${"a1".repeat(32)}`);
+const GUARANTOR: Address = "0x00000000000000000000000000000000000000B1";
+const OPERATOR: Address = "0x1111111111111111111111111111111111111111";
+const stack = {
+  chainId: 296,
+  holdAttestor: "0x6000000000000000000000000000000000000006" as Address,
+  settlementVault: "0x8000000000000000000000000000000000000008" as Address,
+  stakeVaultV2: "0x9000000000000000000000000000000000000009" as Address,
+};
+const PI = "pi_3Qabc123";
+const HOLD_HASH = keccak256(toHex(PI));
+const ID = computeReceivableId(GUARANTOR, HOLD_HASH);
+
+const held = (over: Partial<PaymentIntentFacts> = {}): PaymentIntentFacts => ({
+  id: PI,
+  status: "requires_capture",
+  captureMethod: "manual",
+  currency: "usd",
+  amountCents: 2_600,
+  amountCapturableCents: 2_600,
+  amountReceivedCents: 0,
+  captureBefore: T0 + 7 * 86_400,
+  cardFingerprint: "fp_card_1",
+  latestChargeId: "ch_1",
+  ...over,
+});
+
+function setup() {
+  let ms = T0 * 1000;
+  const stripe = new FakeStripeReader();
+  const chain = new FakeSignerChain();
+  const logs: { line: string; fields?: Record<string, unknown> }[] = [];
+  const app = createAttestorApp({
+    account,
+    authToken: TOKEN,
+    stripe,
+    receivables: chain,
+    guarantor: GUARANTOR,
+    stack,
+    now: () => ms,
+    log: (line, fields) => logs.push({ line, ...(fields ? { fields } : {}) }),
+  });
+  const post = (path: string, body: unknown) => request(app).post(path).set("Authorization", `Bearer ${TOKEN}`).send(body as object);
+  return { app, stripe, chain, logs, post, advance: (s: number) => (ms += s * 1000) };
+}
+
+/** Recovers the answer's signature against the typed data it returned, rebuilt from the canonical types. */
+async function recovered(body: { typedData: unknown; signature: Hex }) {
+  const td = cardTypedDataFromJson(body.typedData);
+  return { td, signer: await recoverTypedDataAddress({ ...(td as Parameters<typeof recoverTypedDataAddress>[0]), signature: body.signature }) };
+}
+
+describe("attestor shell", () => {
+  it("answers health with its address only, behind the bearer token", async () => {
+    const h = setup();
+    expect((await request(h.app).get("/health")).status).toBe(401);
+    const res = await request(h.app).get("/health").set("Authorization", `Bearer ${TOKEN}`);
+    expect(res.body).toEqual({ ok: true, signer: account.address });
+  });
+
+  it("refuses a missing or wrong token with 401 and signs nothing", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    for (const auth of [undefined, "Bearer wrong-token-0123456789abcdef", "Basic x"]) {
+      const r = request(h.app).post("/attest/hold");
+      if (auth) r.set("Authorization", auth);
+      const res = await r.send({ paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "UNAUTHORIZED", message: "missing or invalid token" });
+    }
+    expect(h.stripe.reads).toBe(0);
+  });
+
+  it("limits each client to 120 requests a minute, counted before the token check", async () => {
+    const h = setup();
+    for (let i = 0; i < 120; i++) await request(h.app).get("/health");
+    const limited = await request(h.app).get("/health").set("Authorization", `Bearer ${TOKEN}`);
+    expect(limited.status).toBe(429);
+    expect(limited.body).toMatchObject({ error: "RATE_LIMITED" });
+    h.advance(60);
+    expect((await request(h.app).get("/health").set("Authorization", `Bearer ${TOKEN}`)).status).toBe(200);
+  });
+
+  it("refuses a body over 200 kb and a malformed one with 400", async () => {
+    const h = setup();
+    expect((await h.post("/attest/hold", { paymentIntentId: "x".repeat(210_000) })).status).toBe(413);
+    const bad = await h.post("/attest/hold", { paymentIntentId: PI, operator: "0x12", amountUsdc: "-1" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("BAD_REQUEST");
+    expect((await h.post("/attest/hold", { paymentIntentId: "not a payment intent", operator: OPERATOR, amountUsdc: "1" })).status).toBe(400);
+  });
+});
+
+describe("POST /attest/hold", () => {
+  it("signs the Hold it derives from its own read of the payment intent", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const res = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    expect(res.status).toBe(200);
+    expect(res.body.hold).toEqual({
+      id: ID,
+      holdHash: HOLD_HASH,
+      cardHash: keccak256(toHex("fp_card_1")),
+      operator: OPERATOR,
+      amount: "20000000",
+      holdExpiry: String(T0 + 7 * 86_400),
+      deadline: String(T0 + 600),
+    });
+    expect(res.body.signer).toBe(account.address);
+    const { td, signer } = await recovered(res.body);
+    expect(signer).toBe(account.address);
+    expect(td.primaryType).toBe("Hold");
+    expect(td.domain).toEqual(holdAttestorDomain(stack.holdAttestor, 296));
+    expect(h.logs.at(-1)).toEqual({ line: "attestor decision", fields: { route: "hold", id: ID, holdHash: HOLD_HASH, code: "SIGNED" } });
+    expect(JSON.stringify(h.logs)).not.toContain(PI);
+  });
+
+  it("accepts an amount up to the capturable amount (cents x 10,000) and a numeric amountUsdc", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: 26_000_000 })).status).toBe(200);
+    const over = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "26000001" });
+    expect(over.status).toBe(422);
+    expect(over.body.error).toBe("AMOUNT_TOO_LOW");
+  });
+
+  it("signs with the caller's issuedAt (deadline issuedAt + 600) when it is within 300 s, so several attestors sign one struct", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const res = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 - 250 });
+    expect(res.body.hold.deadline).toBe(String(T0 - 250 + 600));
+    const skewed = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000", issuedAt: T0 + 301 });
+    expect(skewed.status).toBe(422);
+    expect(skewed.body.error).toBe("CLOCK_SKEW");
+  });
+
+  const refusals: [string, Partial<PaymentIntentFacts> | undefined, string][] = [
+    ["an unknown payment intent", undefined, "UNKNOWN_PAYMENT_INTENT"],
+    ["a payment intent that is not a hold", { status: "succeeded" }, "NOT_HELD"],
+    ["automatic capture", { captureMethod: "automatic" }, "NOT_MANUAL_CAPTURE"],
+    ["another currency", { currency: "eur" }, "NOT_USD"],
+    ["too little capturable", { amountCapturableCents: 1_999 }, "AMOUNT_TOO_LOW"],
+    ["a hold expiring within the hour", { captureBefore: T0 + 3_599 }, "HOLD_EXPIRES_SOON"],
+    ["no capture_before", { captureBefore: undefined }, "HOLD_EXPIRES_SOON"],
+    ["no card fingerprint", { cardFingerprint: undefined }, "NO_FINGERPRINT"],
+  ];
+  for (const [what, over, code] of refusals) {
+    it(`refuses ${what} with 422 ${code} and signs nothing`, async () => {
+      const h = setup();
+      if (over) h.stripe.intents.set(PI, held(over));
+      const res = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+      expect(res.status).toBe(422);
+      expect(res.body).toEqual({ error: code, message: expect.any(String) });
+      expect(res.body).not.toHaveProperty("signature");
+      expect(h.logs.at(-1)?.fields).toMatchObject({ route: "hold", code });
+    });
+  }
+
+  it("refuses a zero amount", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "0" })).body.error).toBe("ZERO_AMOUNT");
+  });
+
+  it("checks a receivable that already exists: its seller must be the operator and its amount the amount", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    const existing = { seller: OPERATOR, buyer: GUARANTOR, amount: 20_000_000n, state: 2, detailsCommitment: keccak256(toHex("spec")) };
+    h.chain.receivables.set(ID.toLowerCase() as Hex, existing);
+    expect((await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" })).status).toBe(200);
+    const other = await h.post("/attest/hold", { paymentIntentId: PI, operator: "0x2222222222222222222222222222222222222222", amountUsdc: "20000000" });
+    expect(other.body.error).toBe("OPERATOR_MISMATCH");
+    const amount = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "19000000" });
+    expect(amount.body.error).toBe("AMOUNT_MISMATCH");
+  });
+
+  it("answers 503 and signs nothing when Stripe or the chain cannot be read", async () => {
+    const h = setup();
+    h.stripe.fail = new Error("stripe down");
+    const s = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    expect(s.status).toBe(503);
+    expect(s.body.error).toBe("STRIPE_UNAVAILABLE");
+    h.stripe.fail = undefined;
+    h.stripe.intents.set(PI, held());
+    h.chain.fail = new Error("relay 502");
+    const c = await h.post("/attest/hold", { paymentIntentId: PI, operator: OPERATOR, amountUsdc: "20000000" });
+    expect(c.status).toBe(503);
+    expect(c.body.error).toBe("CHAIN_UNAVAILABLE");
+  });
+});
+
+describe("POST /attest/void", () => {
+  it("signs VoidHold for a cancelled intent that received nothing", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "canceled", amountCapturableCents: 0 }));
+    const res = await h.post("/attest/void", { paymentIntentId: PI });
+    expect(res.status).toBe(200);
+    expect(res.body.voidHold).toEqual({ id: ID, holdHash: HOLD_HASH, issuedAt: String(T0) });
+    const { td, signer } = await recovered(res.body);
+    expect(signer).toBe(account.address);
+    expect(td.domain).toEqual(holdAttestorDomain(stack.holdAttestor));
+  });
+
+  it("refuses an intent that is not cancelled, or that received money", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    expect((await h.post("/attest/void", { paymentIntentId: PI })).body.error).toBe("NOT_CANCELED");
+    h.stripe.intents.set(PI, held({ status: "canceled", amountReceivedCents: 100 }));
+    expect((await h.post("/attest/void", { paymentIntentId: PI })).body.error).toBe("AMOUNT_RECEIVED");
+  });
+});
+
+describe("POST /attest/capture", () => {
+  const receivable = { seller: OPERATOR, buyer: GUARANTOR, amount: 20_000_000n, state: 2, detailsCommitment: keccak256(toHex("spec")) };
+
+  it("signs a Capture with the receivable's amount as the price and the rest of what was received as the tip", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountCapturableCents: 0, amountReceivedCents: 2_300 }));
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    const res = await h.post("/attest/capture", { paymentIntentId: PI });
+    expect(res.status).toBe(200);
+    expect(res.body.capture).toEqual({ id: ID, chargeHash: HOLD_HASH, priceUsdc: "20000000", tipUsdc: "3000000", capturedAt: String(T0), vault: stack.settlementVault });
+    const { td, signer } = await recovered(res.body);
+    expect(signer).toBe(account.address);
+    expect(td.domain).toEqual(settlementDomain(stack.settlementVault));
+  });
+
+  it("refuses an intent not captured, a missing receivable, and less received than the price", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held());
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("NOT_CAPTURED");
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_000 }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("NO_RECEIVABLE");
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 1_999 }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("CAPTURE_TOO_LOW");
+  });
+});
+
+describe("POST /attest/chargeback", () => {
+  it("maps Stripe's dispute status: won (and closed or prevented in the merchant's favour) 2, lost 3, anything open 1", () => {
+    expect(chargebackStatus("won")).toBe(2);
+    expect(chargebackStatus("warning_closed")).toBe(2);
+    expect(chargebackStatus("prevented")).toBe(2);
+    expect(chargebackStatus("lost")).toBe(3);
+    for (const s of ["needs_response", "under_review", "warning_needs_response", "warning_under_review", "appeal_needs_response", "something_new"]) expect(chargebackStatus(s)).toBe(1);
+  });
+
+  it("signs a ChargebackNotice for the charge's dispute, in USDC base units, under StakeVaultV2's domain", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_600, dispute: { id: "dp_1", status: "lost", amountCents: 2_600 } }));
+    const res = await h.post("/attest/chargeback", { paymentIntentId: PI });
+    expect(res.status).toBe(200);
+    expect(res.body.notice).toEqual({ id: ID, status: 3, amount: "26000000", issuedAt: String(T0), vault: stack.stakeVaultV2 });
+    const { td, signer } = await recovered(res.body);
+    expect(signer).toBe(account.address);
+    expect(td.domain).toEqual(stakeVaultDomain(stack.stakeVaultV2));
+  });
+
+  it("answers 409 NO_DISPUTE when the charge has none", async () => {
+    const h = setup();
+    h.stripe.intents.set(PI, held({ status: "succeeded" }));
+    const res = await h.post("/attest/chargeback", { paymentIntentId: PI });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("NO_DISPUTE");
+  });
+});

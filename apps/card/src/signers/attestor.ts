@@ -1,0 +1,195 @@
+/**
+ * The hold attestor (`pnpm card:attestor`): one of an independent set of signers the card contracts trust about card
+ * holds. It reads every fact itself (the payment intent through its own Stripe key, the receivable through its own
+ * RPC) and never trusts the caller's numbers; the caller only names the payment intent (and, for a hold, the operator
+ * and amount it claims, which are checked). It signs:
+ * - `Hold` (HoldAttestor): a live manual-capture USD hold that covers the amount and lasts at least an hour more;
+ * - `VoidHold` (HoldAttestor): a cancelled intent that received nothing;
+ * - `Capture` (SettlementVault): a captured intent, priced at the receivable's amount, the rest of it being the tip;
+ * - `ChargebackNotice` (StakeVaultV2): the charge's dispute and its status.
+ * Every refusal is `422 { error, message }` (`409 NO_DISPUTE` for a charge without a dispute), with nothing signed.
+ * One log line per decision names the receivable id, the hold hash and the code, never the payment intent id.
+ */
+import {
+  cardTypedData,
+  computeReceivableId,
+  holdAttestorDomain,
+  settlementDomain,
+  stakeVaultDomain,
+  type CardTypedData,
+} from "@casheth/shared";
+import type express from "express";
+import { getAddress, isAddress, keccak256, toHex, type Address, type Hex, type LocalAccount } from "viem";
+import { z } from "zod";
+import { holdRef } from "../commitment.js";
+import type { ReceivableReader } from "./chain.js";
+import { RECEIVABLE_NONE } from "./chain.js";
+import { Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
+import type { CardStack } from "./stack.js";
+import type { PaymentIntentFacts, StripeReader } from "./stripeReader.js";
+
+/** One cent in USDC base units (6 decimals). */
+const CENT_USDC = 10_000n;
+/** A hold must stay capturable at least this long after it is attested. */
+export const MIN_HOLD_LEFT_SEC = 3_600;
+/** How long a `Hold` attestation may wait to be submitted. */
+export const HOLD_DEADLINE_SEC = 600;
+
+export type AttestorDeps = {
+  account: LocalAccount;
+  authToken: string;
+  stripe: StripeReader;
+  receivables: ReceivableReader;
+  /** The buyer of every card receivable: a hold's receivable id is `computeReceivableId(guarantor, keccak256(pi id))`. */
+  guarantor: Address;
+  stack: Pick<CardStack, "chainId" | "holdAttestor" | "settlementVault" | "stakeVaultV2">;
+  /** Milliseconds. */
+  now?: () => number;
+  log?: SignerLog;
+};
+
+/** Stripe's dispute status as a `ChargebackNotice.status`: 2 when the merchant keeps the money, 3 lost, 1 still open. */
+export function chargebackStatus(stripeStatus: string): 1 | 2 | 3 {
+  if (stripeStatus === "lost") return 3;
+  if (stripeStatus === "won" || stripeStatus === "warning_closed" || stripeStatus === "prevented") return 2;
+  return 1;
+}
+
+const paymentIntentId = z.string().regex(/^pi_[A-Za-z0-9_]{1,250}$/, "must be a Stripe payment intent id");
+const address = z
+  .string()
+  .refine((v) => isAddress(v, { strict: false }), "must be an EVM address")
+  .transform((v) => getAddress(v));
+const usdcAmount = z
+  .union([z.string().regex(/^\d{1,30}$/, "must be a non-negative integer in USDC base units"), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)])
+  .transform((v) => BigInt(v));
+
+const HoldBody = z.object({ paymentIntentId, operator: address, amountUsdc: usdcAmount, issuedAt: unixSeconds.optional() });
+const IntentBody = z.object({ paymentIntentId, issuedAt: unixSeconds.optional() });
+
+/** A struct as JSON: bigints as decimal strings. */
+const json = (message: object): Record<string, unknown> => Object.fromEntries(Object.entries(message).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
+
+export function createAttestorApp(d: AttestorDeps): express.Express {
+  const now = d.now ?? Date.now;
+  const log = d.log ?? (() => {});
+
+  async function intent(id: string): Promise<PaymentIntentFacts> {
+    let pi: PaymentIntentFacts | undefined;
+    try {
+      pi = await d.stripe.paymentIntent(id);
+    } catch {
+      throw new Unavailable("STRIPE_UNAVAILABLE", "the payment intent cannot be read from Stripe now");
+    }
+    if (!pi) throw new Refusal("UNKNOWN_PAYMENT_INTENT", "Stripe has no such payment intent");
+    return pi;
+  }
+
+  async function receivable(id: Hex) {
+    try {
+      return await d.receivables.receivable(id);
+    } catch {
+      throw new Unavailable("CHAIN_UNAVAILABLE", "the receivable cannot be read from the chain now");
+    }
+  }
+
+  /** Runs one decision: logs it (ids and code only), answers the signed struct under `name`, or lets the refusal through. */
+  function route<B>(path: string, name: string, schema: z.ZodType<B>, decide: (body: B, ids: { id: Hex; holdHash: Hex }) => Promise<CardTypedData>) {
+    return (app: express.Express) =>
+      app.post(
+        `/attest/${path}`,
+        wrap(async (req, res) => {
+          const body = parseBody(schema, req.body);
+          const holdHash = holdRef((body as { paymentIntentId: string }).paymentIntentId);
+          const ids = { id: computeReceivableId(d.guarantor, holdHash), holdHash };
+          try {
+            const td = await decide(body, ids);
+            const signed = await signCard(d.account, td);
+            log("attestor decision", { route: path, ...ids, code: "SIGNED" });
+            res.json({ [name]: json(td.message), ...signed });
+          } catch (err) {
+            log("attestor decision", { route: path, ...ids, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
+            throw err;
+          }
+        }),
+      );
+  }
+
+  const hold = route("hold", "hold", HoldBody, async (b, { id, holdHash }) => {
+    const nowSec = unixNow(now);
+    const issuedAt = issuedAtOf(b.issuedAt, nowSec);
+    if (b.amountUsdc === 0n) throw new Refusal("ZERO_AMOUNT", "amountUsdc must be positive");
+    const pi = await intent(b.paymentIntentId);
+    if (pi.status !== "requires_capture") throw new Refusal("NOT_HELD", `the payment intent is ${pi.status}, not requires_capture`);
+    if (pi.captureMethod !== "manual") throw new Refusal("NOT_MANUAL_CAPTURE", "the payment intent does not use manual capture");
+    if (pi.currency.toLowerCase() !== "usd") throw new Refusal("NOT_USD", "the payment intent is not in USD");
+    if (BigInt(pi.amountCapturableCents) * CENT_USDC < b.amountUsdc) throw new Refusal("AMOUNT_TOO_LOW", "the capturable amount does not cover amountUsdc");
+    if (pi.captureBefore === undefined || pi.captureBefore < nowSec + MIN_HOLD_LEFT_SEC) {
+      throw new Refusal("HOLD_EXPIRES_SOON", `the hold must stay capturable at least ${MIN_HOLD_LEFT_SEC} s more`);
+    }
+    if (!pi.cardFingerprint) throw new Refusal("NO_FINGERPRINT", "the card has no fingerprint");
+    const existing = await receivable(id);
+    if (existing.state !== RECEIVABLE_NONE) {
+      if (existing.seller.toLowerCase() !== b.operator.toLowerCase()) throw new Refusal("OPERATOR_MISMATCH", "the receivable's seller is not the operator");
+      if (existing.amount !== b.amountUsdc) throw new Refusal("AMOUNT_MISMATCH", "the receivable's amount is not amountUsdc");
+    }
+    return cardTypedData("Hold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), {
+      id,
+      holdHash,
+      cardHash: keccak256(toHex(pi.cardFingerprint)),
+      operator: b.operator,
+      amount: b.amountUsdc,
+      holdExpiry: BigInt(pi.captureBefore),
+      deadline: BigInt(issuedAt + HOLD_DEADLINE_SEC),
+    });
+  });
+
+  const voidHold = route("void", "voidHold", IntentBody, async (b, { id, holdHash }) => {
+    const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
+    const pi = await intent(b.paymentIntentId);
+    if (pi.status !== "canceled") throw new Refusal("NOT_CANCELED", `the payment intent is ${pi.status}, not canceled`);
+    if (pi.amountReceivedCents !== 0) throw new Refusal("AMOUNT_RECEIVED", "the payment intent received money");
+    return cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) });
+  });
+
+  const capture = route("capture", "capture", IntentBody, async (b, { id, holdHash }) => {
+    const capturedAt = issuedAtOf(b.issuedAt, unixNow(now));
+    const pi = await intent(b.paymentIntentId);
+    if (pi.status !== "succeeded") throw new Refusal("NOT_CAPTURED", `the payment intent is ${pi.status}, not succeeded`);
+    const r = await receivable(id);
+    if (r.state === RECEIVABLE_NONE) throw new Refusal("NO_RECEIVABLE", "no receivable exists for this hold");
+    const received = BigInt(pi.amountReceivedCents) * CENT_USDC;
+    if (received < r.amount) throw new Refusal("CAPTURE_TOO_LOW", "the amount received does not cover the receivable's amount");
+    return cardTypedData("Capture", settlementDomain(d.stack.settlementVault, d.stack.chainId), {
+      id,
+      chargeHash: holdHash,
+      priceUsdc: r.amount,
+      tipUsdc: received - r.amount,
+      capturedAt: BigInt(capturedAt),
+      vault: d.stack.settlementVault,
+    });
+  });
+
+  const chargeback = route("chargeback", "notice", IntentBody, async (b, { id }) => {
+    const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
+    const pi = await intent(b.paymentIntentId);
+    if (!pi.dispute) throw new Refusal("NO_DISPUTE", "the charge has no dispute", 409);
+    return cardTypedData("ChargebackNotice", stakeVaultDomain(d.stack.stakeVaultV2, d.stack.chainId), {
+      id,
+      status: chargebackStatus(pi.dispute.status),
+      amount: BigInt(pi.dispute.amountCents) * CENT_USDC,
+      issuedAt: BigInt(issuedAt),
+      vault: d.stack.stakeVaultV2,
+    });
+  });
+
+  return createSignerApp({
+    authToken: d.authToken,
+    signer: d.account.address,
+    now,
+    log,
+    routes: (app) => {
+      for (const add of [hold, voidHold, capture, chargeback]) add(app);
+    },
+  });
+}
