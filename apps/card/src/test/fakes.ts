@@ -114,6 +114,8 @@ export class FakeCredit implements CreditPort {
   /** The next this many `lookup` calls throw (a failed read). */
   lookupErrors = 0;
   advanceBps = 4000;
+  /** Runs right after a receivable is funded (a test can change the world between funding and the stake lock). */
+  afterFund: (() => void) | undefined;
   feeUsdc = 0n;
   readonly receivables = new Map<Hex, FakeReceivable>();
   readonly calls: { method: "finance" | "lookup" | "owed" | "repay"; args: unknown[] }[] = [];
@@ -142,6 +144,7 @@ export class FakeCredit implements CreditPort {
     if (fundedUsdc === 0n) throw new CreditDeclined(["NO_LENDER_FUNDS"]);
     const txHash = this.tx();
     this.receivables.set(receivableId, { ...i, receivableId, fundedUsdc, txHash, repaidUsdc: 0n });
+    this.afterFund?.();
     return { receivableId, fundedUsdc, txHash };
   }
 
@@ -217,6 +220,12 @@ export class FakeStake implements StakePort {
   coverGround: ((receivableId: Hex) => string | undefined) | undefined;
   /** V2: a final Pass shields the operator's stake (the reserve pays, or nothing is paid and the lock is emptied). */
   passed: ((receivableId: Hex) => boolean) | undefined;
+  /** V2: the guardian paused new locks. */
+  pausedNow = false;
+
+  async paused(): Promise<boolean> {
+    return this.pausedNow;
+  }
   maxReservePerCover = 20_000_000n;
   maxDebtPerOperator = 20_000_000n;
   reserve = 0n;
@@ -302,6 +311,7 @@ export class FakeStake implements StakePort {
     const r = this.credit.receivables.get(receivableId);
     const free = this.stakeOf(operator) - this.lockedOf(operator);
     if (this.version === 2) {
+      if (this.pausedNow) throw new VaultRefused("lock", "EnforcedPause");
       // The vault sizes the lock: min(free stake, funded); what was sent is only the minimum.
       const funded = r?.fundedUsdc ?? 0n;
       const sized = free < funded ? free : funded;

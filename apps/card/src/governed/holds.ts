@@ -31,6 +31,8 @@ export interface HoldPort {
   voidHold(id: Hex, issuedAt: bigint, sigs: readonly Hex[]): Promise<{ txHash?: Hex }>;
   /** Closes an open hold (registry Repaid or Cancelled, or a day past its expiry); not open is success. */
   close(id: Hex): Promise<{ txHash?: Hex }>;
+  /** Whether the guardian paused attestations (`paused()`). */
+  paused(): Promise<boolean>;
 }
 
 export function holdAttestor(o: ChainClients & { address: Address }): HoldPort {
@@ -73,6 +75,8 @@ export function holdAttestor(o: ChainClients & { address: Address }): HoldPort {
         throw err;
       }
     },
+
+    paused: () => o.public.readContract({ ...at, functionName: "paused" }),
 
     async close(id) {
       const done = async () => {

@@ -29,6 +29,7 @@ import { encodeFunctionData, keccak256, recoverTypedDataAddress, toHex, type Add
 import { z } from "zod";
 import { holdRef, jobCommitment } from "../commitment.js";
 import { JobError } from "../errors.js";
+import { stakeRefusal, type StakePort } from "../stake.js";
 import type { Job } from "../store.js";
 import { QuorumError } from "../signers/client.js";
 import { ContractReverted, refusalName } from "./chain.js";
@@ -107,6 +108,8 @@ export type FlowHost = {
   advance(job: Job, events: JobEvent | JobEvent[], patch?: Partial<Job>): void;
   recordError(job: Job, stage: string, err: unknown): void;
   fail(job: Job, event: JobEvent, failure: string, detail?: string): Promise<void>;
+  /** The stack's StakeVaultV2. */
+  stake: StakePort;
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -238,9 +241,24 @@ export class GovernedFlow {
     this.note(job, "hold_attested", { receivableId: this.idOf(job), ...(a.tx ? { txHash: a.tx } : {}), signers: a.signers }, a.tx ? undefined : "found on chain");
   }
 
-  /** `CreditPort.finance`'s precondition: the guarantor signs only once the hold is attested, open, for this operator and amount. */
+  /**
+   * `CreditPort.finance`'s precondition: the guarantor signs only once the hold is attested, open, for this operator
+   * and amount, and once the stake lock that must follow the funding would be taken: the vault and HoldAttestor are
+   * not paused, and the operator has no debt, free stake of at least `MIN_LOCK`, room for one more lock and a USDC
+   * allowance to the vault covering the price (the most that can be funded). A failure is retried, never a decline.
+   */
   async requireAttested(job: Job): Promise<void> {
-    this.requireHold(await this.g.holds.holdOf(this.idOf(job)), job, holdRef(job.paymentIntentId!), centsToUsdc(BigInt(job.priceCents)));
+    const price = centsToUsdc(BigInt(job.priceCents));
+    this.requireHold(await this.g.holds.holdOf(this.idOf(job)), job, holdRef(job.paymentIntentId!), price);
+    await this.requireOpen();
+    const refusal = stakeRefusal(await this.h.stake.position(job.seller), this.h.stake.minLock, price);
+    if (refusal) throw new Error(`the operator's stake could not be locked after funding (${refusal}): not financing now`);
+  }
+
+  /** Throws `STACK_PAUSED` (503) while HoldAttestor or StakeVaultV2 is paused: no new business is taken. */
+  async requireOpen(): Promise<void> {
+    const [holds, vault] = await Promise.all([this.g.holds.paused(), this.h.stake.paused?.() ?? Promise.resolve(false)]);
+    if (holds || vault) throw new JobError("STACK_PAUSED", 503, `${[holds ? "HoldAttestor" : "", vault ? "StakeVaultV2" : ""].filter(Boolean).join(" and ")} paused by the guardian: no new jobs now`);
   }
 
   // --- 2. deliveries ---

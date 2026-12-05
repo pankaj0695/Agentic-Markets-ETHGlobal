@@ -227,6 +227,11 @@ export const ABANDON_AFTER_SEC = 86_400;
 export const WORKER_MAX_ATTEMPTS = 3;
 /** ...and no sooner than this many seconds after its last failure (and never after the job's deadline). */
 export const WORKER_RETRY_AFTER_SEC = 60;
+/**
+ * Governed mode: lock refusals the operator controls (its recapture allowance, its debt). An advance unwound because
+ * of one suspends the operator.
+ */
+const OPERATOR_CAUSED_REFUSALS: ReadonlySet<string> = new Set(["RECAPTURE_NOT_APPROVED", "OPERATOR_RECAPTURE_NOT_APPROVED", "HAS_DEBT", "OPERATOR_HAS_DEBT"]);
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -255,6 +260,7 @@ export class JobService {
         advance: (job, events, patch) => this.advance(job, events, patch),
         recordError: (job, stage, err) => this.recordError(job, stage, err),
         fail: (job, event, failure, detail) => this.fail(job, event, failure, detail),
+        stake: d.stake,
       });
     }
   }
@@ -285,6 +291,15 @@ export class JobService {
         throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
       }
       if (refusal) throw new JobError(refusal, 409, `the agent's operator cannot take a job now: ${refusal}`);
+    }
+    if (this.gov) {
+      try {
+        await this.gov.requireOpen();
+      } catch (err) {
+        if (err instanceof JobError) throw err;
+        this.d.log?.("card job: card stack pause read failed", { agentId: agent.id, error: errorMessage(err) });
+        throw new JobError("STAKE_UNAVAILABLE", 503, "the card stack cannot be read now; try again shortly");
+      }
     }
 
     // No await from here until the job is stored: the unpaid count sees every other creation.
@@ -859,6 +874,10 @@ export class JobService {
     try {
       await this.lockStake(job);
     } catch (err) {
+      // Governed mode: a refusal after funding is retried until the deadline (a pause ends, an allowance comes back);
+      // only then is the advance unwound, and an operator who caused it is suspended (`vaultCover`).
+      if (this.gov && !(await this.lockFoundAfter(job, err))) return;
+      if (this.gov) return this.advance(job, "financed");
       if (err instanceof StakeRefused) {
         await this.fail(job, "financingFailed", "STAKE_LOCK_FAILED", errorMessage(err));
         return;
@@ -881,6 +900,26 @@ export class JobService {
       }
     }
     this.advance(job, "financed");
+  }
+
+  /**
+   * Governed mode, after a failed lock: true when the lock is on chain after all (adopted); otherwise the refusal is
+   * kept on the job (`lockRefusal`) and recorded as an error for the sweep to lock again, and false.
+   */
+  private async lockFoundAfter(job: Job, err: unknown): Promise<boolean> {
+    try {
+      const found = await this.d.stake!.lockOf(job.receivableId!);
+      if (found && sameAddress(found.operator, job.seller)) {
+        this.recordLock(job, { amountUsdc: found.amount.toString() });
+        return true;
+      }
+    } catch {
+      // read below as not found: the sweep tries again
+    }
+    const reason = err instanceof StakeRefused ? err.code : err instanceof VaultRefused || err instanceof VaultReverted ? err.reason : undefined;
+    if (reason) job.lockRefusal = reason.replace(/\(.*$/, "");
+    this.recordError(job, "stake lock", err);
+    return false;
   }
 
   /** Locks `min(free stake, funded)` (at least the vault's `minLock`) for the job's receivable; a lock already on chain is adopted. */
@@ -1246,7 +1285,9 @@ export class JobService {
         const owedUsdc = (await this.d.credit.owed(receivableId)).toString();
         job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: "0", fromGuarantor: owedUsdc };
         this.d.store.put(job);
-        this.d.audit?.({ type: "stake_unwound", jobId: job.id, at: this.d.now(), fields: { receivableId, owedUsdc } });
+        const reason = job.lockRefusal;
+        this.d.audit?.({ type: "stake_unwound", jobId: job.id, at: this.d.now(), fields: { receivableId, owedUsdc, ...(reason ? { reason } : {}) } });
+        if (this.gov && reason && OPERATOR_CAUSED_REFUSALS.has(reason)) this.suspendForUnwind(job, reason);
       }
     }
     const cover = job.cover!;
@@ -1498,6 +1539,19 @@ export class JobService {
   }
 
   // --- governed mode ---
+
+  /**
+   * An unwind the operator caused (it revoked its recapture allowance, or carries debt) cost the guarantor the
+   * advance: the operator is suspended so it cannot repeat it; an admin activates it again.
+   */
+  private suspendForUnwind(job: Job, reason: string): void {
+    const operatorId = this.operatorIdOf(job);
+    if (operatorId === undefined) return;
+    this.d.operators.setStatus(operatorId, "suspended");
+    const at = this.d.now();
+    this.d.audit?.({ type: "operator_suspended", jobId: job.id, at, fields: { operatorId, reason, receivableId: job.receivableId } });
+    this.d.log?.("card operator suspended: its job's advance was unwound by the guarantor", { operatorId, jobId: job.id, reason });
+  }
 
   /**
    * A passed job: its dispute is driven (an overturned Pass fails it); after `acceptBy` it is accepted once the verdict

@@ -97,6 +97,8 @@ export type Job = {
    * retries while recent, so every signer of a set signs one value.
    */
   signerTimes?: { hold?: number; verdict?: number; capture?: number; void?: number };
+  /** Governed mode: why the last stake lock after funding was refused (the vault's error name or the read refusal). */
+  lockRefusal?: string;
   /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends (absent while unknown). */
   verdict?: { outcome: number; tx?: Hex; signers: Address[]; issuedAt: number; submittedAt: number; finalAt: number };
   /** The one `verdict_stale` audit line was written. */

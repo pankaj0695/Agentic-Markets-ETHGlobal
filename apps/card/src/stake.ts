@@ -98,6 +98,8 @@ export interface StakePort {
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
   preview(receivableId: Hex): Promise<CoverSplit>;
+  /** V2: whether the guardian paused new locks (`paused()`). Reads only. */
+  paused?(): Promise<boolean>;
   /** V2: the chargeback recorded for a job, if any. Reads only. */
   chargebackOf?(receivableId: Hex): Promise<ChargebackRecord | undefined>;
   /** V2: records an opened chargeback (an attestor quorum's notice, status 1); one already recorded is success. */
@@ -491,6 +493,7 @@ export function vaultStake(o: {
   };
   if (!v2) return port;
 
+  port.paused = () => o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "paused" });
   port.chargebackOf = async (receivableId) => {
     const [operator, open, claimed, frozen] = await o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "chargebackOf", args: [receivableId] });
     return operator === zeroAddress ? undefined : { operator, open, claimed, frozen };

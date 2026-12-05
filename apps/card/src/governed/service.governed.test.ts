@@ -656,3 +656,77 @@ describe("governed mode: the automatic accept waits for a final verdict (review 
     expect(audited(h, "dispute_window_cut")).toHaveLength(1);
   });
 });
+
+describe("governed mode: no advance the stake lock cannot follow (review C-1)", () => {
+  it("refuses new jobs while HoldAttestor or StakeVaultV2 is paused (STACK_PAUSED)", async () => {
+    const h = setup();
+    h.stake.pausedNow = true;
+    await expectJobError(h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }), "STACK_PAUSED", 503);
+    h.stake.pausedNow = false;
+    h.gov.holdsPaused = true;
+    await expectJobError(h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }), "STACK_PAUSED", 503);
+  });
+
+  it("the guarantor does not sign while the operator's allowance is revoked or the vault is paused; the job waits held, unfunded", async () => {
+    const h = setup();
+    h.gov.afterAttest = () => {
+      h.stake.allowances.set(seller.toLowerCase(), 0n); // revoked between the hold and the funding
+    };
+    const { jobId } = await hire(h);
+    expect(job(h, jobId).state).toBe("held");
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/^finance: .*OPERATOR_RECAPTURE_NOT_APPROVED/);
+    expect(h.credit.receivables.size).toBe(0);
+    h.stake.allowances.set(seller.toLowerCase(), 20_000_000n);
+    h.stake.pausedNow = true;
+    await h.service.sweep();
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/StakeVaultV2 paused/);
+    expect(h.credit.receivables.size).toBe(0);
+    h.stake.pausedNow = false;
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+  });
+
+  it("a lock refused after funding (allowance revoked) is retried, and locks once the allowance is back", async () => {
+    const h = setup();
+    h.credit.afterFund = () => h.stake.allowances.set(seller.toLowerCase(), 0n);
+    const { jobId } = await hire(h);
+    expect(job(h, jobId)).toMatchObject({ state: "held", lockRefusal: "OPERATOR_RECAPTURE_NOT_APPROVED" });
+    expect(h.credit.calls.filter((c) => c.method === "repay")).toEqual([]);
+    h.credit.afterFund = undefined;
+    h.stake.allowances.set(seller.toLowerCase(), 20_000_000n);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+  });
+
+  it("still refused at the deadline: the guarantor unwinds the advance and the operator who revoked its allowance is suspended", async () => {
+    const h = setup();
+    h.credit.afterFund = () => h.stake.allowances.set(seller.toLowerCase(), 0n);
+    const { jobId } = await hire(h);
+    h.clock.advance(3_601);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", failure: "STAKE_LOCK_UNCONFIRMED", cover: { fromGuarantor: "8000000" } });
+    expect(audited(h, "stake_unwound")[0]!.fields).toMatchObject({ reason: "OPERATOR_RECAPTURE_NOT_APPROVED" });
+    expect(audited(h, "operator_suspended")[0]!.fields).toMatchObject({ operatorId: "acme", reason: "OPERATOR_RECAPTURE_NOT_APPROVED" });
+    await expectJobError(h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 0 }), "OPERATOR_SUSPENDED", 409);
+  });
+
+  it("a vault paused after funding: the lock waits; unpaused, it locks; still paused at the deadline, the unwind suspends nobody", async () => {
+    const h = setup();
+    h.credit.afterFund = () => void (h.stake.pausedNow = true);
+    const { jobId } = await hire(h);
+    expect(job(h, jobId)).toMatchObject({ state: "held", lockRefusal: "EnforcedPause" });
+    h.stake.pausedNow = false;
+    h.credit.afterFund = undefined;
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("financed");
+
+    const k = setup();
+    k.credit.afterFund = () => void (k.stake.pausedNow = true);
+    const second = await hire(k);
+    k.clock.advance(3_601);
+    await k.service.sweep();
+    expect(job(k, second.jobId).state).toBe("covered");
+    expect(audited(k, "operator_suspended")).toEqual([]);
+  });
+});

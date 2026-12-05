@@ -136,8 +136,12 @@ export class FakeGoverned {
     Object.assign(r, { challenger: seller, disputedAt: this.o.now() });
   }
 
+  /** The guardian paused HoldAttestor. */
+  holdsPaused = false;
+
   readonly holds: HoldPort = {
     address: STACK.holdAttestor,
+    paused: async () => this.holdsPaused,
     holdOf: async (id) =>
       structuredClone(this.holdRows.get(id.toLowerCase())) ?? { attested: false, operator: ZERO, cardHash: ZERO32, holdHash: ZERO32, amount: 0n, holdExpiry: 0, open: false, void: false },
     attest: async (h: Hold) => {
