@@ -5,8 +5,10 @@
  */
 import { ToolCallError, type BuyerAgent, type SellerAgent } from "@casheth/agents";
 import { computeReceivableId } from "@casheth/shared";
-import { keccak256, toHex, type Address, type Hex } from "viem";
+import type { Address, Hex } from "viem";
 import { z } from "zod";
+
+export { holdRef, jobCommitment } from "./commitment.js";
 
 /** The credit decision declined the receivable, or no lender funded it. */
 export class CreditDeclined extends Error {
@@ -44,27 +46,6 @@ export interface CreditPort {
   /** What lenders are due now (principal + fee). */
   owed(receivableId: Hex): Promise<bigint>;
   repay(receivableId: Hex, amountUsdc: bigint, attempt: string): Promise<{ txHash: Hex }>;
-}
-
-const sortKeys = (v: unknown): unknown => {
-  if (Array.isArray(v)) return v.map(sortKeys);
-  if (v === null || typeof v !== "object") return v;
-  return Object.fromEntries(
-    Object.keys(v)
-      .sort()
-      .map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]),
-  );
-};
-
-/** The receivable's `detailsCommitment`: keccak256 of the job spec as canonical JSON (fixed field order, criteria keys sorted). */
-export function jobCommitment(job: { id: string; agentId: string; brief: string; criteria: unknown; priceCents: number; maxTipCents: number }): Hex {
-  const { id, agentId, brief, criteria, priceCents, maxTipCents } = job;
-  return keccak256(toHex(JSON.stringify({ id, agentId, brief, criteria: sortKeys(criteria), priceCents, maxTipCents })));
-}
-
-/** The receivable's `buyerRef`: keccak256 of the payment intent id's UTF-8 bytes. */
-export function holdRef(paymentIntentId: string): Hex {
-  return keccak256(toHex(paymentIntentId));
 }
 
 /** The hash of the last transaction a repayment sent: the server's own, or the last one the guarantor's wallet sent. */
