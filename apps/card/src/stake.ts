@@ -59,7 +59,16 @@ export type CoverOutcome = { status: "success"; split: CoverSplit & { txHash: He
  * An operator's vault position. StakeVaultV2 adds `frozen` (stake frozen by open chargebacks, already excluded from
  * `free`) and `allowance` (the operator's USDC allowance to the vault: the recapture allowance a lock needs).
  */
-export type StakePosition = { stake: bigint; free: bigint; debt: bigint; locks: number; frozen?: bigint; allowance?: bigint };
+export type StakePosition = {
+  stake: bigint;
+  free: bigint;
+  debt: bigint;
+  locks: number;
+  frozen?: bigint;
+  allowance?: bigint;
+  /** V2: the operator's withdrawal request (pending or matured), absent when there is none. `free` still counts it. */
+  withdrawRequest?: { amount: bigint; availableAt: bigint };
+};
 /** `StakeVaultV2.chargebackOf`: no operator when none was ever opened for the id. */
 export type ChargebackRecord = { operator: Address; open: boolean; claimed: bigint; frozen: bigint };
 
@@ -120,14 +129,33 @@ export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPE
 
 /**
  * Why the vault would refuse this operator a new lock (debt, free stake below `minLock`, the lock limit), or undefined.
- * With `allowanceNeeded` (StakeVaultV2), a recapture allowance below it is refused too.
+ * With `allowanceNeeded` (StakeVaultV2), a recapture allowance below it is refused too. The operator's own choices
+ * (debt, allowance) are reported before free stake, so a revoked allowance never hides behind stake its other jobs
+ * hold.
  */
 export function stakeRefusal(p: StakePosition, minLock: bigint, allowanceNeeded?: bigint): StakeRefusal | undefined {
   if (p.debt > 0n) return "OPERATOR_HAS_DEBT";
+  if (allowanceNeeded !== undefined && p.allowance !== undefined && p.allowance < allowanceNeeded) return "OPERATOR_RECAPTURE_NOT_APPROVED";
   if (p.free < minLock) return "OPERATOR_NO_FREE_STAKE";
   if (p.locks >= MAX_LOCKS_PER_OPERATOR) return "OPERATOR_LOCK_LIMIT";
-  if (allowanceNeeded !== undefined && p.allowance !== undefined && p.allowance < allowanceNeeded) return "OPERATOR_RECAPTURE_NOT_APPROVED";
   return undefined;
+}
+
+/**
+ * Governed mode, the guarantor's check before it signs: `stakeRefusal` for one more lock, counting what is already
+ * promised. Free stake loses the operator's withdrawal request (pending or matured: it may be taken before the lock)
+ * and, in turn, each coming lock of its funded-but-unlocked jobs (`pendingLocks`, their advances: the vault locks
+ * `min(free, funded)`); those locks count against the lock limit; the allowance must cover the operator's open
+ * advances (`openAdvances`, every funded job not yet settled or covered) plus this one (`advance`).
+ */
+export function promisedRefusal(p: StakePosition, minLock: bigint, o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint }): StakeRefusal | undefined {
+  let free = p.free;
+  const take = (x: bigint) => {
+    free = free > x ? free - x : 0n;
+  };
+  if (p.withdrawRequest) take(p.withdrawRequest.amount);
+  for (const funded of o.pendingLocks) take(funded < free ? funded : free);
+  return stakeRefusal({ ...p, free, locks: p.locks + o.pendingLocks.length }, minLock, o.openAdvances + o.advance);
 }
 
 /** The operator cannot take a new lock (read from the vault before sending anything). */
@@ -382,11 +410,12 @@ export function vaultStake(o: {
         o.public.readContract({ ...at, functionName: "lockCountOf" }),
       ]);
       if (!v2) return { stake, free, debt, locks: Number(locks) };
-      const [frozen, allowance] = await Promise.all([
+      const [frozen, allowance, [amount, availableAt]] = await Promise.all([
         o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "frozenOf", args: [operator] }),
         o.public.readContract({ address: v2.usdc, abi: erc20Abi, functionName: "allowance", args: [operator, address] }),
+        o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "withdrawRequestOf", args: [operator] }),
       ]);
-      return { stake, free, debt, locks: Number(locks), frozen, allowance };
+      return { stake, free, debt, locks: Number(locks), frozen, allowance, ...(availableAt !== 0n ? { withdrawRequest: { amount, availableAt } } : {}) };
     },
 
     async lockOf(receivableId) {

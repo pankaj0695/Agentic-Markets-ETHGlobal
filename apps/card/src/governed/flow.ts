@@ -29,7 +29,7 @@ import { encodeFunctionData, keccak256, recoverTypedDataAddress, toHex, type Add
 import { z } from "zod";
 import { holdRef, jobCommitment } from "../commitment.js";
 import { JobError } from "../errors.js";
-import { stakeRefusal, type StakePort } from "../stake.js";
+import { promisedRefusal, type StakePort } from "../stake.js";
 import type { Job } from "../store.js";
 import { QuorumError } from "../signers/client.js";
 import { ContractReverted, refusalName } from "./chain.js";
@@ -110,6 +110,11 @@ export type FlowHost = {
   fail(job: Job, event: JobEvent, failure: string, detail?: string): Promise<void>;
   /** The stack's StakeVaultV2. */
   stake: StakePort;
+  /**
+   * What the job's seller's other jobs already need: the advances of its funded jobs still waiting for their first
+   * lock (`pendingLocks`) and the sum of its open advances (funded, not yet settled or covered).
+   */
+  promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint };
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -244,14 +249,16 @@ export class GovernedFlow {
   /**
    * `CreditPort.finance`'s precondition: the guarantor signs only once the hold is attested, open, for this operator
    * and amount, and once the stake lock that must follow the funding would be taken: the vault and HoldAttestor are
-   * not paused, and the operator has no debt, free stake of at least `MIN_LOCK`, room for one more lock and a USDC
-   * allowance to the vault covering the price (the most that can be funded). A failure is retried, never a decline.
+   * not paused, and the operator has no debt, a USDC allowance to the vault covering its open advances plus the price
+   * (the most that can be funded), free stake of at least `MIN_LOCK` after its withdrawal request and the locks its
+   * funded-but-unlocked jobs will take, and room for one more lock (`promisedRefusal`). The service runs this, the
+   * funding and the first lock one job per seller at a time. A failure is retried, never a decline.
    */
   async requireAttested(job: Job): Promise<void> {
     const price = centsToUsdc(BigInt(job.priceCents));
     this.requireHold(await this.g.holds.holdOf(this.idOf(job)), job, holdRef(job.paymentIntentId!), price);
     await this.requireOpen();
-    const refusal = stakeRefusal(await this.h.stake.position(job.seller), this.h.stake.minLock, price);
+    const refusal = promisedRefusal(await this.h.stake.position(job.seller), this.h.stake.minLock, { ...this.h.promised(job), advance: price });
     if (refusal) throw new Error(`the operator's stake could not be locked after funding (${refusal}): not financing now`);
   }
 

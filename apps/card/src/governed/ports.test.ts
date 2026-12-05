@@ -198,6 +198,8 @@ function setup() {
     free: 5_000_000n,
     funded: 8_000_000n,
     frozen: 1_000_000n,
+    withdrawAmount: 0n,
+    withdrawAt: 0n,
     coverable: undefined as string | undefined,
     owed: 8_000_000n,
     pay: 3_000_000n,
@@ -212,6 +214,7 @@ function setup() {
       debtOf: () => 0n,
       lockCountOf: () => 1n,
       frozenOf: () => v2.frozen,
+      withdrawRequestOf: () => [v2.withdrawAmount, v2.withdrawAt],
       lockOf: ([id]) => {
         const l = v2.locks.get(id.toLowerCase());
         return [l?.operator ?? zeroAddress, l?.amount ?? 0n];
@@ -464,6 +467,10 @@ describe("StakePort on StakeVaultV2", () => {
     h.allowances.set(`${OPERATOR.toLowerCase()}:${VAULT.toLowerCase()}`, 4_000_000n);
     expect(await v2Port(h).position(OPERATOR)).toEqual({ stake: 9_000_000n, free: 5_000_000n, debt: 0n, locks: 1, frozen: 1_000_000n, allowance: 4_000_000n });
     expect(v2Port(h).version).toBe(2);
+    // A withdrawal request (pending or matured) is part of the position (S2 re-review N-1 B).
+    h.v2.withdrawAmount = 3_000_000n;
+    h.v2.withdrawAt = 1_900_000_000n;
+    expect((await v2Port(h).position(OPERATOR)).withdrawRequest).toEqual({ amount: 3_000_000n, availableAt: 1_900_000_000n });
   });
 
   it("lock sends the minimum lock as the floor and returns the amount the vault locked", async () => {

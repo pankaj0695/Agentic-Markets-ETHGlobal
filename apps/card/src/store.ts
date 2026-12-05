@@ -102,8 +102,13 @@ export type Job = {
    * retries while recent, so every signer of a set signs one value.
    */
   signerTimes?: { hold?: number; verdict?: number; capture?: number; void?: number };
-  /** Governed mode: why the last stake lock after funding was refused (the vault's error name or the read refusal). */
+  /** Governed mode: why the last stake lock after funding was refused (the vault's error name or the read refusal); cleared by an attempt that failed otherwise. */
   lockRefusal?: string;
+  /**
+   * Write-ahead with an unwind's cover: its `stake_unwound` audit line and, when the operator caused it, the suspension
+   * (`suspendFor`, the refusal a fresh read confirmed) still to be written; cleared once both are.
+   */
+  unwindPending?: { lockRefusal?: string; suspendFor?: string };
   /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends (absent while unknown). */
   verdict?: { outcome: number; tx?: Hex; signers: Address[]; issuedAt: number; submittedAt: number; finalAt: number };
   /** The one `verdict_stale` audit line was written. */

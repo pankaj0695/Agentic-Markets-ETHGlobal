@@ -5,22 +5,30 @@
  * background financing) never sign two transactions with one nonce. Hedera's relay counts a nonce only once the
  * transaction reached consensus, so the turn is held until the receipt.
  */
-const tails = new Map<string, Promise<void>>();
+/** A set of keyed turns: for each key, one `fn` at a time, in arrival order; a throw releases the turn. */
+export function keyedTurns(): <T>(key: string, fn: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<void>>();
+  return async <T,>(rawKey: string, fn: () => Promise<T>): Promise<T> => {
+    const key = rawKey.toLowerCase();
+    const before = tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = before.then(() => mine);
+    tails.set(key, tail);
+    await before;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (tails.get(key) === tail) tails.delete(key);
+    }
+  };
+}
 
-export async function withSignerTurn<T>(address: string, fn: () => Promise<T>): Promise<T> {
-  const key = address.toLowerCase();
-  const before = tails.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const mine = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = before.then(() => mine);
-  tails.set(key, tail);
-  await before;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (tails.get(key) === tail) tails.delete(key);
-  }
+const signerTurn = keyedTurns();
+
+export function withSignerTurn<T>(address: string, fn: () => Promise<T>): Promise<T> {
+  return signerTurn(address, fn);
 }

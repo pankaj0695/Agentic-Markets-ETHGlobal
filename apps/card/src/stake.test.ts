@@ -36,6 +36,7 @@ import {
   NothingToPay,
   RELEASE_GAS,
   VaultReverted,
+  promisedRefusal,
   stakeRefusal,
   vaultStake,
 } from "./stake.js";
@@ -247,6 +248,38 @@ describe("stakeRefusal", () => {
     expect(stakeRefusal({ ...ok, debt: 1n, free: 0n, locks: 32 }, 1_000_000n)).toBe("OPERATOR_HAS_DEBT");
     expect(stakeRefusal({ ...ok, free: 999_999n, locks: 32 }, 1_000_000n)).toBe("OPERATOR_NO_FREE_STAKE");
     expect(stakeRefusal({ ...ok, locks: 32 }, 1_000_000n)).toBe("OPERATOR_LOCK_LIMIT");
+  });
+
+  it("a short recapture allowance is reported before missing free stake, so a revocation cannot hide behind it (S2 re-review N-1 C)", () => {
+    const v2 = { ...ok, free: 0n, allowance: 0n };
+    expect(stakeRefusal(v2, 1_000_000n, 8_000_000n)).toBe("OPERATOR_RECAPTURE_NOT_APPROVED");
+    expect(stakeRefusal({ ...v2, debt: 1n }, 1_000_000n, 8_000_000n)).toBe("OPERATOR_HAS_DEBT");
+  });
+});
+
+describe("promisedRefusal (the guarantor's check, counting what the seller's other jobs already need)", () => {
+  const p = { stake: 10_000_000n, free: 10_000_000n, debt: 0n, locks: 0, frozen: 0n, allowance: 30_000_000n };
+  const none = { pendingLocks: [] as bigint[], openAdvances: 0n, advance: 8_000_000n };
+  it("takes each funded-but-unlocked job's coming lock out of free stake", () => {
+    expect(promisedRefusal(p, 1_000_000n, none)).toBeUndefined();
+    expect(promisedRefusal(p, 1_000_000n, { ...none, pendingLocks: [8_000_000n] })).toBeUndefined(); // 2 left
+    expect(promisedRefusal(p, 1_000_000n, { ...none, pendingLocks: [9_500_000n] })).toBe("OPERATOR_NO_FREE_STAKE");
+    expect(promisedRefusal(p, 1_000_000n, { ...none, pendingLocks: [5_000_000n, 4_500_000n] })).toBe("OPERATOR_NO_FREE_STAKE");
+  });
+
+  it("a withdrawal request, pending or matured, is not free stake", () => {
+    expect(promisedRefusal({ ...p, withdrawRequest: { amount: 9_500_000n, availableAt: 1n } }, 1_000_000n, none)).toBe("OPERATOR_NO_FREE_STAKE");
+    expect(promisedRefusal({ ...p, withdrawRequest: { amount: 5_000_000n, availableAt: 1n } }, 1_000_000n, none)).toBeUndefined();
+  });
+
+  it("the allowance must cover the seller's open advances plus this one (M11)", () => {
+    expect(promisedRefusal(p, 1_000_000n, { ...none, openAdvances: 22_000_000n })).toBeUndefined();
+    expect(promisedRefusal(p, 1_000_000n, { ...none, openAdvances: 22_000_001n })).toBe("OPERATOR_RECAPTURE_NOT_APPROVED");
+  });
+
+  it("counts the coming locks against the vault's lock limit, and reports debt first", () => {
+    expect(promisedRefusal({ ...p, locks: MAX_LOCKS_PER_OPERATOR - 1 }, 1n, { ...none, pendingLocks: [1n] })).toBe("OPERATOR_LOCK_LIMIT");
+    expect(promisedRefusal({ ...p, debt: 1n, allowance: 0n }, 1n, none)).toBe("OPERATOR_HAS_DEBT");
   });
 });
 

@@ -222,6 +222,18 @@ export class FakeStake implements StakePort {
   passed: ((receivableId: Hex) => boolean) | undefined;
   /** V2: the guardian paused new locks. */
   pausedNow = false;
+  /** V2: each operator's withdrawal request (`withdrawRequestOf`). */
+  readonly withdrawRequests = new Map<string, { amount: bigint; availableAt: bigint }>();
+
+  /** V2 `withdraw()`: the operator takes its requested free stake out at once (the request matured). */
+  withdraw(operator: Address): void {
+    const k = operator.toLowerCase();
+    const r = this.withdrawRequests.get(k);
+    if (!r) throw new Error("no withdrawal request");
+    const free = this.stakeOf(operator) - this.lockedOf(operator);
+    this.stakes.set(k, this.stakeOf(operator) - (r.amount < free ? r.amount : free));
+    this.withdrawRequests.delete(k);
+  }
 
   async paused(): Promise<boolean> {
     return this.pausedNow;
@@ -295,7 +307,9 @@ export class FakeStake implements StakePort {
     this.enter("position", [operator]);
     const stake = this.stakeOf(operator);
     const out = { stake, free: stake - this.lockedOf(operator), debt: this.debtOf(operator), locks: this.openLocks(operator).length };
-    return this.version === 2 ? { ...out, frozen: 0n, allowance: this.allowances.get(operator.toLowerCase()) ?? 0n } : out;
+    if (this.version !== 2) return out;
+    const withdrawRequest = this.withdrawRequests.get(operator.toLowerCase());
+    return { ...out, frozen: 0n, allowance: this.allowances.get(operator.toLowerCase()) ?? 0n, ...(withdrawRequest ? { withdrawRequest: { ...withdrawRequest } } : {}) };
   }
 
   async lockOf(receivableId: Hex) {

@@ -26,6 +26,7 @@ import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import { OperatorUnavailable, type OperatorRegistry, type OperatorStatus, type OperatorView } from "./operators.js";
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { GovernedFlow, type GovernedDeps } from "./governed/flow.js";
+import { keyedTurns } from "./relayerLock.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
@@ -246,10 +247,12 @@ export const WORKER_MAX_ATTEMPTS = 3;
 /** ...and no sooner than this many seconds after its last failure (and never after the job's deadline). */
 export const WORKER_RETRY_AFTER_SEC = 60;
 /**
- * Governed mode: lock refusals the operator controls (its recapture allowance, its debt). An advance unwound because
- * of one suspends the operator.
+ * Governed mode: lock refusals no operator causes (a guardian pause, a relay or mirror read that lags the funding).
+ * An advance unwound after any other refusal suspends the operator, once a fresh read of its position still refuses
+ * the lock: with the guarantor's check run one job per seller and counting what its other jobs need, an honest
+ * operator no longer reaches a stake, lock-count or allowance refusal by concurrency alone.
  */
-const OPERATOR_CAUSED_REFUSALS: ReadonlySet<string> = new Set(["RECAPTURE_NOT_APPROVED", "OPERATOR_RECAPTURE_NOT_APPROVED", "HAS_DEBT", "OPERATOR_HAS_DEBT"]);
+const UNWIND_EXEMPT_REFUSALS: ReadonlySet<string> = new Set(["EnforcedPause", "NOT_FINANCED", "NOT_ATTESTED", "LOCK_EXISTS"]);
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -266,6 +269,11 @@ export class JobService {
   private readonly gov: GovernedFlow | undefined;
   /** The per-agent revenue and cost ledger (`agent_ledger` table). */
   private readonly ledger: AgentLedger;
+  /**
+   * Governed mode: one job per seller from the guarantor's check through that job's first lock attempt, so the next
+   * job's check reads the position after the previous lock (in-process: nothing is held across a restart).
+   */
+  private readonly sellerTurn = keyedTurns();
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
@@ -282,6 +290,7 @@ export class JobService {
         recordError: (job, stage, err) => this.recordError(job, stage, err),
         fail: (job, event, failure, detail) => this.fail(job, event, failure, detail),
         stake: d.stake,
+        promised: (job) => this.promised(job),
       });
     }
   }
@@ -926,6 +935,12 @@ export class JobService {
         return;
       }
     }
+    if (this.gov) return this.sellerTurn(job.seller, () => this.financeAndLock(job));
+    return this.financeAndLock(job);
+  }
+
+  /** `retryFinance` after the attestation: the funding (or the adoption of a funded receivable) and the first lock. */
+  private async financeAndLock(job: Job): Promise<void> {
     if (this.d.stake && job.receivableId) return this.lockAndFinance(job);
     if (job.financeUnconfirmed) {
       const found = await this.lookupFinance(job);
@@ -1006,7 +1021,9 @@ export class JobService {
       // read below as not found: the sweep tries again
     }
     const reason = err instanceof StakeRefused ? err.code : err instanceof VaultRefused || err instanceof VaultReverted ? err.reason : undefined;
+    // An attempt that failed for any other reason (a transport error) clears the last refusal: it may be stale.
     if (reason) job.lockRefusal = reason.replace(/\(.*$/, "");
+    else delete job.lockRefusal;
     this.recordError(job, "stake lock", err);
     return false;
   }
@@ -1372,13 +1389,15 @@ export class JobService {
         if (!(await this.coverThroughVault(job))) return false;
       } else {
         const owedUsdc = (await this.d.credit.owed(receivableId)).toString();
+        const lockRefusal = job.lockRefusal;
+        const suspendFor = this.gov && lockRefusal && !UNWIND_EXEMPT_REFUSALS.has(lockRefusal) ? await this.unwindRefusal(job) : undefined;
+        // Write-ahead: the unwind's audit line and suspension are kept with the cover, so a crash cannot lose them.
         job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: "0", fromGuarantor: owedUsdc };
+        job.unwindPending = { ...(lockRefusal ? { lockRefusal } : {}), ...(suspendFor ? { suspendFor } : {}) };
         this.d.store.put(job);
-        const reason = job.lockRefusal;
-        this.d.audit?.({ type: "stake_unwound", jobId: job.id, at: this.d.now(), fields: { receivableId, owedUsdc, ...(reason ? { reason } : {}) } });
-        if (this.gov && reason && OPERATOR_CAUSED_REFUSALS.has(reason)) this.suspendForUnwind(job, reason);
       }
     }
+    if (job.unwindPending) this.finishUnwind(job);
     const cover = job.cover!;
     const fromGuarantor = BigInt(cover.fromGuarantor ?? "0");
     if (fromGuarantor > 0n && !cover.repayTx) {
@@ -1630,16 +1649,55 @@ export class JobService {
   // --- governed mode ---
 
   /**
-   * An unwind the operator caused (it revoked its recapture allowance, or carries debt) cost the guarantor the
-   * advance: the operator is suspended so it cannot repeat it; an admin activates it again.
+   * Governed mode: why the operator's position refuses a lock now (read fresh at the unwind, so a refusal it has since
+   * fixed does not suspend it), or undefined; a paused vault is nobody's doing. The allowance is held against the
+   * operator's open advances, this job's included.
    */
-  private suspendForUnwind(job: Job, reason: string): void {
+  private async unwindRefusal(job: Job): Promise<StakeRefusal | undefined> {
+    const stake = this.d.stake!;
+    if (await stake.paused?.()) return undefined;
+    return stakeRefusal(await stake.position(job.seller), stake.minLock, this.promised(job).openAdvances + BigInt(job.fundedUsdc ?? "0"));
+  }
+
+  /** The unwind's `stake_unwound` audit line and, when due, the suspension (`unwindPending`, written with the cover). */
+  private finishUnwind(job: Job): void {
+    const pending = job.unwindPending!;
+    const at = this.d.now();
+    const fields = { receivableId: job.receivableId, owedUsdc: job.cover?.owedUsdc, ...(pending.lockRefusal ? { reason: pending.lockRefusal } : {}) };
+    this.d.audit?.({ type: "stake_unwound", jobId: job.id, at, fields });
+    if (pending.suspendFor) this.suspendForUnwind(job, pending.suspendFor, pending.lockRefusal);
+    delete job.unwindPending;
+    this.d.store.put(job);
+  }
+
+  /**
+   * An unwind the operator caused (its allowance, its debt, its stake or its locks refused the lock after funding)
+   * cost the guarantor the advance: the operator is suspended so it cannot repeat it; an admin activates it again.
+   */
+  private suspendForUnwind(job: Job, reason: string, lockRefusal: string | undefined): void {
     const operatorId = this.operatorIdOf(job);
     if (operatorId === undefined) return;
     this.d.operators.setStatus(operatorId, "suspended");
     const at = this.d.now();
-    this.d.audit?.({ type: "operator_suspended", jobId: job.id, at, fields: { operatorId, reason, receivableId: job.receivableId } });
+    this.d.audit?.({ type: "operator_suspended", jobId: job.id, at, fields: { operatorId, reason, ...(lockRefusal ? { lockRefusal } : {}), receivableId: job.receivableId } });
     this.d.log?.("card operator suspended: its job's advance was unwound by the guarantor", { operatorId, jobId: job.id, reason });
+  }
+
+  /**
+   * What the seller's other jobs already need (`FlowHost.promised`): the advances of its funded jobs still `held`
+   * without a lock, and the sum of its open advances (funded, not settled, covered or cancelled).
+   */
+  private promised(job: Job): { pendingLocks: bigint[]; openAdvances: bigint } {
+    const pendingLocks: bigint[] = [];
+    let openAdvances = 0n;
+    for (const j of this.d.store.list()) {
+      if (j.id === job.id || !j.receivableId || !sameAddress(j.seller, job.seller)) continue;
+      if (j.state === "settled" || j.state === "covered" || j.state === "cancelled") continue;
+      const funded = BigInt(j.fundedUsdc ?? "0");
+      openAdvances += funded;
+      if (j.state === "held" && !j.stakeLock) pendingLocks.push(funded);
+    }
+    return { pendingLocks, openAdvances };
   }
 
   /**
