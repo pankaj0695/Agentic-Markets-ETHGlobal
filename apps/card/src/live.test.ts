@@ -48,6 +48,9 @@ const config = (over: Partial<CardConfig> = {}): CardConfig => ({
   corsOrigins: [],
   reserveUsdc: "0",
   agents: [],
+  createRatePerMin: 6,
+  maxUnpaidPerClient: 5,
+  trustProxy: false,
   ...over,
 });
 

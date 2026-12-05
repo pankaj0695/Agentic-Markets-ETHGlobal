@@ -26,7 +26,36 @@ describe("loadCardConfig", () => {
       corsOrigins: ["http://localhost:3000"],
       reserveUsdc: "0",
       agents: [],
+      createRatePerMin: 6,
+      maxUnpaidPerClient: 5,
+      trustProxy: false,
     });
+  });
+
+  it("reads the access controls: rate, unpaid limit, proxy trust, create keys and the admin token", () => {
+    const key1 = "k".repeat(24);
+    const key2 = "q".repeat(30);
+    const admin = "a".repeat(32);
+    const c = loadCardConfig({
+      CARD_CREATE_RATE_PER_MIN: "12",
+      CARD_MAX_UNPAID_PER_CLIENT: "2",
+      CARD_TRUST_PROXY: "true",
+      CARD_CREATE_KEYS: ` ${key1}, ${key2} ,`,
+      CARD_ADMIN_TOKEN: admin,
+    });
+    expect(c).toMatchObject({ createRatePerMin: 12, maxUnpaidPerClient: 2, trustProxy: true, createKeys: [key1, key2], adminToken: admin });
+    expect(loadCardConfig({ CARD_TRUST_PROXY: "1" }).trustProxy).toBe(false);
+  });
+
+  it("refuses short create keys, a short admin token and non-positive limits, naming the variable without the secret", () => {
+    const short = "s".repeat(23);
+    expect(() => loadCardConfig({ CARD_CREATE_KEYS: `${"k".repeat(24)},${short}` })).toThrow(/CARD_CREATE_KEYS.*24/);
+    expect(() => loadCardConfig({ CARD_CREATE_KEYS: `${"k".repeat(24)},${short}` })).not.toThrow(new RegExp(short));
+    expect(() => loadCardConfig({ CARD_ADMIN_TOKEN: "a".repeat(31) })).toThrow(/CARD_ADMIN_TOKEN.*32/);
+    for (const bad of ["0", "-1", "1.5", "x"]) {
+      expect(() => loadCardConfig({ CARD_CREATE_RATE_PER_MIN: bad })).toThrow(/CARD_CREATE_RATE_PER_MIN/);
+      expect(() => loadCardConfig({ CARD_MAX_UNPAID_PER_CLIENT: bad })).toThrow(/CARD_MAX_UNPAID_PER_CLIENT/);
+    }
   });
 
   it("takes STAKE_VAULT_ADDRESS (vault mode) when set, and refuses one that is not an address", () => {

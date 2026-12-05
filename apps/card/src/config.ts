@@ -39,6 +39,16 @@ export type CardConfig = {
   agents: AgentOffer[];
   /** `STAKE_VAULT_ADDRESS`: when set, operator stake, job locks and the loss cover are the on-chain `StakeVault`. */
   stakeVaultAddress?: Address;
+  /** `CARD_CREATE_RATE_PER_MIN`: `POST /jobs` requests per client per minute (token bucket). */
+  createRatePerMin: number;
+  /** `CARD_MAX_UNPAID_PER_CLIENT`: jobs a client may have in `requested` (created, not paid) at once. */
+  maxUnpaidPerClient: number;
+  /** `CARD_TRUST_PROXY=true`: the client address is taken from one reverse-proxy hop (`X-Forwarded-For`). */
+  trustProxy: boolean;
+  /** `CARD_CREATE_KEYS`: when set, `POST /jobs` needs one of these bearer secrets (each at least 24 characters). */
+  createKeys?: string[];
+  /** `CARD_ADMIN_TOKEN`: enables the `/admin` API with this bearer token (at least 32 characters). */
+  adminToken?: string;
 };
 
 const opt = (env: Source, k: string) => {
@@ -96,6 +106,23 @@ function corsOrigins(raw: string): string[] {
   return origins;
 }
 
+function positiveInt(env: Source, name: string, fallback: number): number {
+  const raw = opt(env, name);
+  if (raw === undefined) return fallback;
+  if (!/^\d+$/.test(raw) || Number(raw) <= 0 || !Number.isSafeInteger(Number(raw))) fail(name, "must be a positive integer");
+  return Number(raw);
+}
+
+/** Comma-separated secrets; the message never repeats a secret. */
+function createKeys(raw: string | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const keys = raw.split(",").map((k) => k.trim()).filter(Boolean);
+  keys.forEach((k, i) => {
+    if (k.length < 24) fail("CARD_CREATE_KEYS", `key ${i + 1} is shorter than 24 characters`);
+  });
+  return keys.length > 0 ? keys : undefined;
+}
+
 export function loadCardConfig(env: Source): CardConfig {
   const port = Number(opt(env, "CARD_PORT") ?? 4050);
   if (!Number.isInteger(port) || port <= 0 || port > 65_535) fail("CARD_PORT", "must be a port number");
@@ -113,6 +140,9 @@ export function loadCardConfig(env: Source): CardConfig {
   }
   const stakeVaultAddress = opt(env, "STAKE_VAULT_ADDRESS");
   if (stakeVaultAddress && !/^0x[0-9a-fA-F]{40}$/.test(stakeVaultAddress)) fail("STAKE_VAULT_ADDRESS", "must be a 0x-prefixed 20-byte address");
+  const keys = createKeys(opt(env, "CARD_CREATE_KEYS"));
+  const adminToken = opt(env, "CARD_ADMIN_TOKEN");
+  if (adminToken !== undefined && adminToken.length < 32) fail("CARD_ADMIN_TOKEN", "must be at least 32 characters");
   return {
     port,
     dbFile,
@@ -124,5 +154,10 @@ export function loadCardConfig(env: Source): CardConfig {
     reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",
     agents: parseAgents(opt(env, "CARD_AGENTS")),
     ...(stakeVaultAddress ? { stakeVaultAddress: stakeVaultAddress as Address } : {}),
+    createRatePerMin: positiveInt(env, "CARD_CREATE_RATE_PER_MIN", 6),
+    maxUnpaidPerClient: positiveInt(env, "CARD_MAX_UNPAID_PER_CLIENT", 5),
+    trustProxy: opt(env, "CARD_TRUST_PROXY") === "true",
+    ...(keys ? { createKeys: keys } : {}),
+    ...(adminToken ? { adminToken } : {}),
   };
 }

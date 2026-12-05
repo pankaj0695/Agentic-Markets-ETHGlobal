@@ -21,7 +21,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
-import type { ReserveLedger } from "./reserve.js";
+import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
@@ -80,12 +80,51 @@ export type PublicJob = {
   capturedCents?: number;
   failure?: string;
   disputed?: boolean;
+  /** The tip charged, in cents: set once the hold is captured. */
+  tipCents?: number;
+  /** How the tip was split (cents), once the job is settled. */
+  tipSplit?: { operator: number; lenders: number; reserve: number };
   history: { event: string; at: number }[];
   deliverable?: { text: string };
   /** Vault mode: the operator stake locked for the job. */
   stakeLock?: { amountUsdc: string; tx?: Hex };
   /** Vault mode, once covered: how the lenders were paid, and the transaction that paid them. */
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; tx?: Hex };
+};
+
+/** The public audit view (`GET /audit/jobs/:id`): only facts that are safe to publish, never the brief, the deliverable or a customer secret. */
+export type AuditJob = {
+  id: string;
+  agentId: string;
+  state: Job["state"];
+  createdAt: number;
+  history: { event: string; at: number }[];
+  priceCents: number;
+  capturedCents?: number;
+  tipSplit?: { operator: number; lenders: number; reserve: number };
+  /** keccak256 of the payment intent id (the receivable's `buyerRef`), never the id itself. */
+  holdHash?: Hex;
+  receivableId?: Hex;
+  fundedUsdc?: string;
+  /** Every transaction the job holds: financing, stake lock and release, loss cover, repayment and tip payout. */
+  txs: { finance?: Hex; lock?: Hex; release?: Hex; cover?: Hex; repay?: Hex; tip?: string };
+  evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean }[] };
+  cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string };
+  failure?: string;
+};
+
+/** A full job record for the admin API: everything but the customer token's hash. */
+export type AdminJob = Omit<Job, "tokenHash">;
+
+export type AdminSummary = {
+  jobs: Partial<Record<JobState, number>>;
+  /** The off-chain ledger: stakes and reserve (ledger mode) and the tip shares (both modes). */
+  ledger: LedgerBalances;
+  /** Vault mode: each catalogue operator's `StakeVault` position, read now (or the read error). */
+  vault?: {
+    minLockUsdc: string;
+    operators: ({ operator: Address; agents: string[] } & ({ stakeUsdc: string; freeUsdc: string; debtUsdc: string; locks: number } | { error: string }))[];
+  };
 };
 
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
@@ -98,6 +137,10 @@ const coverExpiresAt = (p: NonNullable<Job["coverPending"]>): number =>
 /** What a lookup after an unconfirmed finance attempt established. */
 type Reconciled = "funded" | "absent" | "unknown";
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
+const withoutTokenHash = (job: Job): AdminJob => {
+  const { tokenHash: _tokenHash, ...rest } = job;
+  return rest;
+};
 
 /** Hedera refuses a transaction more than its valid duration (at most 180 s) after its transaction id's valid start. */
 const HEDERA_MAX_VALID_DURATION_SEC = 180;
@@ -120,6 +163,8 @@ export const COVER_TX_EXPIRY_NO_BROADCAST_END_SEC = Math.ceil(RELAY_REQUEST_MAX_
  * have reached consensus. A stalled or unreachable mirror rules nothing out.
  */
 export const MIRROR_FRESHNESS_MARGIN_SEC = 30;
+/** A job still `requested` (checkout open, no hold) this long after creation is closed by the sweep as `ABANDONED`. */
+export const ABANDON_AFTER_SEC = 86_400;
 /** A failed worker is started again by the sweep, up to this many attempts in all... */
 export const WORKER_MAX_ATTEMPTS = 3;
 /** ...and no sooner than this many seconds after its last failure (and never after the job's deadline). */
@@ -141,7 +186,11 @@ export class JobService {
     this.bootedAt = d.now();
   }
 
-  async createJob(i: { agentId: string; brief: string; maxTipCents: number }): Promise<{ jobId: string; token: string; checkoutUrl: string }> {
+  /**
+   * `client` is the caller's address (the HTTP layer passes `req.ip`): at most `maxUnpaidPerClient` of its jobs may be
+   * `requested` at once. Only its SHA-256 is stored.
+   */
+  async createJob(i: { agentId: string; brief: string; maxTipCents: number; client?: string }): Promise<{ jobId: string; token: string; checkoutUrl: string }> {
     const agent = this.d.config.agents.find((a) => a.id === i.agentId);
     if (!agent) throw new JobError("UNKNOWN_AGENT", 404, `unknown agent ${i.agentId}`);
     const brief = typeof i.brief === "string" ? i.brief.trim() : "";
@@ -160,6 +209,11 @@ export class JobService {
       if (refusal) throw new JobError(refusal, 409, `the agent's operator cannot take a job now: ${refusal}`);
     }
 
+    // No await from here until the job is stored: the unpaid count sees every other creation.
+    const clientRef = i.client ? sha256(i.client).toString("hex") : undefined;
+    if (clientRef && this.d.store.countRequestedByClient(clientRef) >= this.d.config.maxUnpaidPerClient) {
+      throw new JobError("TOO_MANY_UNPAID", 429, `at most ${this.d.config.maxUnpaidPerClient} unpaid jobs per client; pay or wait for one to expire`);
+    }
     const id = `job_${this.d.randomBytes(8).toString("hex")}`;
     const token = this.d.randomBytes(32).toString("hex");
     const now = this.d.now();
@@ -174,6 +228,7 @@ export class JobService {
       state: "requested",
       tokenHash: sha256(token).toString("hex"),
       createdAt: now,
+      ...(clientRef ? { clientRef } : {}),
       history: [{ at: now, event: "created" }],
     };
     this.d.store.put(job);
@@ -272,6 +327,8 @@ export class JobService {
     if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
     if (j.failure !== undefined) out.failure = j.failure;
     if (j.disputed !== undefined) out.disputed = j.disputed;
+    if (j.capturedCents !== undefined) out.tipCents = Math.max(0, j.capturedCents - j.priceCents);
+    if (j.tip) out.tipSplit = { ...j.tip };
     if (j.deliverable && SHOWS_DELIVERABLE.has(j.state)) out.deliverable = { text: j.deliverable.text };
     if (j.stakeLock) out.stakeLock = { amountUsdc: j.stakeLock.amountUsdc, ...(j.stakeLock.tx ? { tx: j.stakeLock.tx } : {}) };
     if (this.d.stake && j.state === "covered" && j.cover) {
@@ -279,6 +336,91 @@ export class JobService {
       out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}), ...(repayTx ? { tx: repayTx } : {}) };
     }
     return out;
+  }
+
+  /** The public audit view of a job (`AuditJob`). */
+  auditView(jobId: string): AuditJob {
+    const j = this.load(jobId);
+    const txs: AuditJob["txs"] = {};
+    if (j.financeTx) txs.finance = j.financeTx;
+    if (j.stakeLock?.tx) txs.lock = j.stakeLock.tx;
+    if (j.stakeLock?.releaseTx) txs.release = j.stakeLock.releaseTx;
+    if (j.cover?.repayTx) txs.cover = j.cover.repayTx;
+    if (j.repayTx) txs.repay = j.repayTx;
+    if (j.tipTx) txs.tip = j.tipTx;
+    const out: AuditJob = {
+      id: j.id,
+      agentId: j.agentId,
+      state: j.state,
+      createdAt: j.createdAt,
+      history: j.history.map((e) => ({ event: e.event, at: e.at })),
+      priceCents: j.priceCents,
+      txs,
+    };
+    if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
+    if (j.tip) out.tipSplit = { ...j.tip };
+    if (j.paymentIntentId) out.holdHash = holdRef(j.paymentIntentId);
+    if (j.receivableId) out.receivableId = j.receivableId;
+    if (j.fundedUsdc !== undefined) out.fundedUsdc = j.fundedUsdc;
+    if (j.evaluation) out.evaluation = { verdict: j.evaluation.verdict, checks: j.evaluation.checks.map((c) => ({ name: c.name, ok: c.ok })) };
+    if (j.cover) {
+      const { owedUsdc, fromStake, fromReserve, lenderLoss, fromGuarantor } = j.cover;
+      out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}) };
+    }
+    if (j.failure !== undefined) out.failure = j.failure;
+    return out;
+  }
+
+  // --- admin operations (the HTTP layer gates them behind CARD_ADMIN_TOKEN) ---
+
+  /** Every job, or those in `state`, as full records without the token hash. */
+  adminJobs(state?: JobState): AdminJob[] {
+    return this.d.store.list(state ? { state } : {}).map(withoutTokenHash);
+  }
+
+  /** Job counts per state, the off-chain ledger and, in vault mode, each catalogue operator's vault position. */
+  async summary(): Promise<AdminSummary> {
+    const out: AdminSummary = { jobs: this.d.store.countByState(), ledger: this.d.reserve.balances() };
+    const stake = this.d.stake;
+    if (!stake) return out;
+    const byOperator = new Map<string, { operator: Address; agents: string[] }>();
+    for (const a of this.d.config.agents) {
+      const entry = byOperator.get(a.seller.toLowerCase()) ?? { operator: a.seller, agents: [] };
+      entry.agents.push(a.id);
+      byOperator.set(a.seller.toLowerCase(), entry);
+    }
+    const operators = await Promise.all(
+      [...byOperator.values()].map(async (o) => {
+        try {
+          const p = await stake.position(o.operator);
+          return { ...o, stakeUsdc: p.stake.toString(), freeUsdc: p.free.toString(), debtUsdc: p.debt.toString(), locks: p.locks };
+        } catch (err) {
+          return { ...o, error: errorMessage(err) };
+        }
+      }),
+    );
+    out.vault = { minLockUsdc: stake.minLock.toString(), operators };
+    return out;
+  }
+
+  /**
+   * Vault mode: an operator fixed the cause of a halted cover (`coverHalted`). Removes the halt and the revert count so
+   * the sweep covers again; `coverEarlier` stays, so a cover that landed late still resolves the job. Recorded as a
+   * `cover_halt_cleared` history entry and audit line. `BAD_STATE` when the job is not halted.
+   */
+  async clearCoverHalt(jobId: string): Promise<AdminJob> {
+    return this.serial(jobId, async () => {
+      const job = this.load(jobId);
+      const reason = job.coverHalted;
+      if (reason === undefined) throw new JobError("BAD_STATE", 409, `job ${jobId} has no halted cover`);
+      const at = this.d.now();
+      delete job.coverHalted;
+      delete job.coverReverts;
+      job.history.push({ at, event: "cover_halt_cleared", detail: `was: ${reason}` });
+      this.d.store.put(job);
+      this.d.audit?.({ type: "cover_halt_cleared", jobId, at, fields: { receivableId: job.receivableId, reason } });
+      return withoutTokenHash(job);
+    });
   }
 
   /** Constant-time comparison of `sha256(token)` with the stored hash. */
@@ -316,6 +458,7 @@ export class JobService {
 
   private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<void> {
     const job = this.d.store.get(jobId);
+    if (job?.state === "cancelled" && job.failure === "ABANDONED" && !job.paymentIntentId) return this.cancelLateHold(job, paymentIntentId);
     if (!job || job.state !== "requested") return;
     const agent = this.d.config.agents.find((a) => a.id === job.agentId);
     if (!agent) return this.refuse(job, paymentIntentId, ["holdFailed"], "UNKNOWN_AGENT");
@@ -372,6 +515,16 @@ export class JobService {
       .catch((err: unknown) => this.d.log?.("card job: financing after the webhook failed; the sweep retries", { jobId, error: errorMessage(err) }))
       .finally(() => this.background.delete(tracked));
     this.background.add(tracked);
+  }
+
+  /** A checkout completed after the sweep abandoned its job: the hold is cancelled so the card is not left held. */
+  private async cancelLateHold(job: Job, paymentIntentId: string): Promise<void> {
+    await this.d.stripe.cancel(paymentIntentId, `cancel:${job.id}`);
+    const at = this.d.now();
+    job.paymentIntentId = paymentIntentId;
+    job.history.push({ at, event: "late_hold_cancelled" });
+    this.d.store.put(job);
+    this.d.audit?.({ type: "late_hold_cancelled", jobId: job.id, at, fields: { paymentIntentId } });
   }
 
   /** Frees the customer's funds first: if the cancel fails the job stays requested and the redelivered event retries. */
@@ -1003,6 +1156,10 @@ export class JobService {
     const job = this.d.store.get(jobId);
     if (!job) return;
     switch (job.state) {
+      case "requested":
+        // Nobody paid within a day: the checkout is closed as abandoned (no hold exists, so nothing is cancelled).
+        if (this.d.now() > job.createdAt + ABANDON_AFTER_SEC) this.advance(job, "holdFailed", { failure: "ABANDONED" });
+        return;
       case "held": {
         if (this.d.now() <= job.deadline!) return this.retryFinance(job);
         // Still not financed at the deadline: give up. After an attempt the receivable is looked up (a funded one is

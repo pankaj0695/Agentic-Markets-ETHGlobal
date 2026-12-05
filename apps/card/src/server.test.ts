@@ -28,7 +28,14 @@ const BRIEF = "Summarise USDC payments on Hedera";
 const ORIGIN = "https://app.test";
 const SIG = "test-signature";
 
-function setup() {
+function setup(over: Partial<CardConfig> = {}) {
+  let ms = T0 * 1000;
+  const clock = {
+    now: () => ms,
+    advance: (seconds: number) => {
+      ms += seconds * 1000;
+    },
+  };
   const config: CardConfig = {
     port: 0,
     dbFile: ":memory:",
@@ -36,7 +43,11 @@ function setup() {
     publicUrl: ORIGIN,
     corsOrigins: [ORIGIN],
     reserveUsdc: "0",
+    createRatePerMin: 6,
+    maxUnpaidPerClient: 5,
+    trustProxy: false,
     agents: [agent, other],
+    ...over,
   };
   const store = new JobStore();
   const stripe = new FakeStripe();
@@ -55,8 +66,8 @@ function setup() {
     now: () => T0,
     randomBytes: (n) => Buffer.alloc(n, ++seq),
   });
-  const app = createCardApp({ service, stripe, config, log: () => {} });
-  return { app, service, stripe, worker, config, credit };
+  const app = createCardApp({ service, stripe, config, log: () => {}, now: clock.now });
+  return { app, service, stripe, worker, config, credit, store, clock };
 }
 type H = ReturnType<typeof setup>;
 
@@ -366,5 +377,161 @@ describe("unknown errors", () => {
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: "INTERNAL" });
     expect(res.text).not.toContain("sk_live");
+  });
+});
+
+describe("POST /jobs abuse limits", () => {
+  const body = { agentId: "research-bot", brief: BRIEF, maxTipCents: 600 };
+
+  it("answers 429 RATE_LIMITED with Retry-After once a client used its per-minute rate, and lets it in again later", async () => {
+    const h = setup({ maxUnpaidPerClient: 100 });
+    for (let i = 0; i < 6; i++) expect((await request(h.app).post("/jobs").send(body)).status).toBe(201);
+    const limited = await request(h.app).post("/jobs").send(body);
+    expect(limited.status).toBe(429);
+    expect(limited.body).toMatchObject({ error: "RATE_LIMITED" });
+    expect(limited.headers["retry-after"]).toBe("10");
+    h.clock.advance(10);
+    expect((await request(h.app).post("/jobs").send(body)).status).toBe(201);
+    expect(h.store.list()).toHaveLength(7);
+  });
+
+  it("follows CARD_CREATE_RATE_PER_MIN", async () => {
+    const h = setup({ createRatePerMin: 1 });
+    expect((await request(h.app).post("/jobs").send(body)).status).toBe(201);
+    const limited = await request(h.app).post("/jobs").send(body);
+    expect(limited.status).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("60");
+  });
+
+  it("answers 429 TOO_MANY_UNPAID for a client with too many jobs still requested", async () => {
+    const h = setup({ maxUnpaidPerClient: 2 });
+    for (let i = 0; i < 2; i++) expect((await request(h.app).post("/jobs").send(body)).status).toBe(201);
+    const refused = await request(h.app).post("/jobs").send(body);
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ error: "TOO_MANY_UNPAID" });
+  });
+
+  it("identifies the client by the forwarding proxy's address only with CARD_TRUST_PROXY", async () => {
+    const direct = setup({ createRatePerMin: 1 });
+    expect((await request(direct.app).post("/jobs").set("X-Forwarded-For", "203.0.113.1").send(body)).status).toBe(201);
+    expect((await request(direct.app).post("/jobs").set("X-Forwarded-For", "203.0.113.2").send(body)).status).toBe(429);
+
+    const proxied = setup({ createRatePerMin: 1, trustProxy: true });
+    expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "203.0.113.1").send(body)).status).toBe(201);
+    expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "203.0.113.2").send(body)).status).toBe(201);
+    expect((await request(proxied.app).post("/jobs").set("X-Forwarded-For", "203.0.113.1").send(body)).status).toBe(429);
+  });
+
+  it("with CARD_CREATE_KEYS requires one of the keys as a bearer token", async () => {
+    const keys = ["create-key-one-0123456789abcdef", "create-key-two-0123456789abcdef"];
+    const h = setup({ createKeys: keys });
+    for (const auth of [undefined, "Bearer wrong", `Bearer ${keys[0]}x`, `Basic ${keys[0]}`]) {
+      const r = request(h.app).post("/jobs");
+      if (auth) r.set("Authorization", auth);
+      const res = await r.send(body);
+      expect(res.status).toBe(401);
+      expect(res.body).toMatchObject({ error: "UNAUTHORIZED" });
+    }
+    expect((await request(h.app).post("/jobs").set(bearer(keys[1]!)).send(body)).status).toBe(201);
+    expect(h.store.list()).toHaveLength(1);
+  });
+});
+
+describe("GET /audit/jobs/:id", () => {
+  it("publishes the job's safe facts without auth, and 404 for an unknown job", async () => {
+    const h = setup();
+    const f = await financed(h);
+    const res = await request(h.app).get(`/audit/jobs/${f.jobId}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: f.jobId, state: "financed", priceCents: 2_000, holdHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), fundedUsdc: "8000000" });
+    expect(JSON.stringify(res.body)).not.toContain(BRIEF);
+    const unknown = await request(h.app).get("/audit/jobs/job_unknown");
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ error: "NOT_FOUND" });
+  });
+
+  it("is rate-limited per client at 60 a minute, in its own bucket", async () => {
+    const h = setup();
+    const c = await create(h);
+    for (let i = 0; i < 60; i++) expect((await request(h.app).get(`/audit/jobs/${c.jobId}`)).status).toBe(200);
+    const limited = await request(h.app).get(`/audit/jobs/${c.jobId}`);
+    expect(limited.status).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("1");
+    expect((await request(h.app).post("/jobs").send({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 })).status).toBe(201);
+  });
+});
+
+describe("/admin", () => {
+  const ADMIN = "admin-token-0123456789abcdef0123456789";
+
+  it("answers 404 on every admin route when CARD_ADMIN_TOKEN is not set", async () => {
+    const h = setup();
+    const c = await create(h);
+    for (const r of [
+      request(h.app).get("/admin/jobs").set(bearer(ADMIN)),
+      request(h.app).get("/admin/summary"),
+      request(h.app).post(`/admin/jobs/${c.jobId}/clear-cover-halt`).set(bearer(ADMIN)),
+      request(h.app).get("/admin"),
+    ]) {
+      const res = await r;
+      expect(res.status).toBe(404);
+      expect(res.body).toMatchObject({ error: "NOT_FOUND" });
+    }
+  });
+
+  it("needs the admin bearer token", async () => {
+    const h = setup({ adminToken: ADMIN });
+    for (const auth of [undefined, "Bearer wrong", `Bearer ${ADMIN}x`]) {
+      const r = request(h.app).get("/admin/summary");
+      if (auth) r.set("Authorization", auth);
+      const res = await r;
+      expect(res.status).toBe(401);
+      expect(res.body).toMatchObject({ error: "UNAUTHORIZED" });
+    }
+  });
+
+  it("lists full job records without the token hash, filtered by state, and refuses an unknown state", async () => {
+    const h = setup({ adminToken: ADMIN });
+    const f = await financed(h);
+    await create(h);
+    const all = await request(h.app).get("/admin/jobs").set(bearer(ADMIN));
+    expect(all.status).toBe(200);
+    expect(all.body).toHaveLength(2);
+    for (const j of all.body as Record<string, unknown>[]) expect(j).not.toHaveProperty("tokenHash");
+    const financedOnly = await request(h.app).get("/admin/jobs?state=financed").set(bearer(ADMIN));
+    expect(financedOnly.body.map((j: { id: string }) => j.id)).toEqual([f.jobId]);
+    expect(financedOnly.body[0]).toMatchObject({ brief: BRIEF, paymentIntentId: expect.stringMatching(/^pi_/) });
+    const bad = await request(h.app).get("/admin/jobs?state=nope").set(bearer(ADMIN));
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ error: "BAD_REQUEST" });
+  });
+
+  it("summarises job counts and the ledger", async () => {
+    const h = setup({ adminToken: ADMIN });
+    await financed(h);
+    const res = await request(h.app).get("/admin/summary").set(bearer(ADMIN));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ jobs: { financed: 1 }, ledger: { reserveUsdc: "50000000", stakes: { [seller]: "3000000" }, lenderBonus: {} } });
+  });
+
+  it("clear-cover-halt answers 409 BAD_STATE for a job that is not halted and 404 for an unknown one", async () => {
+    const h = setup({ adminToken: ADMIN });
+    const f = await financed(h);
+    const res = await request(h.app).post(`/admin/jobs/${f.jobId}/clear-cover-halt`).set(bearer(ADMIN));
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: "BAD_STATE" });
+    expect((await request(h.app).post("/admin/jobs/job_unknown/clear-cover-halt").set(bearer(ADMIN))).status).toBe(404);
+  });
+
+  it("clear-cover-halt clears a halted job and returns its record", async () => {
+    const h = setup({ adminToken: ADMIN });
+    const f = await financed(h);
+    h.store.put({ ...h.store.get(f.jobId)!, coverHalted: "ROUTER_FAILED", coverReverts: 3 });
+    const res = await request(h.app).post(`/admin/jobs/${f.jobId}/clear-cover-halt`).set(bearer(ADMIN));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: f.jobId });
+    expect(res.body).not.toHaveProperty("coverHalted");
+    expect(res.body).not.toHaveProperty("tokenHash");
+    expect(res.body.history.at(-1)).toMatchObject({ event: "cover_halt_cleared" });
   });
 });

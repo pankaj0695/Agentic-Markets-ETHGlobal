@@ -1,12 +1,15 @@
 /**
  * Card service HTTP API: the agent catalogue, hiring (`POST /jobs`), the customer's view and acceptance, the agent
- * operator's delivery and the Stripe webhook. Customers hold a per-job bearer token; operators hold their agent's
- * `operatorToken`. Request bodies, tokens and signatures are never logged.
+ * operator's delivery, the Stripe webhook, the public audit view and, with `CARD_ADMIN_TOKEN`, the admin API.
+ * Customers hold a per-job bearer token; operators hold their agent's `operatorToken`. Every token is compared in
+ * constant time over SHA-256 digests. Request bodies, tokens and signatures are never logged.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
+import type { JobState } from "@casheth/engine";
 import type { CardConfig } from "./config.js";
+import { TokenBucket } from "./ratelimit.js";
 import { JobError, type JobService } from "./service.js";
 import type { StripePort } from "./stripe.js";
 
@@ -15,11 +18,53 @@ export type CardAppDeps = {
   stripe: StripePort;
   config: CardConfig;
   log?: (line: string, fields?: Record<string, unknown>) => void;
+  /** The rate limiters' clock, in milliseconds (tests move it). */
+  now?: () => number;
 };
+
+/** The public audit view's own per-client rate. */
+export const AUDIT_RATE_PER_MIN = 60;
+
+const JOB_STATES: ReadonlySet<string> = new Set<JobState>([
+  "requested",
+  "held",
+  "financed",
+  "delivered",
+  "passed",
+  "accepted",
+  "captured",
+  "settled",
+  "failed",
+  "released",
+  "covered",
+  "cancelled",
+]);
 
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
 /** Constant-time equality over equal-length digests. */
 const safeEqual = (a: string, b: string): boolean => timingSafeEqual(sha256(a), sha256(b));
+/** Whether `token` is one of the secrets whose digests are `digests`: every digest is compared, no early exit. */
+function matchesAny(token: string, digests: Buffer[]): boolean {
+  const presented = sha256(token);
+  let ok = false;
+  for (const d of digests) ok = timingSafeEqual(presented, d) || ok;
+  return ok && token.length > 0;
+}
+
+/** The client address: the socket's, or with `CARD_TRUST_PROXY` the one the nearest proxy saw (`trust proxy` 1). */
+const clientOf = (req: Request): string => req.ip ?? req.socket.remoteAddress ?? "unknown";
+
+function rateLimit(bucket: TokenBucket): RequestHandler {
+  return (req, res, next) => {
+    const wait = bucket.take(clientOf(req));
+    if (wait === 0) {
+      next();
+      return;
+    }
+    res.set("Retry-After", String(wait));
+    res.status(429).json({ error: "RATE_LIMITED", message: `too many requests; retry in ${wait} s` });
+  };
+}
 
 const CreateJobBody = z.object({
   agentId: z.string().min(1),
@@ -31,6 +76,7 @@ const DeliverBody = z.object({ text: z.string().min(1) });
 
 class Unauthorized extends Error {}
 class BadRequest extends Error {}
+class NotFound extends Error {}
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body ?? {});
@@ -69,8 +115,14 @@ const wrap =
 export function createCardApp(d: CardAppDeps): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  if (d.config.trustProxy) app.set("trust proxy", 1);
   app.use(cors(d.config.corsOrigins));
   const log = d.log ?? (() => {});
+  const now = d.now ?? Date.now;
+  const createLimit = rateLimit(new TokenBucket(d.config.createRatePerMin, now));
+  const auditLimit = rateLimit(new TokenBucket(AUDIT_RATE_PER_MIN, now));
+  const createKeyDigests = d.config.createKeys?.map(sha256);
+  const adminDigest = d.config.adminToken ? sha256(d.config.adminToken) : undefined;
 
   // The webhook needs the exact bytes Stripe signed, so it is registered before the JSON parser.
   app.post(
@@ -120,13 +172,63 @@ export function createCardApp(d: CardAppDeps): express.Express {
     );
   });
 
+  // With CARD_CREATE_KEYS only key holders may hire; the rate limit runs first, so guessing keys is limited too.
+  const createAuth: RequestHandler = (req, _res, next) => {
+    if (createKeyDigests && !matchesAny(bearer(req), createKeyDigests)) throw new Unauthorized();
+    next();
+  };
+
   app.post(
     "/jobs",
+    createLimit,
+    createAuth,
     wrap(async (req, res) => {
       const body = parse(CreateJobBody, req.body);
-      res.status(201).json(await d.service.createJob(body));
+      res.status(201).json(await d.service.createJob({ ...body, client: clientOf(req) }));
     }),
   );
+
+  app.get(
+    "/audit/jobs/:id",
+    auditLimit,
+    wrap((req, res) => {
+      res.json(d.service.auditView(String(req.params.id)));
+    }),
+  );
+
+  if (adminDigest) {
+    app.use("/admin", (req, _res, next) => {
+      if (!matchesAny(bearer(req), [adminDigest])) throw new Unauthorized();
+      next();
+    });
+    app.get(
+      "/admin/jobs",
+      wrap((req, res) => {
+        const state = req.query.state;
+        if (state !== undefined && (typeof state !== "string" || !JOB_STATES.has(state))) throw new BadRequest(`state must be one of ${[...JOB_STATES].join(", ")}`);
+        res.json(d.service.adminJobs(state as JobState | undefined));
+      }),
+    );
+    app.get(
+      "/admin/summary",
+      wrap(async (_req, res) => {
+        res.json(await d.service.summary());
+      }),
+    );
+    app.post(
+      "/admin/jobs/:id/clear-cover-halt",
+      wrap(async (req, res) => {
+        const id = String(req.params.id);
+        const job = await d.service.clearCoverHalt(id);
+        log("card admin: cover halt cleared", { jobId: id });
+        res.json(job);
+      }),
+    );
+  }
+  // Without CARD_ADMIN_TOKEN the admin API does not exist; with it, an unknown admin route is not found either.
+  app.use("/admin", () => {
+    throw new NotFound();
+  });
 
   const customer: RequestHandler = (req, _res, next) => {
     const id = String(req.params.id);
@@ -181,6 +283,8 @@ export function createCardApp(d: CardAppDeps): express.Express {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof Unauthorized) {
       res.status(401).json({ error: "UNAUTHORIZED", message: "missing or invalid token" });
+    } else if (err instanceof NotFound) {
+      res.status(404).json({ error: "NOT_FOUND", message: "not found" });
     } else if (err instanceof BadRequest) {
       res.status(400).json({ error: "BAD_REQUEST", message: err.message });
     } else if (err instanceof JobError) {

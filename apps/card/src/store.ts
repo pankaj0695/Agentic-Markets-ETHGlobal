@@ -81,6 +81,8 @@ export type Job = {
   coverUnconfirmedAudited?: boolean;
   disputed?: boolean;
   failure?: string;
+  /** `sha256` of the client address that created the job (the address itself is not stored), for the unpaid-jobs limit. */
+  clientRef?: string;
   /** `count` is set on an `error` entry that repeated: consecutive errors of one stage are kept as one entry (latest message). */
   history: { at: number; event: string; detail?: string; count?: number }[];
 };
@@ -121,6 +123,12 @@ export class JobStore {
   countByState(): Partial<Record<JobState, number>> {
     const rows = this.db.sql.prepare("SELECT state, COUNT(*) AS n FROM jobs GROUP BY state ORDER BY state").all() as { state: JobState; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.state, Number(r.n)]));
+  }
+
+  /** Jobs of one client (by `clientRef`) still `requested`: created, not paid. */
+  countRequestedByClient(clientRef: string): number {
+    const row = this.db.sql.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'requested' AND json_extract(data, '$.clientRef') = ?").get(clientRef) as { n: number };
+    return Number(row.n);
   }
 
   byPaymentIntent(id: string): Job | undefined {

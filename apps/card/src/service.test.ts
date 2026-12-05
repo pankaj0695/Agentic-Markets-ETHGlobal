@@ -47,6 +47,9 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
     publicUrl: "https://app.test",
     corsOrigins: [],
     reserveUsdc: "0",
+    createRatePerMin: 6,
+    maxUnpaidPerClient: 5,
+    trustProxy: false,
     agents: [agent, bigAgent],
   };
   const store = new JobStore();
@@ -1346,6 +1349,8 @@ describe("hold lost, sweep and view", () => {
 
     const settled = h.service.view(jobId);
     expect(settled).toMatchObject({ id: jobId, agentId: "research-bot", state: "settled", priceCents: 2_000, maxTipCents: 600, capturedCents: 2_600, rating: 5 });
+    expect(settled.tipCents).toBe(600);
+    expect(settled.tipSplit).toEqual({ operator: 480, lenders: 60, reserve: 60 });
     expect(settled.deliverable).toEqual({ text: GOOD });
     const j = job(h, jobId);
     const json = JSON.stringify(settled);
@@ -1357,6 +1362,183 @@ describe("hold lost, sweep and view", () => {
     const failed = await hire(h2);
     await h2.service.deliver(failed.jobId, BAD);
     expect(h2.service.view(failed.jobId).deliverable).toBeUndefined();
+  });
+});
+
+describe("access, abuse limits and the abandoned-job sweep", () => {
+  const create = (h: H, client?: string) => h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600, ...(client ? { client } : {}) });
+
+  it("refuses a client's sixth unpaid job with TOO_MANY_UNPAID (429), counting only jobs still requested, and stores only a hash of the client", async () => {
+    const h = setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push((await create(h, "203.0.113.7")).jobId);
+    await expectJobError(create(h, "203.0.113.7"), "TOO_MANY_UNPAID", 429);
+    expect(h.store.list()).toHaveLength(5);
+    await create(h, "198.51.100.1"); // another client
+    await create(h); // no client (a direct call): not limited
+
+    const j = job(h, ids[0]!);
+    expect(j.clientRef).toBe(sha256("203.0.113.7"));
+    expect(JSON.stringify(h.store.list())).not.toContain("203.0.113.7");
+
+    const placed = h.stripe.placeHold(ids[0]!, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    await h.service.onCardEvent(placed);
+    await h.service.idle();
+    await create(h, "203.0.113.7"); // one of the five was paid
+  });
+
+  it("the sweep closes a job still requested more than 24 hours after creation as ABANDONED, without calling Stripe", async () => {
+    const h = setup();
+    const { jobId } = await create(h);
+    const cancel = vi.spyOn(h.stripe, "cancel");
+    h.clock.advance(DAY);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("requested");
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "ABANDONED" });
+    expect(events(h, jobId)).toEqual(["created", "holdFailed"]);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(h.audits.map((a) => a.type)).toEqual(["holdFailed"]);
+  });
+
+  it("a hold placed after its job was abandoned is cancelled at once, so the card is not left held", async () => {
+    const h = setup();
+    const { jobId } = await create(h);
+    h.clock.advance(DAY + 1);
+    await h.service.sweep();
+    const placed = h.stripe.placeHold(jobId, { amountCents: 2_600, captureBefore: T0 + 8 * DAY, fingerprint: "fp" });
+    if (placed.type !== "hold_placed") throw new Error("expected hold_placed");
+    await h.service.onCardEvent(placed);
+    await h.service.idle();
+    expect(h.stripe.holds.get(placed.paymentIntentId)!.status).toBe("canceled");
+    expect(job(h, jobId)).toMatchObject({ state: "cancelled", failure: "ABANDONED", paymentIntentId: placed.paymentIntentId });
+    expect(events(h, jobId)).toEqual(["created", "holdFailed", "late_hold_cancelled"]);
+    expect(h.store.seenEvent(placed.id)).toBe(true);
+    expect(h.credit.calls).toEqual([]);
+  });
+});
+
+describe("the customer's tip, the public audit view and the admin operations", () => {
+  it("the customer's view shows the tip charged once captured, and its split once settled", async () => {
+    const h = setup();
+    vi.spyOn(h.credit, "repay").mockRejectedValueOnce(new Error("relay 502"));
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 4);
+    expect(h.service.view(jobId)).toMatchObject({ state: "captured", capturedCents: 2_300, tipCents: 300 });
+    expect(h.service.view(jobId).tipSplit).toBeUndefined();
+    await h.service.sweep();
+    expect(h.service.view(jobId)).toMatchObject({ state: "settled", tipCents: 300, tipSplit: { operator: 240, lenders: 30, reserve: 30 } });
+    expect(h.service.view((await hire(h, { fingerprint: "fp_2" })).jobId).tipCents).toBeUndefined();
+  });
+
+  it("auditView publishes only the safe facts of a settled job", async () => {
+    const h = setup();
+    const { jobId, token, pi } = await hire(h);
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 5);
+    const j = job(h, jobId);
+    const a = h.service.auditView(jobId);
+    expect(a).toEqual({
+      id: jobId,
+      agentId: "research-bot",
+      state: "settled",
+      createdAt: T0,
+      history: j.history.map((e) => ({ event: e.event, at: e.at })),
+      priceCents: 2_000,
+      capturedCents: 2_600,
+      tipSplit: { operator: 480, lenders: 60, reserve: 60 },
+      holdHash: keccak256(toHex(pi)),
+      receivableId: j.receivableId,
+      fundedUsdc: "8000000",
+      txs: { finance: j.financeTx, repay: j.repayTx, tip: j.tipTx },
+      evaluation: { verdict: "pass", checks: j.evaluation!.checks.map((c) => ({ name: c.name, ok: c.ok })) },
+    });
+    const json = JSON.stringify(a);
+    for (const secret of [token, j.tokenHash, pi, "fp_card_1", BRIEF, GOOD, agent.operatorToken, seller]) expect(json).not.toContain(secret);
+    expect(json).not.toContain("detail");
+    expect(() => h.service.auditView("job_unknown")).toThrow(JobError);
+  });
+
+  it("auditView shows the cover split and every transaction of a vault-covered job, and the failure", async () => {
+    const h = setup({ vault: {} });
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const j = job(h, jobId);
+    const a = h.service.auditView(jobId);
+    expect(a).toMatchObject({
+      state: "covered",
+      failure: "EVALUATION_FAILED",
+      cover: { owedUsdc: "8000000", fromStake: "8000000", fromReserve: "0", lenderLoss: "0" },
+      txs: { finance: j.financeTx, lock: j.stakeLock!.tx, cover: j.cover!.repayTx },
+      evaluation: { verdict: "fail" },
+    });
+    expect(a.capturedCents).toBeUndefined();
+  });
+
+  it("adminJobs lists full records without the token hash, optionally by state", async () => {
+    const h = setup();
+    const a = await hire(h);
+    await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    const all = h.service.adminJobs();
+    expect(all).toHaveLength(2);
+    for (const j of all) expect(j).not.toHaveProperty("tokenHash");
+    expect(h.service.adminJobs("financed").map((j) => j.id)).toEqual([a.jobId]);
+    expect(h.service.adminJobs("financed")[0]).toMatchObject({ paymentIntentId: a.pi, cardFingerprint: "fp_card_1", brief: BRIEF });
+  });
+
+  it("summary counts jobs per state and reports the ledger; in vault mode also each operator's vault position", async () => {
+    const h = setup();
+    await hire(h);
+    await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    expect(await h.service.summary()).toEqual({
+      jobs: { financed: 1, requested: 1 },
+      ledger: { reserveUsdc: "50000000", stakes: { [seller]: "3000000" }, lenderBonus: {} },
+    });
+
+    const v = setup({ vault: {} });
+    await hire(v);
+    const s = await v.service.summary();
+    expect(s.vault).toEqual({
+      minLockUsdc: "1000000",
+      operators: [
+        { operator: seller, agents: ["research-bot"], stakeUsdc: "10000000", freeUsdc: "2000000", debtUsdc: "0", locks: 1 },
+        { operator: bigSeller, agents: ["big-bot"], stakeUsdc: "0", freeUsdc: "0", debtUsdc: "0", locks: 0 },
+      ],
+    });
+    v.stake.errors.position = 1;
+    expect((await v.service.summary()).vault!.operators[0]).toEqual({ operator: seller, agents: ["research-bot"], error: "position: vault unavailable" });
+  });
+
+  it("clearCoverHalt removes the halt and the revert count, keeps the earlier covers, and is recorded; the sweep then covers again", async () => {
+    const h = setup({ vault: { stake: 3_000_000n } });
+    h.stake.revertCover = 3;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    await h.service.sweep();
+    await h.service.sweep();
+    const earlier = [{ txHash: keccak256(toHex("earlier")), expiredAt: T0 - 600 }];
+    h.store.put({ ...job(h, jobId), coverEarlier: earlier });
+    expect(job(h, jobId)).toMatchObject({ coverHalted: "ROUTER_FAILED", coverReverts: 3 });
+
+    const cleared = await h.service.clearCoverHalt(jobId);
+    expect(cleared).not.toHaveProperty("tokenHash");
+    const j = job(h, jobId);
+    expect(j.coverHalted).toBeUndefined();
+    expect(j.coverReverts).toBeUndefined();
+    expect(j.coverEarlier).toEqual(earlier);
+    expect(j.history.at(-1)).toMatchObject({ event: "cover_halt_cleared", detail: "was: ROUTER_FAILED" });
+    expect(h.audits.filter((a) => a.type === "cover_halt_cleared")).toEqual([
+      { type: "cover_halt_cleared", jobId, at: T0, fields: { receivableId: j.receivableId, reason: "ROUTER_FAILED" } },
+    ]);
+
+    h.clock.advance(MIRROR_FRESHNESS_MARGIN_SEC + 700); // the earlier cover is ruled out by a fresh mirror
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("covered");
+
+    await expectJobError(h.service.clearCoverHalt(jobId), "BAD_STATE", 409);
+    await expectJobError(h.service.clearCoverHalt("job_unknown"), "NOT_FOUND", 404);
   });
 });
 

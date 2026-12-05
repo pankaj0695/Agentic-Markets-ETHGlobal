@@ -32,6 +32,10 @@ export type PublicJob = {
   capturedCents?: number;
   failure?: string;
   disputed?: boolean;
+  /** The tip charged, in cents: present once the hold is captured. */
+  tipCents?: number;
+  /** How the tip was split, in cents: present once the job is settled. */
+  tipSplit?: { operator: number; lenders: number; reserve: number };
   history: { event: string; at: number }[];
   /** Present only from `passed` onwards, once there is work to show. */
   deliverable?: { text: string };
