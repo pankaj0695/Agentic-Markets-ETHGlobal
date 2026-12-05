@@ -14,11 +14,13 @@ import { HederaResponseCodes } from "../hedera/HederaResponseCodes.sol";
 /// @notice Evaluator-quorum verdicts on card-backed jobs (Pass / Fail), each open to one bonded dispute within
 ///         `DISPUTE_WINDOW`, decided by an arbiter quorum. Evaluators sign an EIP-712 `Verdict` and arbiters a
 ///         `Ruling` (domain `CardVerdicts` / `1`); anyone may submit either. An overturned verdict returns the
-///         bond to the challenger; an upheld one sends it to `TREASURY`; a dispute the arbiters leave unruled for
-///         `RULING_TIMEOUT` expires, the verdict stands and the bond goes back to the challenger.
-/// @dev No owner and no admin: every parameter is immutable. USDC leaves only as a dispute bond, to its challenger
-///      or to `TREASURY`, exactly once per dispute. A receivable gets one verdict and at most one dispute, so a
-///      ruling signature (bound to the id and outcome) cannot be replayed.
+///         bond to the challenger; an upheld one forfeits it to `TREASURY`; a dispute the arbiters leave unruled
+///         for `RULING_TIMEOUT` expires, the verdict stands and the bond goes back to the challenger.
+/// @dev No owner and no admin: every parameter is immutable. Bonds are pulled, never pushed: a ruling or an expiry
+///      only credits `claimable` (the challenger, or `TREASURY`), and `claim` pays a recipient its whole credit,
+///      so a recipient that cannot receive USDC (not associated) can never block a ruling. The contract's USDC
+///      balance equals the open bonds plus the unclaimed credits. A receivable gets one verdict and at most one
+///      dispute, so a ruling signature (bound to the id and outcome) cannot be replayed.
 contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
@@ -80,12 +82,18 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     /// @notice Receives the bonds of upheld verdicts.
     address public immutable TREASURY;
 
+    /// @notice Bonds credited to each recipient by rulings and expiries and not yet claimed.
+    mapping(address => uint256) public claimable;
+
     mapping(bytes32 => Record) private _records;
 
     event VerdictSubmitted(bytes32 indexed id, uint8 outcome, uint8 reason, bytes32 specHash, bytes32 deliverableHash);
     event Disputed(bytes32 indexed id, address indexed challenger);
     event Resolved(bytes32 indexed id, uint8 outcome, bool overturned);
     event DisputeExpired(bytes32 indexed id);
+    /// @notice The bond of the dispute on `id` was credited to `recipient`.
+    event BondCredited(bytes32 indexed id, address indexed recipient, uint256 amount);
+    event BondClaimed(address indexed recipient, uint256 amount);
 
     error ZERO_ADDRESS();
     error ZERO_AMOUNT();
@@ -104,6 +112,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     error ALREADY_SETTLED();
     error NO_OPEN_DISPUTE();
     error TOO_EARLY();
+    error NOTHING_TO_CLAIM();
 
     /// @param evaluators_ The evaluator set whose quorum signs verdicts.
     /// @param arbiters_ The arbiter set whose quorum signs rulings.
@@ -112,7 +121,7 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     /// @param disputeWindow_ Seconds a verdict may be disputed, 60 to 7 days.
     /// @param rulingTimeout_ Seconds the arbiters have to rule, 1 hour to 30 days.
     /// @param disputeBond_ USDC base units a challenger posts, non-zero.
-    /// @param treasury_ Receives forfeited bonds, non-zero (and associated with USDC).
+    /// @param treasury_ Is credited forfeited bonds, non-zero (it must be associated with USDC to `claim` them).
     constructor(
         SignerSet evaluators_,
         SignerSet arbiters_,
@@ -192,8 +201,8 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
     }
 
     /// @notice Decides the open dispute on `id` with an arbiter quorum's ruling `outcome`. A ruling that differs
-    ///         from the verdict overturns it and returns the bond to the challenger; one that agrees sends the
-    ///         bond to `TREASURY`. Anyone may submit, also after `RULING_TIMEOUT` until the dispute is expired.
+    ///         from the verdict overturns it and credits the bond to the challenger; one that agrees credits it to
+    ///         `TREASURY`. Anyone may submit, also after `RULING_TIMEOUT` until the dispute is expired.
     function resolve(bytes32 id, uint8 outcome, bytes[] calldata sigs) external nonReentrant {
         Record storage r = _records[id];
         _requireOpenDispute(r);
@@ -204,11 +213,11 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
         if (overturned) r.outcome = outcome;
         r.resolved = true;
         emit Resolved(id, outcome, overturned);
-        USDC.safeTransfer(overturned ? r.challenger : TREASURY, DISPUTE_BOND);
+        _credit(id, overturned ? r.challenger : TREASURY);
     }
 
     /// @notice Ends a dispute the arbiters left unruled for more than `RULING_TIMEOUT`: the verdict stands and the
-    ///         bond returns to the challenger. Anyone may call.
+    ///         bond is credited back to the challenger. Anyone may call.
     function expireDispute(bytes32 id) external nonReentrant {
         Record storage r = _records[id];
         _requireOpenDispute(r);
@@ -218,7 +227,16 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
 
         r.resolved = true;
         emit DisputeExpired(id);
-        USDC.safeTransfer(r.challenger, DISPUTE_BOND);
+        _credit(id, r.challenger);
+    }
+
+    /// @notice Pays `recipient` its whole credited bond balance. Anyone may call; the USDC goes to `recipient`.
+    function claim(address recipient) external nonReentrant {
+        uint256 amount = claimable[recipient];
+        if (amount == 0) revert NOTHING_TO_CLAIM();
+        claimable[recipient] = 0;
+        emit BondClaimed(recipient, amount);
+        USDC.safeTransfer(recipient, amount);
     }
 
     // ------------------------------------------------------------------ views
@@ -275,6 +293,11 @@ contract VerdictRegistry is EIP712, ReentrancyGuardTransient {
 
     function _checkOutcome(uint8 outcome) private pure {
         if (outcome != PASS && outcome != FAIL) revert BAD_OUTCOME();
+    }
+
+    function _credit(bytes32 id, address recipient) private {
+        claimable[recipient] += DISPUTE_BOND;
+        emit BondCredited(id, recipient, DISPUTE_BOND);
     }
 
     function _requireOpenDispute(Record storage r) private view {

@@ -515,9 +515,17 @@ contract VerdictRegistryTest is CardSigners {
 
         vm.expectEmit(address(verdicts));
         emit VerdictRegistry.Resolved(id, PASS, true);
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.BondCredited(id, challenger, BOND);
         vm.prank(stranger);
         verdicts.resolve(id, PASS, sigs);
 
+        // The bond is credited, not pushed: it stays in the contract until claimed.
+        assertEq(verdicts.claimable(challenger), BOND);
+        assertEq(verdicts.claimable(treasury), 0);
+        assertEq(usdc.balanceOf(address(verdicts)), BOND);
+        assertEq(usdc.balanceOf(challenger), 9 * BOND);
+        verdicts.claim(challenger);
         assertEq(usdc.balanceOf(challenger), 10 * BOND);
         assertEq(usdc.balanceOf(treasury), 0);
         assertEq(usdc.balanceOf(address(verdicts)), 0);
@@ -537,8 +545,13 @@ contract VerdictRegistryTest is CardSigners {
         _dispute();
         vm.expectEmit(address(verdicts));
         emit VerdictRegistry.Resolved(id, PASS, false);
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.BondCredited(id, treasury, BOND);
         verdicts.resolve(id, PASS, _ruling(PASS));
 
+        assertEq(verdicts.claimable(treasury), BOND);
+        assertEq(verdicts.claimable(challenger), 0);
+        verdicts.claim(treasury);
         assertEq(usdc.balanceOf(challenger), 9 * BOND);
         assertEq(usdc.balanceOf(treasury), BOND);
         assertEq(usdc.balanceOf(address(verdicts)), 0);
@@ -627,9 +640,13 @@ contract VerdictRegistryTest is CardSigners {
         vm.warp(disputedAt + TIMEOUT + 1);
         vm.expectEmit(address(verdicts));
         emit VerdictRegistry.DisputeExpired(id);
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.BondCredited(id, challenger, BOND);
         vm.prank(stranger);
         verdicts.expireDispute(id);
 
+        assertEq(verdicts.claimable(challenger), BOND);
+        verdicts.claim(challenger);
         assertEq(usdc.balanceOf(challenger), 10 * BOND);
         assertEq(usdc.balanceOf(address(verdicts)), 0);
         assertEq(usdc.balanceOf(treasury), 0);
@@ -675,9 +692,111 @@ contract VerdictRegistryTest is CardSigners {
             verdicts.resolve(id, ruling, _ruling(ruling));
         }
         bool challengerWins = expire || ruling != outcome;
+        assertEq(verdicts.claimable(challenger), challengerWins ? BOND : 0);
+        assertEq(verdicts.claimable(treasury), challengerWins ? 0 : BOND);
+        assertEq(usdc.balanceOf(address(verdicts)), BOND, "credited, not pushed");
+        verdicts.claim(challengerWins ? challenger : treasury);
         assertEq(usdc.balanceOf(address(verdicts)), 0);
         assertEq(usdc.balanceOf(challenger), challengerWins ? 10 * BOND : 9 * BOND);
         assertEq(usdc.balanceOf(treasury), challengerWins ? 0 : BOND);
         assertEq(verdicts.finalOutcome(id), expire ? outcome : ruling);
+    }
+
+    // ------------------------------------------------------------------ claim (bonds are pulled, never pushed)
+
+    function test_claim_paysWholeCreditToRecipient_anyoneMayCall() public {
+        _submit(FAIL);
+        _dispute();
+        verdicts.resolve(id, PASS, _ruling(PASS));
+
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.BondClaimed(challenger, BOND);
+        vm.prank(stranger);
+        verdicts.claim(challenger);
+        assertEq(usdc.balanceOf(challenger), 10 * BOND, "paid to the recipient, not the caller");
+        assertEq(usdc.balanceOf(stranger), 0);
+        assertEq(verdicts.claimable(challenger), 0);
+
+        vm.expectRevert(VerdictRegistry.NOTHING_TO_CLAIM.selector);
+        verdicts.claim(challenger);
+    }
+
+    function test_claim_revertsNothingToClaim() public {
+        vm.expectRevert(VerdictRegistry.NOTHING_TO_CLAIM.selector);
+        verdicts.claim(treasury);
+        vm.expectRevert(VerdictRegistry.NOTHING_TO_CLAIM.selector);
+        verdicts.claim(address(0));
+    }
+
+    function test_claim_creditsAccumulateAcrossDisputes() public {
+        bytes32 id2 = keccak256("receivable-2");
+        _receivable(id2, IReceivableRegistry.State.Financed);
+        _submit(PASS);
+        VerdictRegistry.Verdict memory v2 = _verdict(PASS);
+        v2.id = id2;
+        verdicts.submit(v2, _evalSigs(v2));
+        _dispute();
+        vm.prank(challenger);
+        verdicts.dispute(id2);
+
+        verdicts.resolve(id, PASS, _ruling(PASS));
+        verdicts.resolve(id2, PASS, _sigs(verdicts.hashRuling(id2, PASS), _first(_arb(), 2)));
+        assertEq(verdicts.claimable(treasury), 2 * BOND);
+
+        vm.expectEmit(address(verdicts));
+        emit VerdictRegistry.BondClaimed(treasury, 2 * BOND);
+        verdicts.claim(treasury);
+        assertEq(usdc.balanceOf(treasury), 2 * BOND);
+        assertEq(usdc.balanceOf(address(verdicts)), 0);
+    }
+
+    /// @dev Spec 6.3: a recipient that cannot receive USDC (not associated) never blocks a ruling or an expiry;
+    ///      only its own claim fails until it associates.
+    function test_unassociatedRecipient_neverBlocksRulings() public {
+        address coldTreasury = makeAddr("coldTreasury");
+        verdicts = new VerdictRegistry(
+            evaluators,
+            arbiters,
+            IReceivableRegistry(address(registry)),
+            IERC20(address(usdc)),
+            WINDOW,
+            TIMEOUT,
+            BOND,
+            coldTreasury
+        );
+        vm.prank(challenger);
+        usdc.approve(address(verdicts), 10 * BOND);
+        _submit(PASS);
+        _dispute();
+        verdicts.resolve(id, PASS, _ruling(PASS));
+        assertEq(verdicts.finalOutcome(id), PASS, "upheld although the treasury cannot receive USDC");
+        assertEq(verdicts.claimable(coldTreasury), BOND);
+
+        vm.expectRevert(abi.encodeWithSelector(MockHtsUsdc.TokenNotAssociatedToAccount.selector, coldTreasury));
+        verdicts.claim(coldTreasury);
+        assertEq(verdicts.claimable(coldTreasury), BOND, "credit kept after a failed claim");
+
+        vm.prank(coldTreasury);
+        usdc.associate();
+        verdicts.claim(coldTreasury);
+        assertEq(usdc.balanceOf(coldTreasury), BOND);
+    }
+
+    function test_dissociatedChallenger_neverBlocksOverturnOrExpiry() public {
+        address cold = makeAddr("coldChallenger");
+        vm.prank(cold);
+        usdc.associate();
+        usdc.mint(cold, 2 * BOND);
+        vm.prank(cold);
+        usdc.approve(address(verdicts), 2 * BOND);
+        _submit(FAIL);
+        vm.prank(cold);
+        verdicts.dispute(id);
+        // The challenger dissociates while the dispute is open: it can no longer receive USDC.
+        vm.prank(cold);
+        usdc.dissociate();
+        verdicts.resolve(id, PASS, _ruling(PASS));
+        assertEq(verdicts.finalOutcome(id), PASS, "overturned although the challenger cannot receive USDC");
+        assertEq(verdicts.claimable(cold), BOND);
     }
 }
