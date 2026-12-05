@@ -10507,6 +10507,19 @@ export const SettlementVaultAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_CAPTURE_SKEW",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "REGISTRY",
     "inputs": [],
     "outputs": [
@@ -12223,12 +12236,18 @@ export const StakeVaultV2Abi = [
         "internalType": "address"
       },
       {
+        "name": "minAmount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
         "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
       }
     ],
-    "outputs": [],
     "stateMutability": "nonpayable"
   },
   {
