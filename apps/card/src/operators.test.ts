@@ -100,6 +100,29 @@ describe("OperatorRegistry", () => {
     expect(later.get("acme")).toMatchObject({ usable: false, unusableReason: expect.stringMatching(new RegExp(`${B}.*${A}`)) });
   });
 
+  it("refuses a new operator id whose seller address is an existing operator's, saying to keep the existing id (moving from CARD_SELLER)", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db).load([{ id: "default", name: "Default operator", seller: "SELLER" }], { default: { address: A } });
+    const later = new OperatorRegistry(db);
+    expect(() => later.load([acme], { acme: { address: A } })).toThrow(/operator acme.*SELLER.*0x1111.*already operator default.*keep the id "default"/);
+    expect(later.list().map((o) => o.id)).toEqual(["default"]); // nothing was written
+    later.load([{ ...acme, id: "default" }], { default: { address: A } }); // keeping the id works
+    expect(later.get("default")).toMatchObject({ name: "Acme", usable: true, hasToken: true });
+  });
+
+  it("refuses two configured operators whose distinct identities resolve to one address (the same key under two prefixes)", () => {
+    const { reg } = registry();
+    expect(() => reg.load([acme, beta], { acme: { address: A }, beta: { address: A } })).toThrow(/operator beta.*SELLER_B.*already operator acme/);
+  });
+
+  it("a recheck that resolves to another operator's address fails that operator instead of stopping the sweep", () => {
+    const { reg } = registry();
+    reg.load([acme, beta], { acme: { address: A }, beta: { unreadable: "relay 502" } });
+    reg.recheck([acme, beta], { beta: { address: A } });
+    expect(reg.get("beta")).toMatchObject({ usable: false, unusableReason: expect.stringMatching(/already operator acme/) });
+    expect(reg.get("beta")).not.toHaveProperty("seller");
+  });
+
   it("records the seller once it resolves after a start where it did not", () => {
     const db = CardDb.open();
     new OperatorRegistry(db).load([beta], { beta: { error: "SELLER_B_KEY is not set" } });

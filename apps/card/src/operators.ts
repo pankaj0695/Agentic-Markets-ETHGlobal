@@ -92,16 +92,18 @@ export class OperatorRegistry {
       for (const op of operators) {
         const tokenHash = op.token ? sha256(op.token).toString("hex") : null;
         const row = this.row(op.id);
+        const check = Object.hasOwn(checks, op.id) ? checks[op.id] : undefined;
+        const resolved = check && "address" in check ? check.address : undefined;
+        const twin = resolved ? this.ownerOf(resolved, op.id) : undefined;
+        if (twin) throw new Error(this.twinMessage(op, resolved!, twin));
         if (!row) {
-          const check = checks[op.id];
-          const resolved = check && "address" in check ? check.address : undefined;
           this.db.sql
             .prepare("INSERT INTO operators (id, name, seller_address, identity_prefix, status, token_hash, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)")
             .run(op.id, op.name, resolved ?? null, op.seller, tokenHash, this.now());
         } else {
           this.db.sql.prepare("UPDATE operators SET name = ?, token_hash = ? WHERE id = ?").run(op.name, tokenHash, op.id);
         }
-        this.apply(op, Object.hasOwn(checks, op.id) ? checks[op.id] : undefined, row);
+        this.apply(op, check, row);
       }
     });
     const configured = new Set(operators.map((o) => o.id));
@@ -130,11 +132,25 @@ export class OperatorRegistry {
     if (!check) return void set("not checked");
     if ("error" in check) return void set(check.error);
     if ("unreadable" in check) return void set(check.unreadable, true);
+    const twin = this.ownerOf(check.address, op.id);
+    if (twin) return void set(this.twinMessage(op, check.address, twin));
     if (row && row.identity_prefix !== op.seller) return void set(`identity ${op.seller} is configured, but the operator was recorded with identity ${row.identity_prefix}`);
     if (row?.seller_address && !sameAddress(row.seller_address, check.address)) {
       return void set(`identity ${op.seller} resolves to ${check.address}, but the operator's recorded seller is ${row.seller_address}`);
     }
     if (row && !row.seller_address) this.db.sql.prepare("UPDATE operators SET seller_address = ? WHERE id = ?").run(check.address, op.id);
+  }
+
+  /** Another operator (not `id`) whose recorded seller is `address`: one seller address is one stake, so one operator. */
+  private ownerOf(address: Address, id: string): Row | undefined {
+    return this.rows().find((r) => r.id !== id && r.seller_address !== null && sameAddress(r.seller_address, address));
+  }
+
+  private twinMessage(op: OperatorConfig, address: Address, twin: Row): string {
+    return (
+      `CARD_OPERATORS: operator ${op.id} (identity ${op.seller}) resolves to seller ${address}, which is already operator ${twin.id}'s; ` +
+      `keep the id "${twin.id}" for that seller (moving from CARD_SELLER to CARD_OPERATORS, keep the id "default")`
+    );
   }
 
   get(id: string): OperatorView | undefined {
