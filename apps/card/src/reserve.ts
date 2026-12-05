@@ -19,6 +19,12 @@ function nonNegative(usdc: bigint, what: string): bigint {
   return usdc;
 }
 
+/**
+ * The entry of a per-memo operation (never a `stake` entry). `kind <> 'stake'` lets SQLite use the partial unique
+ * index `ledger_entries_once` instead of scanning the ledger; that index allows one row, so no ordering is needed.
+ */
+export const LEDGER_APPLIED_SQL = "SELECT at, kind, memo, amounts FROM ledger_entries WHERE kind = ? AND memo = ? AND kind <> 'stake'";
+
 export class ReserveLedger {
   readonly db: CardDb;
   private readonly now: () => number;
@@ -118,7 +124,7 @@ export class ReserveLedger {
 
   /** Memos are keyed per kind, so the same memo under two kinds is two separate operations. */
   private applied(kind: string, memo: string): LedgerEntry | undefined {
-    const row = this.db.sql.prepare("SELECT at, kind, memo, amounts FROM ledger_entries WHERE kind = ? AND memo = ? ORDER BY seq LIMIT 1").get(kind, memo) as
+    const row = this.db.sql.prepare(LEDGER_APPLIED_SQL).get(kind, memo) as
       | { at: number; kind: string; memo: string; amounts: string }
       | undefined;
     return row && { at: Number(row.at), kind: row.kind, memo: row.memo, amounts: JSON.parse(row.amounts) as Record<string, string> };

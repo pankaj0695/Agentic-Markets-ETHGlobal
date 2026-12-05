@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { CardDb, CardDbError, SCHEMA_VERSION } from "./db.js";
-import { ReserveLedger } from "./reserve.js";
+import { LEDGER_APPLIED_SQL, ReserveLedger } from "./reserve.js";
 import { JobStore } from "./store.js";
 
 const fixture = (name: string) => fileURLToPath(new URL(`./test/fixtures/${name}`, import.meta.url));
@@ -52,6 +52,12 @@ describe("CardDb", () => {
       (db.sql.prepare(`EXPLAIN QUERY PLAN ${q}`).all(...args) as { detail: string }[]).map((r) => r.detail).join("; ");
     expect(plan("SELECT data FROM jobs WHERE payment_intent = ?", "pi_1")).toMatch(/USING INDEX/);
     expect(plan("SELECT data FROM jobs WHERE card_fingerprint = ? AND state IN ('held', 'financed')", "fp")).toMatch(/USING INDEX jobs_fingerprint_state/);
+  });
+
+  it("serves the ledger's per-memo lookup from the idempotency index, not a scan", () => {
+    const db = CardDb.open();
+    const plan = (db.sql.prepare(`EXPLAIN QUERY PLAN ${LEDGER_APPLIED_SQL}`).all("cover", "cover:job_1") as { detail: string }[]).map((r) => r.detail).join("; ");
+    expect(plan).toMatch(/USING INDEX ledger_entries_once/);
   });
 
   it("rolls back every statement of a failed transaction", () => {
