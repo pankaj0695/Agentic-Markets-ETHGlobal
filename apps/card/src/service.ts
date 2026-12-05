@@ -1109,6 +1109,7 @@ export class JobService {
    * vault mode the vault covers (`vaultCover`) instead of the ledger and the guarantor.
    */
   private async failurePath(job: Job): Promise<void> {
+    let voidError: unknown;
     try {
       if (job.state === "failed") {
         // Governed mode: while the verdict is Pending or Disputed the job may still pass, so the hold stays.
@@ -1121,12 +1122,14 @@ export class JobService {
         try {
           await this.gov.voidHold(job);
         } catch (err) {
-          this.recordError(job, "hold void", err);
+          if (!job.receivableId) throw new Error(`hold void: ${errorMessage(err)}`);
+          voidError = err;
         }
       }
       if (job.state !== "released" || !job.receivableId) return;
       if (this.d.stake) {
         if (await this.vaultCover(job)) this.advance(job, "covered");
+        if (voidError !== undefined) this.recordError(job, "hold void", voidError);
         return;
       }
       if (!job.cover) {
@@ -1145,7 +1148,9 @@ export class JobService {
         job.cover.repayTx = (await this.d.credit.repay(job.receivableId, pay, "cover")).txHash;
       }
       this.advance(job, "covered");
-    } catch (err) {
+    } catch (caught) {
+      // Governed mode: a failed void and a refused cover are one error entry, so repeated sweeps merge into it.
+      const err = voidError === undefined ? caught : new Error(`hold void: ${errorMessage(voidError)}; ${errorMessage(caught)}`);
       // A cover that cannot be told apart from none leaves one audit line per job for reconciling on chain.
       if (err instanceof CoverEventMissing && !job.coverUnconfirmedAudited) {
         job.coverUnconfirmedAudited = true;

@@ -450,3 +450,75 @@ describe("governed mode: capture and settlement", () => {
     expect(job(h, jobId)).toMatchObject({ state: "settled", rating: null, capturedCents: 2_000 });
   });
 });
+
+describe("governed mode: the failure path (void, then cover)", () => {
+  it("a job that was never funded only voids its attested hold", async () => {
+    const h = setup();
+    h.credit.decline = ["score 100 below 500"];
+    const { jobId, pi } = await hire(h);
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "released", failure: "CREDIT_DECLINED", holdVoided: { tx: expect.stringMatching(/^0x/) } });
+    expect(h.gov.holdRows.get(rid(h, pi).toLowerCase())).toMatchObject({ void: true, open: false });
+    expect(h.stake.calls.filter((c) => c.method === "cover")).toEqual([]);
+    await h.service.sweep();
+    expect(h.gov.writes.filter((w) => w === "HoldAttestor.voidHold")).toHaveLength(1);
+  });
+
+  it("without a void the vault refuses the cover, which is not counted as a failed cover; the sweep keeps trying both until a ground opens", async () => {
+    const h = setup();
+    h.gov.quorumFails["/attest/void"] = 999;
+    const { jobId, pi } = await hire(h, { captureBefore: T0 + 2 * DAY });
+    h.clock.advance(3_601); // the deadline passes with no delivery
+    await h.service.sweep();
+    let j = job(h, jobId);
+    expect(j.state).toBe("released");
+    expect(j.coverReverts).toBeUndefined();
+    // One error entry for both (the void, then the cover the vault refused), merged across sweeps.
+    expect(j.history.at(-1)!.detail).toMatch(/^failure path: hold void: signer quorum not met.*; .*cannot be covered yet: NOT_COVERABLE$/);
+    await h.service.sweep();
+    expect(job(h, jobId).history.filter((e) => e.event === "error")).toEqual([expect.objectContaining({ count: 2 })]);
+    // A day past the receivable's due date (the hold's capture_before) anyone may cover.
+    h.clock.advance(3 * DAY);
+    await h.service.sweep();
+    j = job(h, jobId);
+    expect(j.state).toBe("covered");
+    expect(j.holdVoided).toBeUndefined();
+    // The hold itself is closed once it is a day past its expiry (still no void to be had).
+    expect(j.holdClosed).toEqual({ tx: expect.stringMatching(/^0x/) });
+    expect(h.gov.holdRows.get(rid(h, pi).toLowerCase())!.open).toBe(false);
+  });
+
+  it("a lost hold on a passed job waits for the verdict to be Final, then voids and the reserve covers under the Pass shield", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    h.stripe.holds.get(pi)!.status = "canceled";
+    await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+    expect(job(h, jobId)).toMatchObject({ state: "failed", failure: "HOLD_LOST" });
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("failed");
+    h.clock.advance(WINDOW + 1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.state).toBe("covered");
+    expect(j.holdVoided).toBeDefined();
+    expect(j.cover).toMatchObject({ owedUsdc: "8000000", fromStake: "0", fromReserve: "8000000", lenderLoss: "0" });
+    expect(h.stake.debtOf(seller)).toBe(0n);
+  });
+
+  it("under the Pass shield with nothing to pay the job waits uncovered (no lender loss recorded)", async () => {
+    const h = setup({ reserve: 0n });
+    const { jobId, pi } = await delivered(h);
+    h.stripe.holds.get(pi)!.status = "canceled";
+    await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+    h.clock.advance(WINDOW + 1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.state).toBe("released");
+    expect(j.cover).toBeUndefined();
+    expect(j.history.at(-1)!.detail).toMatch(/PASS_NOTHING_TO_PAY/);
+    expect(h.stake.lockedOf(seller)).toBe(0n); // the operator's stake was set free
+    h.stake.reserve = 50_000_000n;
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromReserve: "8000000" } });
+  });
+});
