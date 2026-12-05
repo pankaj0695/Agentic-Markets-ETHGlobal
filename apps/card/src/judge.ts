@@ -1,6 +1,7 @@
 /**
- * Claude as the delivery judge: it answers by calling the `verdict` tool (tool choice `auto`: a forced tool choice is
- * refused with extended thinking), or failing that with a JSON object in its text; either is validated with zod.
+ * Claude as the delivery judge: it answers by calling the `verdict` tool, or failing that with a JSON object in its
+ * text; either is validated with zod. The tool choice is `auto` because a forced one (`tool`/`any`) is reported to be
+ * rejected for the default model, and `max_tokens` leaves room for thinking, which counts toward it.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
