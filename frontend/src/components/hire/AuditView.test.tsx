@@ -152,4 +152,13 @@ describe("AuditView, financing-only mode", () => {
     expect(trail).toHaveTextContent(/message #12/);
     expect(trail).toHaveTextContent(/waiting to be published/);
   });
+
+  it("words a financing-only history without implying anyone checked the work", async () => {
+    const history = [{ event: "delivered", at: 1 }, { event: "evaluatedPass", at: 2 }, { event: "customer_rejected", at: 3 }];
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => ({ ...auditFoRejected, history })), getStack: vi.fn(async () => ({ ...stack, verdictsRequired: false })) })} />);
+    const steps = within(await screen.findByRole("list", { name: /history/i })).getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(steps[1]).toMatch(/ready for the customer's review/i);
+    expect(steps[1]).not.toMatch(/checks/i);
+    expect(steps[2]).toMatch(/customer rejected the result/i);
+  });
 });

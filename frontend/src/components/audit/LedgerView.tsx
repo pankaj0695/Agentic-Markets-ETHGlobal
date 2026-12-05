@@ -73,7 +73,7 @@ function Entry({ e }: { e: LedgerEntry }) {
           ))}
         </ul>
       ) : (
-        <p className={hire.hint}>Released before any loan: no money moved.</p>
+        <p className={hire.hint}>{e.state === "released" ? "Released before any loan: no money moved." : "No revenue or cost proven on chain for this job."}</p>
       )}
       {e.unproven.length > 0 && (
         <p className={styles.unproven} data-testid="unproven">

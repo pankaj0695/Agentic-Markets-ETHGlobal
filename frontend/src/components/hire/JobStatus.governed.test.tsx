@@ -158,7 +158,7 @@ describe("JobStatus, financing-only mode", () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob)} />);
     expect(await screen.findByRole("button", { name: /accept and pay/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reject and release my card" })).toBeInTheDocument();
-    expect(screen.getByText(/your card will not be charged\. the operator's stake repays its lenders\./i)).toBeInTheDocument();
+    expect(screen.getByText(/if you reject, your card is not charged and the operator's stake repays its lenders\./i)).toBeInTheDocument();
     expect(screen.getByTestId("auto-accept")).toHaveTextContent(/if you do nothing, the job is accepted for you at .* with no rating/i);
     expect(screen.queryByRole("button", { name: /dispute/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/verdict/i)).not.toBeInTheDocument();

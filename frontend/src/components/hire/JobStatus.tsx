@@ -373,7 +373,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           )}
           {canReject && (
             <div className={styles.disputeBox}>
-              <p className={styles.muted}>Your card will not be charged. The operator&apos;s stake repays its lenders.</p>
+              <p className={styles.muted}>Not happy? If you reject, your card is not charged and the operator&apos;s stake repays its lenders.</p>
               {!confirmingReject ? (
                 <button type="button" className={styles.secondary} onClick={() => setConfirmingReject(true)} disabled={accepting}>
                   Reject and release my card

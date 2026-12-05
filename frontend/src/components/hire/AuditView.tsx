@@ -52,6 +52,32 @@ const EVENTS: Record<string, string> = {
   cover_halt_cleared: "Cover was restarted by the operator",
   cover_failed: "Covering the lenders failed and was paused",
   cover_resolved: "Covering the lenders completed",
+  cover_waiting: "Covering the lenders is waiting for funds",
+  cover_unfunded: "Covering the lenders could not be funded yet",
+  cover_unconfirmed: "Covering the lenders is being confirmed",
+  customer_rejected: "Customer rejected the result",
+  capture_noted: "Card capture noted on chain",
+  capture_note_failed: "Noting the card capture on chain failed and was stopped",
+  settle_blocked: "Settlement is waiting for the float",
+  finance_recovered: "Financing was found on chain after a retry",
+  finance_unconfirmed: "Financing could not be confirmed",
+  late_hold_cancelled: "A late card hold was cancelled",
+  stake_slashed: "Operator stake taken to repay the lenders",
+  stake_unwound: "Operator stake lock undone",
+  operator_suspended: "Operator suspended",
+  chargeback_opened: "The customer's bank opened a chargeback",
+  chargeback_won: "Chargeback won",
+  chargeback_lost: "Chargeback lost",
+  holdLost: "Card hold lost",
+  holdFailed: "Card hold failed",
+  financingFailed: "Financing failed",
+  deadlinePassed: "Deadline passed",
+  attestationRefused: "Attestors refused the hold",
+};
+
+/** Financing-only mode: nobody checks the work, so a delivery is simply ready for the customer. */
+const FINANCING_ONLY_EVENTS: Record<string, string> = {
+  evaluatedPass: "Ready for the customer's review",
 };
 
 /** A readable name for an event with no wording of its own: `made_up_event` becomes "made up event". */
@@ -168,6 +194,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
   }, [deps, attempt]);
 
   const job = view.kind === "ok" ? view.job : undefined;
+  const financingOnly = stack?.verdictsRequired === false || (!!job && !job.verdict && !job.evaluation && !job.dispute);
 
   return (
     <HireChrome>
@@ -274,7 +301,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
               {job.history.map((h, i) => (
                 <li key={`${h.event}-${i}`}>
                   <span className={styles.timelineAt}>{new Date(h.at * 1000).toLocaleString()}</span>
-                  {EVENTS[h.event] ?? humanise(h.event)}
+                  {(financingOnly ? FINANCING_ONLY_EVENTS[h.event] : undefined) ?? EVENTS[h.event] ?? humanise(h.event)}
                 </li>
               ))}
             </ol>
@@ -285,7 +312,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
       {stack && (
         <section className={styles.panel} aria-label="Contracts">
           <h2 className={styles.panelTitle}>Contracts</h2>
-          <p className={styles.muted}>The contracts that enforce these checks on Hedera testnet. Each address opens on HashScan.</p>
+          <p className={styles.muted}>The contracts on Hedera testnet that hold and move the money for this job. Each address opens on HashScan.</p>
           {stack.verdictsRequired === false && <p className={styles.muted}>This deployment is financing-only: the customer accepts or rejects the work; no third party judges it.</p>}
           <ul className={styles.contracts}>
             {CONTRACTS.filter((c) => typeof stack[c.key] === "string" && !(stack.verdictsRequired === false && VERDICT_KEYS.has(c.key))).map((c) => (
