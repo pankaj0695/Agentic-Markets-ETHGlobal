@@ -1,8 +1,8 @@
 /**
  * Card service HTTP API: the agent catalogue, hiring (`POST /jobs`), the customer's view and acceptance, the agent
  * operator's delivery, the Stripe webhook, the public audit view and, with `CARD_ADMIN_TOKEN`, the admin API.
- * Customers hold a per-job bearer token; operators hold their agent's `operatorToken`. Every token is compared in
- * constant time over SHA-256 digests. Request bodies, tokens and signatures are never logged.
+ * Customers hold a per-job bearer token; operators hold their operator token (or an agent's legacy `operatorToken`).
+ * Every token is compared in constant time over SHA-256 digests. Request bodies, tokens and signatures are never logged.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
@@ -41,8 +41,6 @@ const JOB_STATES: ReadonlySet<string> = new Set<JobState>([
 ]);
 
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
-/** Constant-time equality over equal-length digests. */
-const safeEqual = (a: string, b: string): boolean => timingSafeEqual(sha256(a), sha256(b));
 /** Whether `token` is one of the secrets whose digests are `digests`: every digest is compared, no early exit. */
 function matchesAny(token: string, digests: Buffer[]): boolean {
   const presented = sha256(token);
@@ -161,7 +159,7 @@ export function createCardApp(d: CardAppDeps): express.Express {
 
   app.get("/agents", (_req, res) => {
     res.json(
-      d.config.agents.map((a) => ({
+      d.service.catalogue().map((a) => ({
         id: a.id,
         name: a.name,
         description: a.description,
@@ -215,6 +213,18 @@ export function createCardApp(d: CardAppDeps): express.Express {
         res.json(await d.service.summary());
       }),
     );
+    app.get("/admin/operators", (_req, res) => {
+      res.json(d.service.adminOperators());
+    });
+    for (const [action, status] of [
+      ["suspend", "suspended"],
+      ["activate", "active"],
+    ] as const) {
+      app.post("/admin/operators/:id/" + action, (req, res) => {
+        const id = String(req.params.id);
+        res.json(d.service.setOperatorStatus(id, status));
+      });
+    }
     app.post(
       "/admin/jobs/:id/clear-cover-halt",
       wrap(async (req, res) => {
@@ -255,20 +265,17 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // The job's operator token, or its agent's legacy token; an unknown job costs the same comparisons.
   const operator: RequestHandler = (req, _res, next) => {
-    const token = bearer(req);
-    let agentId: string | undefined;
-    try {
-      agentId = d.service.view(String(req.params.id)).agentId;
-    } catch {
-      agentId = undefined;
-    }
-    const expected = d.config.agents.find((a) => a.id === agentId)?.operatorToken;
-    // Compare even when the job is unknown, so both failures cost the same.
-    const ok = safeEqual(token, expected ?? "");
-    if (!expected || !token || !ok) throw new Unauthorized();
+    if (!d.service.checkOperatorToken(String(req.params.id), bearer(req))) throw new Unauthorized();
     next();
   };
+
+  app.get("/operator/jobs", (req, res) => {
+    const op = d.service.operatorByToken(bearer(req));
+    if (!op) throw new Unauthorized();
+    res.json(d.service.operatorJobs(op.id));
+  });
 
   app.post(
     "/jobs/:id/deliver",

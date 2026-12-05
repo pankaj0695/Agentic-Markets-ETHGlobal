@@ -26,6 +26,7 @@ describe("loadCardConfig", () => {
       corsOrigins: ["http://localhost:3000"],
       reserveUsdc: "0",
       agents: [],
+      operators: [{ id: "default", name: "Default operator", seller: "SELLER" }],
       createRatePerMin: 6,
       maxUnpaidPerClient: 5,
       trustProxy: false,
@@ -95,6 +96,79 @@ describe("loadCardConfig", () => {
     expect(c.reserveUsdc).toBe("5000000");
     expect(c.agents).toHaveLength(1);
     expect(c.agents[0]?.id).toBe("research-bot");
+  });
+
+  describe("operators", () => {
+    const TOKEN_A = "acme-operator-token-0123456789";
+    const TOKEN_B = "beta-operator-token-0123456789";
+    const operators = (...o: unknown[]) => ({ CARD_OPERATORS: JSON.stringify(o) });
+    const acme = { id: "acme", name: "Acme", seller: "SELLER", token: TOKEN_A };
+    const beta = { id: "beta", name: "Beta", seller: " seller_b ", token: TOKEN_B };
+    const newAgent = (over: Record<string, unknown> = {}) => {
+      const { seller: _s, operatorToken: _t, ...rest } = agent();
+      return { ...rest, operatorId: "acme", worker: "WORKER_RESEARCH", ...over };
+    };
+
+    it("without CARD_OPERATORS synthesises the operator default from CARD_SELLER; its agents take CARD_WORKER unless they name a worker", () => {
+      const c = loadCardConfig({
+        CARD_SELLER: " seller ",
+        CARD_WORKER: "worker_compute",
+        ...agents(agent(), agent({ id: "second-bot", worker: "worker_research", operatorId: "default" })),
+      });
+      expect(c.operators).toEqual([{ id: "default", name: "Default operator", seller: "SELLER" }]);
+      expect(c.agents.map((a) => [a.id, a.operatorId, a.worker, a.seller, a.operatorToken])).toEqual([
+        ["research-bot", "default", "WORKER_COMPUTE", seller, "t".repeat(24)],
+        ["second-bot", "default", "WORKER_RESEARCH", seller, "t".repeat(24)],
+      ]);
+      expect(loadCardConfig(agents(agent())).agents[0]?.worker).toBe("WORKER_RESEARCH");
+    });
+
+    it("without CARD_OPERATORS an agent may only belong to the operator default, and needs neither a seller nor an operator token", () => {
+      expect(() => loadCardConfig(agents(agent({ operatorId: "acme" })))).toThrow(/CARD_AGENTS.*research-bot.*operator "acme"/);
+      const { seller: _s, operatorToken: _t, ...bare } = agent();
+      expect(loadCardConfig(agents(bare)).agents[0]).toMatchObject({ id: "research-bot", operatorId: "default" });
+      expect(loadCardConfig(agents(bare)).agents[0]).not.toHaveProperty("seller");
+    });
+
+    it("reads CARD_OPERATORS (identity prefixes in upper case) and agents with operatorId and worker", () => {
+      const c = loadCardConfig({
+        ...operators(acme, beta),
+        ...agents(newAgent(), newAgent({ id: "compute-bot", operatorId: "beta", worker: "Worker_Compute" })),
+      });
+      expect(c.operators).toEqual([acme, { ...beta, seller: "SELLER_B" }]);
+      expect(c.agents.map((a) => [a.id, a.operatorId, a.worker])).toEqual([
+        ["research-bot", "acme", "WORKER_RESEARCH"],
+        ["compute-bot", "beta", "WORKER_COMPUTE"],
+      ]);
+      expect(c.agents[0]).not.toHaveProperty("seller");
+      expect(c.agents[0]).not.toHaveProperty("operatorToken");
+      expect(loadCardConfig({ ...operators(acme), ...agents(newAgent({ worker: undefined })) }).agents[0]?.worker).toBe("WORKER_RESEARCH");
+    });
+
+    it("with CARD_OPERATORS every agent names a configured operator", () => {
+      expect(() => loadCardConfig({ ...operators(acme), ...agents(newAgent({ operatorId: undefined })) })).toThrow(/CARD_AGENTS.*research-bot.*operatorId/);
+      expect(() => loadCardConfig({ ...operators(acme), ...agents(newAgent({ operatorId: "beta" })) })).toThrow(/CARD_AGENTS.*research-bot.*operator "beta"/);
+    });
+
+    it("refuses malformed operators, naming CARD_OPERATORS and never a token", () => {
+      const short = "short-token-0123";
+      const bad = [
+        "not json",
+        "{}",
+        JSON.stringify([{ ...acme, id: "Bad Id" }]),
+        JSON.stringify([{ ...acme, name: "" }]),
+        JSON.stringify([{ ...acme, seller: "not a prefix" }]),
+        JSON.stringify([{ ...acme, token: undefined }]),
+        JSON.stringify([acme, { ...beta, id: "acme" }]),
+        JSON.stringify([acme, { ...beta, seller: "seller" }]),
+      ];
+      for (const raw of bad) expect(() => loadCardConfig({ CARD_OPERATORS: raw })).toThrow(/CARD_OPERATORS/);
+      expect(() => loadCardConfig(operators({ ...acme, token: short }))).toThrow(/CARD_OPERATORS.*24/);
+      expect(() => loadCardConfig(operators({ ...acme, token: short }))).not.toThrow(new RegExp(short));
+      expect(() => loadCardConfig(operators(acme, { ...beta, id: "acme" }))).toThrow(/duplicate operator id "acme"/);
+      expect(() => loadCardConfig(operators(acme, { ...beta, seller: "seller" }))).toThrow(/operators acme and beta.*SELLER/);
+      expect(() => loadCardConfig({ ...operators(acme), ...agents(newAgent({ worker: "not a prefix" })) })).toThrow(/CARD_AGENTS/);
+    });
   });
 
   it("takes CARD_DB_FILE, and refuses one that is a legacy JSON file", () => {

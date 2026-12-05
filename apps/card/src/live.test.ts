@@ -31,6 +31,8 @@ const agent = (over: Partial<AgentOffer> = {}): AgentOffer => ({
   id: "research-bot",
   name: "Research Bot",
   description: "researches things",
+  operatorId: "default",
+  worker: "WORKER_RESEARCH",
   seller: SELLER,
   priceCents: 2_000,
   maxDurationSec: 3_600,
@@ -48,6 +50,7 @@ const config = (over: Partial<CardConfig> = {}): CardConfig => ({
   corsOrigins: [],
   reserveUsdc: "0",
   agents: [],
+  operators: [{ id: "default", name: "Default operator", seller: "SELLER" }],
   createRatePerMin: 6,
   maxUnpaidPerClient: 5,
   trustProxy: false,
@@ -201,16 +204,18 @@ describe("judgeMode", () => {
 });
 
 describe("ledgerSeed", () => {
-  it("seeds the reserve and sums each operator's stakes across its agents, ignoring address case", () => {
+  it("seeds the reserve and sums each operator's stakes across its agents under the operator's seller address", () => {
     const cfg = config({
       reserveUsdc: "7000000",
       agents: [
         agent({ stakeUsdc: "3000000" }),
-        agent({ id: "second-bot", seller: SELLER.toLowerCase() as Address, stakeUsdc: "2000000" }),
-        agent({ id: "other-bot", seller: OTHER, stakeUsdc: "1" }),
+        agent({ id: "second-bot", stakeUsdc: "2000000" }),
+        agent({ id: "other-bot", operatorId: "beta", stakeUsdc: "1" }),
+        agent({ id: "lost-bot", operatorId: "gamma", stakeUsdc: "9" }),
       ],
     });
-    expect(ledgerSeed(cfg)).toEqual({ reserveUsdc: 7_000_000n, stakes: { [SELLER.toLowerCase()]: 5_000_000n, [OTHER.toLowerCase()]: 1n } });
+    const sellers: Record<string, Address> = { default: SELLER, beta: OTHER };
+    expect(ledgerSeed(cfg, (id) => sellers[id])).toEqual({ reserveUsdc: 7_000_000n, stakes: { [SELLER.toLowerCase()]: 5_000_000n, [OTHER.toLowerCase()]: 1n } });
   });
 });
 

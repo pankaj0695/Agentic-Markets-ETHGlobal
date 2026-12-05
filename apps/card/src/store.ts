@@ -7,6 +7,9 @@ import { CardDb } from "./db.js";
 export type Job = {
   id: string;
   agentId: string;
+  /** The operator that runs the job's agent (absent on records written before operators existed: see `seller`). */
+  operatorId?: string;
+  /** The operator's seller address: the receivable's seller and the stake that covers a loss. */
   seller: Address;
   brief: string;
   criteria: AgentOffer["criteria"];

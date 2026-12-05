@@ -18,9 +18,10 @@ import {
 } from "@casheth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
-import type { CardConfig } from "./config.js";
+import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
+import type { OperatorRegistry, OperatorStatus, OperatorView } from "./operators.js";
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
@@ -48,6 +49,8 @@ export class JobError extends Error {
 export type JobServiceDeps = {
   config: CardConfig;
   store: JobStore;
+  /** The operators (status, seller, token) and which of them this process can run (`operators.ts`). */
+  operators: OperatorRegistry;
   stripe: StripePort;
   credit: CreditPort;
   reserve: ReserveLedger;
@@ -113,6 +116,21 @@ export type AuditJob = {
   failure?: string;
 };
 
+/** An operator's view of one of its jobs (`GET /operator/jobs`): no customer secret, brief or deliverable. */
+export type OperatorJob = {
+  id: string;
+  agentId: string;
+  state: Job["state"];
+  createdAt: number;
+  deadline?: number;
+  acceptBy?: number;
+  priceCents: number;
+  maxTipCents: number;
+  capturedCents?: number;
+  fundedUsdc?: string;
+  failure?: string;
+};
+
 /** A full job record for the admin API: everything but the customer token's hash. */
 export type AdminJob = Omit<Job, "tokenHash">;
 
@@ -120,10 +138,10 @@ export type AdminSummary = {
   jobs: Partial<Record<JobState, number>>;
   /** The off-chain ledger: stakes and reserve (ledger mode) and the tip shares (both modes). */
   ledger: LedgerBalances;
-  /** Vault mode: each catalogue operator's `StakeVault` position, read now (or the read error). */
+  /** Vault mode: each recorded operator's `StakeVault` position, read now (or the read error). */
   vault?: {
     minLockUsdc: string;
-    operators: ({ operator: Address; agents: string[] } & ({ stakeUsdc: string; freeUsdc: string; debtUsdc: string; locks: number } | { error: string }))[];
+    operators: ({ operatorId: string; operator: Address; agents: string[] } & ({ stakeUsdc: string; freeUsdc: string; debtUsdc: string; locks: number } | { error: string }))[];
   };
 };
 
@@ -193,6 +211,11 @@ export class JobService {
   async createJob(i: { agentId: string; brief: string; maxTipCents: number; client?: string }): Promise<{ jobId: string; token: string; checkoutUrl: string }> {
     const agent = this.d.config.agents.find((a) => a.id === i.agentId);
     if (!agent) throw new JobError("UNKNOWN_AGENT", 404, `unknown agent ${i.agentId}`);
+    const operator = this.d.operators.get(agent.operatorId);
+    const refused = this.operatorRefusal(operator);
+    if (refused === "OPERATOR_SUSPENDED") throw new JobError(refused, 409, `the agent's operator is suspended`);
+    if (refused) throw new JobError(refused, 503, `the agent's operator cannot take jobs now`);
+    const seller = operator!.seller!;
     const brief = typeof i.brief === "string" ? i.brief.trim() : "";
     if (brief.length < 10 || brief.length > 2_000) throw new JobError("BAD_BRIEF", 400, "brief must be 10..2000 characters");
     if (!Number.isSafeInteger(i.maxTipCents)) throw new JobError("BAD_TIP", 400, "maxTipCents must be an integer");
@@ -201,7 +224,7 @@ export class JobService {
     if (this.d.stake) {
       let refusal: StakeRefusal | undefined;
       try {
-        refusal = await this.stakeRefusalFor(agent.seller);
+        refusal = await this.stakeRefusalFor(seller);
       } catch (err) {
         this.d.log?.("card job: stake position read failed", { agentId: agent.id, error: errorMessage(err) });
         throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
@@ -220,7 +243,8 @@ export class JobService {
     const job: Job = {
       id,
       agentId: agent.id,
-      seller: agent.seller,
+      operatorId: agent.operatorId,
+      seller,
       brief,
       criteria: agent.criteria,
       priceCents: agent.priceCents,
@@ -383,14 +407,10 @@ export class JobService {
     const out: AdminSummary = { jobs: this.d.store.countByState(), ledger: this.d.reserve.balances() };
     const stake = this.d.stake;
     if (!stake) return out;
-    const byOperator = new Map<string, { operator: Address; agents: string[] }>();
-    for (const a of this.d.config.agents) {
-      const entry = byOperator.get(a.seller.toLowerCase()) ?? { operator: a.seller, agents: [] };
-      entry.agents.push(a.id);
-      byOperator.set(a.seller.toLowerCase(), entry);
-    }
+    const known = this.d.operators.list().filter((o): o is OperatorView & { seller: Address } => o.seller !== undefined);
     const operators = await Promise.all(
-      [...byOperator.values()].map(async (o) => {
+      known.map(async ({ id, seller }) => {
+        const o = { operatorId: id, operator: seller, agents: this.d.config.agents.filter((a) => a.operatorId === id).map((a) => a.id) };
         try {
           const p = await stake.position(o.operator);
           return { ...o, stakeUsdc: p.stake.toString(), freeUsdc: p.free.toString(), debtUsdc: p.debt.toString(), locks: p.locks };
@@ -421,6 +441,74 @@ export class JobService {
       this.d.audit?.({ type: "cover_halt_cleared", jobId, at, fields: { receivableId: job.receivableId, reason } });
       return withoutTokenHash(job);
     });
+  }
+
+  // --- operators ---
+
+  /** The hireable agents: those whose operator is active and usable in this process (`GET /agents`). */
+  catalogue(): AgentOffer[] {
+    return this.d.config.agents.filter((a) => this.operatorRefusal(this.d.operators.get(a.operatorId)) === undefined);
+  }
+
+  /** Every operator, without its token (admin). */
+  adminOperators(): OperatorView[] {
+    return this.d.operators.list();
+  }
+
+  /** Suspends or activates an operator (admin). A suspended operator's jobs in flight finish normally. */
+  setOperatorStatus(id: string, status: OperatorStatus): OperatorView {
+    const out = this.d.operators.setStatus(id, status);
+    if (!out) throw new JobError("NOT_FOUND", 404, `no operator ${id}`);
+    this.d.log?.(`card operator ${status === "suspended" ? "suspended" : "activated"}`, { operatorId: id });
+    return out;
+  }
+
+  /** The operator holding this token (`GET /operator/jobs`), compared in constant time; also while it is suspended. */
+  operatorByToken(token: string): OperatorView | undefined {
+    return this.d.operators.byToken(token);
+  }
+
+  /** The operator's jobs, oldest first (`OperatorJob`). */
+  operatorJobs(operatorId: string): OperatorJob[] {
+    return this.d.store
+      .list()
+      .filter((j) => this.operatorIdOf(j) === operatorId)
+      .map((j) => {
+        const out: OperatorJob = { id: j.id, agentId: j.agentId, state: j.state, createdAt: j.createdAt, priceCents: j.priceCents, maxTipCents: j.maxTipCents };
+        if (j.deadline !== undefined) out.deadline = j.deadline;
+        if (j.acceptBy !== undefined) out.acceptBy = j.acceptBy;
+        if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
+        if (j.fundedUsdc !== undefined) out.fundedUsdc = j.fundedUsdc;
+        if (j.failure !== undefined) out.failure = j.failure;
+        return out;
+      });
+  }
+
+  /**
+   * Whether `token` may deliver for the job: its operator's token (for any of the operator's agents, also while it is
+   * suspended), or the legacy `operatorToken` of the job's agent. Both are compared in constant time, also for an
+   * unknown job, so the failures cost the same.
+   */
+  checkOperatorToken(jobId: string, token: string): boolean {
+    if (typeof token !== "string") return false;
+    const job = this.d.store.get(jobId);
+    const legacy = job ? this.d.config.agents.find((a) => a.id === job.agentId)?.operatorToken : undefined;
+    const legacyOk = timingSafeEqual(sha256(token), sha256(legacy ?? ""));
+    const byToken = this.d.operators.byToken(token);
+    const operatorOk = job !== undefined && byToken !== undefined && byToken.id === this.operatorIdOf(job);
+    return token.length > 0 && job !== undefined && ((legacy !== undefined && legacyOk) || operatorOk);
+  }
+
+  /** Why an operator takes no new job now; undefined when it can. */
+  private operatorRefusal(op: OperatorView | undefined): "OPERATOR_SUSPENDED" | "OPERATOR_UNAVAILABLE" | undefined {
+    if (op?.status === "suspended") return "OPERATOR_SUSPENDED";
+    if (!op || !op.usable || !op.seller) return "OPERATOR_UNAVAILABLE";
+    return undefined;
+  }
+
+  /** The job's operator: recorded on the job, or for a record from before operators, the one whose seller it names. */
+  private operatorIdOf(job: Job): string | undefined {
+    return job.operatorId ?? this.d.operators.bySeller(job.seller)?.id;
   }
 
   /** Constant-time comparison of `sha256(token)` with the stored hash. */
@@ -462,6 +550,9 @@ export class JobService {
     if (!job || job.state !== "requested") return;
     const agent = this.d.config.agents.find((a) => a.id === job.agentId);
     if (!agent) return this.refuse(job, paymentIntentId, ["holdFailed"], "UNKNOWN_AGENT");
+    const operatorId = this.operatorIdOf(job);
+    const refused = this.operatorRefusal(operatorId === undefined ? undefined : this.d.operators.get(operatorId));
+    if (refused) return this.refuse(job, paymentIntentId, ["holdFailed"], refused);
     let hold: Awaited<ReturnType<StripePort["getHold"]>>;
     try {
       hold = await this.d.stripe.getHold(paymentIntentId);

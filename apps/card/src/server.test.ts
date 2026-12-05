@@ -1,21 +1,30 @@
 import type { Address } from "viem";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import type { AgentOffer, CardConfig } from "./config.js";
+import type { AgentOffer, CardConfig, OperatorConfig } from "./config.js";
 import { ReserveLedger } from "./reserve.js";
 import { createCardApp } from "./server.js";
 import { JobError, JobService } from "./service.js";
+import { OperatorRegistry } from "./operators.js";
 import { JobStore } from "./store.js";
 import { FakeCredit, FakePayout, FakeStripe, FakeWorker } from "./test/fakes.js";
 
 const T0 = 1_800_000_000;
 const DAY = 86_400;
 const seller: Address = "0x1111111111111111111111111111111111111111";
+const SELLER_B: Address = "0x2222222222222222222222222222222222222222";
+const TOKEN_ACME = "acme-operator-token-0123456789";
+const TOKEN_BETA = "beta-operator-token-0123456789";
+const operators: OperatorConfig[] = [
+  { id: "acme", name: "Acme", seller: "SELLER", token: TOKEN_ACME },
+  { id: "beta", name: "Beta", seller: "SELLER_B", token: TOKEN_BETA },
+];
 const agent: AgentOffer = {
   id: "research-bot",
   name: "Research Bot",
   description: "researches things",
-  seller,
+  operatorId: "acme",
+  worker: "WORKER_RESEARCH",
   priceCents: 2_000,
   maxDurationSec: 3_600,
   criteria: { minChars: 40, minSources: 1, mustInclude: ["hedera"] },
@@ -47,9 +56,12 @@ function setup(over: Partial<CardConfig> = {}) {
     maxUnpaidPerClient: 5,
     trustProxy: false,
     agents: [agent, other],
+    operators,
     ...over,
   };
   const store = new JobStore();
+  const registry = new OperatorRegistry(store.db);
+  registry.load(operators, { acme: { address: seller }, beta: { address: SELLER_B } });
   const stripe = new FakeStripe();
   const reserve = new ReserveLedger(undefined, { reserveUsdc: 50_000_000n, stakes: { [seller]: 3_000_000n } }, { now: () => T0 });
   let seq = 0;
@@ -58,6 +70,7 @@ function setup(over: Partial<CardConfig> = {}) {
   const service = new JobService({
     config,
     store,
+    operators: registry,
     stripe,
     credit,
     reserve,
@@ -67,7 +80,7 @@ function setup(over: Partial<CardConfig> = {}) {
     randomBytes: (n) => Buffer.alloc(n, ++seq),
   });
   const app = createCardApp({ service, stripe, config, log: () => {}, now: clock.now });
-  return { app, service, stripe, worker, config, credit, store, clock };
+  return { app, service, stripe, worker, config, credit, store, clock, registry };
 }
 type H = ReturnType<typeof setup>;
 
@@ -108,7 +121,13 @@ describe("GET /health and /agents", () => {
       { id: "other-bot", name: "Research Bot", description: "researches things", priceCents: 2_000, maxDurationSec: 3_600, maxTipCentsLimit: 600 },
     ]);
     const text = JSON.stringify(res.body);
-    for (const secret of ["operatorToken", "seller", "stakeUsdc", agent.operatorToken, seller]) expect(text).not.toContain(secret);
+    for (const secret of ["operatorToken", "seller", "stakeUsdc", "operatorId", "worker", agent.operatorToken!, seller]) expect(text).not.toContain(secret);
+  });
+
+  it("hides the agents of a suspended operator", async () => {
+    const h = setup();
+    h.registry.setStatus("acme", "suspended");
+    expect((await request(h.app).get("/agents")).body).toEqual([]);
   });
 });
 
@@ -163,7 +182,7 @@ describe("POST /jobs/:id/accept", () => {
   it("accepts a passed job", async () => {
     const h = setup();
     const f = await financed(h);
-    const del = await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken)).send({ text: GOOD });
+    const del = await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken!)).send({ text: GOOD });
     expect(del.body.state).toBe("passed");
     const res = await request(h.app).post(`/jobs/${f.jobId}/accept`).set(bearer(f.token)).send({ rating: 5 });
     expect(res.status).toBe(200);
@@ -174,7 +193,7 @@ describe("POST /jobs/:id/accept", () => {
   it("accepts a null rating", async () => {
     const h = setup();
     const f = await financed(h);
-    await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken)).send({ text: GOOD });
+    await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken!)).send({ text: GOOD });
     const res = await request(h.app).post(`/jobs/${f.jobId}/accept`).set(bearer(f.token)).send({ rating: null });
     expect(res.status).toBe(200);
     expect(res.body.rating).toBeNull();
@@ -196,11 +215,69 @@ describe("POST /jobs/:id/accept", () => {
   });
 });
 
+describe("operators", () => {
+  const ADMIN = "admin-token-0123456789abcdef0123456789";
+
+  it("POST /jobs answers 409 OPERATOR_SUSPENDED for an agent of a suspended operator", async () => {
+    const h = setup();
+    h.registry.setStatus("acme", "suspended");
+    const res = await request(h.app).post("/jobs").send({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: "OPERATOR_SUSPENDED" });
+  });
+
+  it("delivery accepts the operator's token for any of its agents, but not another operator's", async () => {
+    const h = setup();
+    const f = await financed(h);
+    const url = `/jobs/${f.jobId}/deliver`;
+    expect((await request(h.app).post(url).set(bearer(TOKEN_BETA)).send({ text: GOOD })).status).toBe(401);
+    const res = await request(h.app).post(url).set(bearer(TOKEN_ACME)).send({ text: GOOD });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ state: "passed", verdict: "pass" });
+  });
+
+  it("GET /operator/jobs lists the operator's own jobs without customer secrets, and needs its token", async () => {
+    const h = setup();
+    const f = await financed(h);
+    const res = await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([expect.objectContaining({ id: f.jobId, agentId: "research-bot", state: "financed", priceCents: 2_000, fundedUsdc: "8000000" })]);
+    const j = h.store.get(f.jobId)!;
+    for (const secret of [j.tokenHash, "fp_1", j.paymentIntentId!, BRIEF]) expect(JSON.stringify(res.body)).not.toContain(secret);
+    expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_BETA))).body).toEqual([]);
+    for (const auth of [undefined, "Bearer wrong", `Bearer ${agent.operatorToken}`]) {
+      const r = request(h.app).get("/operator/jobs");
+      if (auth) r.set("Authorization", auth);
+      expect((await r).status).toBe(401);
+    }
+  });
+
+  it("the admin API lists operators without tokens, and suspends and activates them", async () => {
+    const h = setup({ adminToken: ADMIN });
+    const list = await request(h.app).get("/admin/operators").set(bearer(ADMIN));
+    expect(list.status).toBe(200);
+    expect(list.body.map((o: { id: string; status: string }) => [o.id, o.status])).toEqual([
+      ["acme", "active"],
+      ["beta", "active"],
+    ]);
+    expect(JSON.stringify(list.body)).not.toContain(TOKEN_ACME);
+    expect(JSON.stringify(list.body)).not.toMatch(/token_hash|tokenHash/);
+    const suspended = await request(h.app).post("/admin/operators/acme/suspend").set(bearer(ADMIN));
+    expect(suspended.status).toBe(200);
+    expect(suspended.body).toMatchObject({ id: "acme", status: "suspended" });
+    expect((await request(h.app).get("/agents")).body).toEqual([]);
+    expect((await request(h.app).post("/admin/operators/acme/activate").set(bearer(ADMIN))).body).toMatchObject({ status: "active" });
+    expect((await request(h.app).post("/admin/operators/nobody/suspend").set(bearer(ADMIN))).status).toBe(404);
+    expect((await request(h.app).post("/admin/operators/acme/suspend")).status).toBe(401);
+    expect((await request(setup().app).get("/admin/operators").set(bearer(ADMIN))).status).toBe(404);
+  });
+});
+
 describe("POST /jobs/:id/deliver", () => {
   it("accepts the operator's delivery and reports the verdict", async () => {
     const h = setup();
     const f = await financed(h);
-    const res = await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken)).send({ text: GOOD });
+    const res = await request(h.app).post(`/jobs/${f.jobId}/deliver`).set(bearer(agent.operatorToken!)).send({ text: GOOD });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ state: "passed", verdict: "pass" });
   });
@@ -212,9 +289,9 @@ describe("POST /jobs/:id/deliver", () => {
     const rs = [
       await request(h.app).post(url).send({ text: GOOD }),
       await request(h.app).post(url).set(bearer("wrong")).send({ text: GOOD }),
-      await request(h.app).post(url).set(bearer(other.operatorToken)).send({ text: GOOD }),
+      await request(h.app).post(url).set(bearer(other.operatorToken!)).send({ text: GOOD }),
       await request(h.app).post(url).set(bearer(f.token)).send({ text: GOOD }),
-      await request(h.app).post("/jobs/job_unknown/deliver").set(bearer(agent.operatorToken)).send({ text: GOOD }),
+      await request(h.app).post("/jobs/job_unknown/deliver").set(bearer(agent.operatorToken!)).send({ text: GOOD }),
     ];
     for (const r of rs) {
       expect(r.status).toBe(401);
@@ -227,10 +304,10 @@ describe("POST /jobs/:id/deliver", () => {
     const h = setup();
     const c = await create(h);
     const url = `/jobs/${c.jobId}/deliver`;
-    const bad = await request(h.app).post(url).set(bearer(agent.operatorToken)).send({});
+    const bad = await request(h.app).post(url).set(bearer(agent.operatorToken!)).send({});
     expect(bad.status).toBe(400);
     expect(bad.body.error).toBe("BAD_REQUEST");
-    const state = await request(h.app).post(url).set(bearer(agent.operatorToken)).send({ text: GOOD });
+    const state = await request(h.app).post(url).set(bearer(agent.operatorToken!)).send({ text: GOOD });
     expect(state.status).toBe(409);
   });
 });

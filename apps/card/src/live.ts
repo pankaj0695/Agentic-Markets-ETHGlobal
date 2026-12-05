@@ -26,6 +26,7 @@ import type { Address, Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
+import { OperatorRegistry } from "./operators.js";
 import { CardDb } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
@@ -93,7 +94,7 @@ export function assertSellerIdentities(agents: AgentOffer[], wired: Record<strin
   for (const a of agents) {
     const identity = Object.hasOwn(wired, a.id) ? wired[a.id] : undefined;
     if (!identity) throw new Error(`agent ${a.id}: no seller identity is wired for it`);
-    if (identity.toLowerCase() !== a.seller.toLowerCase()) {
+    if (a.seller && identity.toLowerCase() !== a.seller.toLowerCase()) {
       throw new Error(`agent ${a.id}: CARD_AGENTS seller ${a.seller} is not the wired seller identity ${identity} (set CARD_SELLER or fix CARD_AGENTS)`);
     }
   }
@@ -177,11 +178,16 @@ export function judgeMode(env: Source): "anthropic" | "deterministic" {
   return opt(env, "ANTHROPIC_API_KEY") ? "anthropic" : "deterministic";
 }
 
-/** The reserve from `CARD_RESERVE_USDC`; each operator's stake is the sum of its agents' `stakeUsdc`. */
-export function ledgerSeed(cfg: CardConfig): { reserveUsdc: bigint; stakes: Record<Address, bigint> } {
+/**
+ * The reserve from `CARD_RESERVE_USDC`; each operator's stake is the sum of its agents' `stakeUsdc`, keyed by the
+ * operator's recorded seller address (`sellerOf`). An agent whose operator has no seller address yet seeds nothing.
+ */
+export function ledgerSeed(cfg: CardConfig, sellerOf: (operatorId: string) => Address | undefined): { reserveUsdc: bigint; stakes: Record<Address, bigint> } {
   const stakes: Record<Address, bigint> = {};
   for (const a of cfg.agents) {
-    const key = a.seller.toLowerCase() as Address;
+    const seller = sellerOf(a.operatorId);
+    if (!seller) continue;
+    const key = seller.toLowerCase() as Address;
     stakes[key] = (stakes[key] ?? 0n) + BigInt(a.stakeUsdc);
   }
   return { reserveUsdc: BigInt(cfg.reserveUsdc), stakes };
@@ -345,13 +351,22 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   });
 
   if (judging === "deterministic") log("ANTHROPIC_API_KEY is not set: deliveries are judged by the deterministic checks only");
+  // Until each operator gets its own seller agent, only operators on the CARD_SELLER identity can run.
+  const operators = new OperatorRegistry(db);
+  operators.load(
+    cfg.operators,
+    Object.fromEntries(
+      cfg.operators.map((o) => [o.id, o.seller === prefixes.seller ? { address: seller.identity.address } : { error: `only the CARD_SELLER identity (${prefixes.seller}) is connected` }]),
+    ),
+  );
   service = new JobService({
     config: cfg,
     store: new JobStore(db),
+    operators,
     stripe,
     credit,
     // In vault mode the ledger only keeps the tip shares (reserve credit, lender bonus): nothing seeds it.
-    reserve: new ReserveLedger(db, stake ? undefined : ledgerSeed(cfg)),
+    reserve: new ReserveLedger(db, stake ? undefined : ledgerSeed(cfg, (id) => operators.get(id)?.seller)),
     ...(stake ? { stake } : {}),
     worker: workerPort,
     ...(payout ? { payout } : {}),

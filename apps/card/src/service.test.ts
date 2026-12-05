@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { keccak256, toHex, type Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentOffer, CardConfig } from "./config.js";
+import type { AgentOffer, CardConfig, OperatorConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService, MIRROR_FRESHNESS_MARGIN_SEC } from "./service.js";
+import { OperatorRegistry } from "./operators.js";
 import { JobStore } from "./store.js";
 import { VaultReverted } from "./stake.js";
 import { FakeCredit, FakeJudge, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./test/fakes.js";
@@ -15,18 +16,26 @@ const DAY = 86_400;
 const seller: Address = "0x1111111111111111111111111111111111111111";
 const bigSeller: Address = "0x2222222222222222222222222222222222222222";
 
+const TOKEN_ACME = "acme-operator-token-0123456789";
+const TOKEN_BIG = "big-operator-token-01234567890";
+const operators: OperatorConfig[] = [
+  { id: "acme", name: "Acme", seller: "SELLER", token: TOKEN_ACME },
+  { id: "big", name: "Big", seller: "SELLER_BIG", token: TOKEN_BIG },
+];
+
 const agent: AgentOffer = {
   id: "research-bot",
   name: "Research Bot",
   description: "researches things",
-  seller,
+  operatorId: "acme",
+  worker: "WORKER_RESEARCH",
   priceCents: 2_000,
   maxDurationSec: 3_600,
   criteria: { minChars: 40, minSources: 1, mustInclude: ["hedera"] },
   operatorToken: "operator-token-0123456789abcdef",
   stakeUsdc: "0",
 };
-const bigAgent: AgentOffer = { ...agent, id: "big-bot", name: "Big Bot", seller: bigSeller, priceCents: 10_000 };
+const bigAgent: AgentOffer = { ...agent, id: "big-bot", name: "Big Bot", operatorId: "big", priceCents: 10_000 };
 
 const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
 const BAD = "too short";
@@ -51,8 +60,11 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
     maxUnpaidPerClient: 5,
     trustProxy: false,
     agents: [agent, bigAgent],
+    operators,
   };
   const store = new JobStore();
+  const registry = new OperatorRegistry(store.db, { now: clock.now });
+  registry.load(operators, { acme: { address: seller }, big: { address: bigSeller } });
   const stripe = new FakeStripe();
   const credit = new FakeCredit();
   const reserve = new ReserveLedger(
@@ -74,6 +86,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
   const deps: ConstructorParameters<typeof JobService>[0] = {
     config,
     store,
+    operators: registry,
     stripe,
     credit,
     reserve,
@@ -88,7 +101,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
   const service = new JobService(deps);
   /** A new process over the same store, ledger and ports: in-memory state (queues, started workers) is gone. */
   const restart = () => new JobService(deps);
-  return { clock, config, store, stripe, credit, reserve, worker, payout, stake, service, audits, restart };
+  return { clock, config, store, registry, stripe, credit, reserve, worker, payout, stake, service, audits, restart };
 }
 type H = ReturnType<typeof setup>;
 
@@ -149,6 +162,7 @@ describe("createJob", () => {
     expect(j).toMatchObject({
       id: out.jobId,
       agentId: "research-bot",
+      operatorId: "acme",
       seller,
       brief: BRIEF,
       criteria: agent.criteria,
@@ -1354,7 +1368,7 @@ describe("hold lost, sweep and view", () => {
     expect(settled.deliverable).toEqual({ text: GOOD });
     const j = job(h, jobId);
     const json = JSON.stringify(settled);
-    for (const secret of [token, j.tokenHash, pi, "fp_card_1", agent.operatorToken, j.receivableId!, "judge"]) expect(json).not.toContain(secret);
+    for (const secret of [token, j.tokenHash, pi, "fp_card_1", TOKEN_ACME, j.receivableId!, "judge"]) expect(json).not.toContain(secret);
     expect(Object.keys(settled)).not.toEqual(expect.arrayContaining(["tokenHash"]));
     for (const k of ["tokenHash", "cardFingerprint", "paymentIntentId", "seller", "brief", "cover", "tip", "repayTx"]) expect(settled).not.toHaveProperty(k);
 
@@ -1456,7 +1470,7 @@ describe("the customer's tip, the public audit view and the admin operations", (
       evaluation: { verdict: "pass", checks: j.evaluation!.checks.map((c) => ({ name: c.name, ok: c.ok })) },
     });
     const json = JSON.stringify(a);
-    for (const secret of [token, j.tokenHash, pi, "fp_card_1", BRIEF, GOOD, agent.operatorToken, seller]) expect(json).not.toContain(secret);
+    for (const secret of [token, j.tokenHash, pi, "fp_card_1", BRIEF, GOOD, TOKEN_ACME, seller]) expect(json).not.toContain(secret);
     expect(json).not.toContain("detail");
     expect(() => h.service.auditView("job_unknown")).toThrow(JobError);
   });
@@ -1503,12 +1517,12 @@ describe("the customer's tip, the public audit view and the admin operations", (
     expect(s.vault).toEqual({
       minLockUsdc: "1000000",
       operators: [
-        { operator: seller, agents: ["research-bot"], stakeUsdc: "10000000", freeUsdc: "2000000", debtUsdc: "0", locks: 1 },
-        { operator: bigSeller, agents: ["big-bot"], stakeUsdc: "0", freeUsdc: "0", debtUsdc: "0", locks: 0 },
+        { operatorId: "acme", operator: seller, agents: ["research-bot"], stakeUsdc: "10000000", freeUsdc: "2000000", debtUsdc: "0", locks: 1 },
+        { operatorId: "big", operator: bigSeller, agents: ["big-bot"], stakeUsdc: "0", freeUsdc: "0", debtUsdc: "0", locks: 0 },
       ],
     });
     v.stake.errors.position = 1;
-    expect((await v.service.summary()).vault!.operators[0]).toEqual({ operator: seller, agents: ["research-bot"], error: "position: vault unavailable" });
+    expect((await v.service.summary()).vault!.operators[0]).toEqual({ operatorId: "acme", operator: seller, agents: ["research-bot"], error: "position: vault unavailable" });
   });
 
   it("clearCoverHalt removes the halt and the revert count, keeps the earlier covers, and is recorded; the sweep then covers again", async () => {
@@ -2288,5 +2302,125 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     h.stake.errors.position = 1;
     await expectJobError(h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 }), "STAKE_UNAVAILABLE", 503);
     expect(h.store.list()).toEqual([]);
+  });
+});
+
+describe("operators", () => {
+  it("a job records its agent's operator and that operator's seller", async () => {
+    const h = setup();
+    const { jobId } = await hire(h, { agentId: "big-bot", maxTipCents: 0 });
+    expect(job(h, jobId)).toMatchObject({ operatorId: "big", seller: bigSeller });
+  });
+
+  it("the catalogue hides the agents of a suspended or unusable operator", () => {
+    const h = setup();
+    expect(h.service.catalogue().map((a) => a.id)).toEqual(["research-bot", "big-bot"]);
+    h.registry.setStatus("big", "suspended");
+    expect(h.service.catalogue().map((a) => a.id)).toEqual(["research-bot"]);
+    h.registry.setStatus("big", "active");
+    h.registry.load(operators, { acme: { error: "KYA level 1 on chain, at least 2 needed" }, big: { address: bigSeller } });
+    expect(h.service.catalogue().map((a) => a.id)).toEqual(["big-bot"]);
+  });
+
+  it("a suspended operator takes no new job (409 OPERATOR_SUSPENDED) and an unusable one none either (503 OPERATOR_UNAVAILABLE)", async () => {
+    const h = setup();
+    h.registry.setStatus("acme", "suspended");
+    await expectJobError(h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 }), "OPERATOR_SUSPENDED", 409);
+    h.registry.load(operators, { acme: { address: seller }, big: { error: "identity SELLER_BIG does not resolve" } });
+    await expectJobError(h.service.createJob({ agentId: "big-bot", brief: BRIEF, maxTipCents: 0 }), "OPERATOR_UNAVAILABLE", 503);
+    expect(h.store.list()).toEqual([]);
+  });
+
+  it("a hold placed for a suspended operator's job is cancelled (OPERATOR_SUSPENDED), and for an unusable one's (OPERATOR_UNAVAILABLE)", async () => {
+    const h = setup();
+    const a = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    const b = await h.service.createJob({ agentId: "big-bot", brief: BRIEF, maxTipCents: 0 });
+    h.registry.setStatus("acme", "suspended");
+    h.registry.load(operators, { acme: { address: seller }, big: { error: "stake position cannot be read" } });
+    const ea = h.stripe.placeHold(a.jobId, { amountCents: 2_000, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    const eb = h.stripe.placeHold(b.jobId, { amountCents: 10_000, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    await h.service.onCardEvent(ea);
+    await h.service.onCardEvent(eb);
+    await h.service.idle();
+    expect(job(h, a.jobId)).toMatchObject({ state: "cancelled", failure: "OPERATOR_SUSPENDED" });
+    expect(job(h, b.jobId)).toMatchObject({ state: "cancelled", failure: "OPERATOR_UNAVAILABLE" });
+    for (const e of [ea, eb]) expect(h.stripe.holds.get(e.type === "hold_placed" ? e.paymentIntentId : "")!.status).toBe("canceled");
+    expect(h.credit.calls).toEqual([]);
+  });
+
+  it("a suspended operator's job already in flight finishes normally", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    h.registry.setStatus("acme", "suspended");
+    await h.service.deliver(jobId, GOOD);
+    await h.service.accept(jobId, 5);
+    expect(job(h, jobId).state).toBe("settled");
+  });
+
+  it("operatorJobs lists only that operator's jobs, with no customer secret, brief or deliverable", async () => {
+    const h = setup();
+    const a = await hire(h);
+    await h.service.deliver(a.jobId, BAD);
+    const b = await hire(h, { agentId: "big-bot", maxTipCents: 0, fingerprint: "fp_card_2" });
+    const list = h.service.operatorJobs("acme");
+    expect(list).toEqual([
+      {
+        id: a.jobId,
+        agentId: "research-bot",
+        state: "covered",
+        createdAt: T0,
+        deadline: T0 + 3_600,
+        acceptBy: T0 + 3_600 + DAY,
+        priceCents: 2_000,
+        maxTipCents: 600,
+        fundedUsdc: "8000000",
+        failure: "EVALUATION_FAILED",
+      },
+    ]);
+    expect(h.service.operatorJobs("big").map((j) => j.id)).toEqual([b.jobId]);
+    const j = job(h, a.jobId);
+    const json = JSON.stringify(list);
+    for (const secret of [j.tokenHash, "fp_card_1", a.pi, BRIEF, BAD]) expect(json).not.toContain(secret);
+  });
+
+  it("a record written before operators existed belongs to the operator whose seller it names", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    const legacy = job(h, jobId);
+    delete legacy.operatorId;
+    h.store.put(legacy);
+    expect(h.service.operatorJobs("acme").map((j) => j.id)).toEqual([jobId]);
+    expect(h.service.checkOperatorToken(jobId, TOKEN_ACME)).toBe(true);
+  });
+
+  it("checkOperatorToken: the operator's token for any of its agents' jobs, or the agent's legacy operatorToken; nothing else", async () => {
+    const h = setup();
+    const a = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    const b = await h.service.createJob({ agentId: "big-bot", brief: BRIEF, maxTipCents: 0 });
+    expect(h.service.checkOperatorToken(a.jobId, TOKEN_ACME)).toBe(true);
+    expect(h.service.checkOperatorToken(a.jobId, agent.operatorToken!)).toBe(true);
+    expect(h.service.checkOperatorToken(b.jobId, TOKEN_BIG)).toBe(true);
+    expect(h.service.checkOperatorToken(b.jobId, TOKEN_ACME)).toBe(false);
+    expect(h.service.checkOperatorToken(a.jobId, TOKEN_BIG)).toBe(false);
+    expect(h.service.checkOperatorToken(a.jobId, "")).toBe(false);
+    expect(h.service.checkOperatorToken("job_unknown", TOKEN_ACME)).toBe(false);
+    h.registry.setStatus("acme", "suspended"); // its jobs in flight still finish: delivery keeps working
+    expect(h.service.checkOperatorToken(a.jobId, TOKEN_ACME)).toBe(true);
+  });
+
+  it("adminOperators lists every operator without token or hash; setOperatorStatus suspends and activates, NOT_FOUND for an unknown one", () => {
+    const h = setup();
+    const list = h.service.adminOperators();
+    expect(list.map((o) => [o.id, o.status, o.seller, o.usable])).toEqual([
+      ["acme", "active", seller, true],
+      ["big", "active", bigSeller, true],
+    ]);
+    const json = JSON.stringify(list);
+    expect(json).not.toContain(TOKEN_ACME);
+    expect(json).not.toMatch(/token_hash|tokenHash/);
+    expect(h.service.setOperatorStatus("big", "suspended")).toMatchObject({ id: "big", status: "suspended" });
+    expect(h.registry.get("big")?.status).toBe("suspended");
+    expect(h.service.setOperatorStatus("big", "active").status).toBe("active");
+    expect(() => h.service.setOperatorStatus("nobody", "suspended")).toThrow(expect.objectContaining({ code: "NOT_FOUND", status: 404 }));
   });
 });

@@ -16,20 +16,27 @@ export type OperatorConfig = {
   token?: string;
 };
 
+/** The operator synthesised from `CARD_SELLER` when `CARD_OPERATORS` is not set. */
+export const DEFAULT_OPERATOR_ID = "default";
+
 export type AgentOffer = {
   /** Slug, `[a-z0-9-]{1,32}`. */
   id: string;
   name: string;
   description: string;
-  /** The operator's on-chain address. */
-  seller: Address;
+  /** The operator that runs the agent (`default` without `CARD_OPERATORS`). */
+  operatorId: string;
+  /** Demo identity prefix of the worker (with a spend wallet) that buys for the agent's jobs (default `CARD_WORKER`). */
+  worker: string;
+  /** Legacy: the operator's on-chain address. When given it must be the operator identity's address (checked at start). */
+  seller?: Address;
   /** Integer cents, at least 500. */
   priceCents: number;
   /** Integer seconds, 60..172800. */
   maxDurationSec: number;
   criteria: { minChars: number; minSources: number; mustInclude: string[] };
-  /** Bearer token for `POST /jobs/:id/deliver`, at least 24 chars. */
-  operatorToken: string;
+  /** Legacy: a bearer token for `POST /jobs/:id/deliver` of this agent's jobs, at least 24 chars (the operator's token also works). */
+  operatorToken?: string;
   /** Decimal base units; seeds the operator's stake in the off-chain ledger (ignored in vault mode). */
   stakeUsdc: string;
 };
@@ -48,6 +55,8 @@ export type CardConfig = {
   /** Seeds the off-chain ledger's reserve (ignored in vault mode). */
   reserveUsdc: string;
   agents: AgentOffer[];
+  /** `CARD_OPERATORS`, or the one operator `default` synthesised from `CARD_SELLER` when it is not set. */
+  operators: OperatorConfig[];
   /** `STAKE_VAULT_ADDRESS`: when set, operator stake, job locks and the loss cover are the on-chain `StakeVault`. */
   stakeVaultAddress?: Address;
   /** `CARD_CREATE_RATE_PER_MIN`: `POST /jobs` requests per client per minute (token bucket). */
@@ -69,11 +78,27 @@ const opt = (env: Source, k: string) => {
 
 const baseUnits = z.string().regex(/^\d+$/, "must be a non-negative integer in base units");
 
+const slug = z.string().regex(/^[a-z0-9-]{1,32}$/);
+/** A demo identity prefix such as `SELLER` or `WORKER_RESEARCH` (any case and surrounding space accepted). */
+const identityPrefix = z
+  .string()
+  .transform((v) => v.trim().toUpperCase())
+  .pipe(z.string().regex(/^[A-Z][A-Z0-9_]*$/, "must be an identity prefix such as SELLER or WORKER_RESEARCH"));
+
+const operatorSchema = z.object({
+  id: slug,
+  name: z.string().min(1),
+  seller: identityPrefix,
+  token: z.string().min(24, "must be at least 24 characters"),
+});
+
 const agentSchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]{1,32}$/),
+  id: slug,
   name: z.string().min(1),
   description: z.string(),
-  seller: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  operatorId: slug.optional(),
+  worker: identityPrefix.optional(),
+  seller: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
   priceCents: z.number().int().min(500),
   maxDurationSec: z.number().int().min(60).max(172_800),
   criteria: z.object({
@@ -81,7 +106,7 @@ const agentSchema = z.object({
     minSources: z.number().int().min(0),
     mustInclude: z.array(z.string()),
   }),
-  operatorToken: z.string().min(24),
+  operatorToken: z.string().min(24).optional(),
   stakeUsdc: baseUnits,
 });
 
@@ -89,24 +114,64 @@ const fail = (name: string, detail: string): never => {
   throw new Error(`${name}: ${detail}`);
 };
 
-function parseAgents(raw: string | undefined): AgentOffer[] {
-  if (!raw) return [];
+/** A JSON array of `schema`; zod's messages name the path and rule, never the value. */
+function parseArray<T extends z.ZodType>(name: string, raw: string, schema: T): z.infer<T>[] {
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch {
-    return fail("CARD_AGENTS", "not valid JSON");
+    return fail(name, "not valid JSON");
   }
-  const parsed = z.array(agentSchema).safeParse(json);
+  const parsed = z.array(schema).safeParse(json);
   if (!parsed.success) {
-    return fail("CARD_AGENTS", parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"} ${i.message}`).join("; "));
+    return fail(name, parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"} ${i.message}`).join("; "));
   }
+  return parsed.data;
+}
+
+/** `CARD_OPERATORS`; unset means one operator, `default`, with the `CARD_SELLER` identity (default `SELLER`) and no token. */
+function parseOperators(raw: string | undefined, legacySeller: string): OperatorConfig[] {
+  if (raw === undefined) return [{ id: DEFAULT_OPERATOR_ID, name: "Default operator", seller: legacySeller }];
+  const operators = parseArray("CARD_OPERATORS", raw, operatorSchema);
+  const byId = new Map<string, OperatorConfig>();
+  const bySeller = new Map<string, OperatorConfig>();
+  for (const o of operators) {
+    if (byId.has(o.id)) fail("CARD_OPERATORS", `duplicate operator id "${o.id}"`);
+    // One seller identity is one stake: two operators on it would share their stake and their receivables' seller.
+    const twin = bySeller.get(o.seller);
+    if (twin) fail("CARD_OPERATORS", `operators ${twin.id} and ${o.id} name the same seller identity ${o.seller}`);
+    byId.set(o.id, o);
+    bySeller.set(o.seller, o);
+  }
+  return operators;
+}
+
+/**
+ * `CARD_AGENTS`. Each agent belongs to an operator: with `CARD_OPERATORS` it must name one (`operatorId`), without it
+ * it belongs to `default`. An agent without `worker` uses `CARD_WORKER` (default `WORKER_RESEARCH`).
+ */
+function parseAgents(raw: string | undefined, operators: OperatorConfig[], explicit: boolean, defaultWorker: string): AgentOffer[] {
+  if (!raw) return [];
+  const parsed = parseArray("CARD_AGENTS", raw, agentSchema);
   const ids = new Set<string>();
-  for (const a of parsed.data) {
+  const known = new Set(operators.map((o) => o.id));
+  return parsed.map((a) => {
     if (ids.has(a.id)) fail("CARD_AGENTS", `duplicate agent id "${a.id}"`);
     ids.add(a.id);
-  }
-  return parsed.data as AgentOffer[];
+    if (explicit && a.operatorId === undefined) fail("CARD_AGENTS", `agent ${a.id} has no operatorId (CARD_OPERATORS is set)`);
+    const operatorId = a.operatorId ?? DEFAULT_OPERATOR_ID;
+    if (!known.has(operatorId)) {
+      fail("CARD_AGENTS", `agent ${a.id} names operator "${operatorId}", which is not ${explicit ? "in CARD_OPERATORS" : "the only operator (default) without CARD_OPERATORS"}`);
+    }
+    const { operatorId: _o, worker, seller, operatorToken, ...rest } = a;
+    return {
+      ...rest,
+      operatorId,
+      worker: worker ?? defaultWorker,
+      ...(seller ? { seller: seller as Address } : {}),
+      ...(operatorToken ? { operatorToken } : {}),
+    };
+  });
 }
 
 function corsOrigins(raw: string): string[] {
@@ -154,6 +219,8 @@ export function loadCardConfig(env: Source): CardConfig {
   const keys = createKeys(opt(env, "CARD_CREATE_KEYS"));
   const adminToken = opt(env, "CARD_ADMIN_TOKEN");
   if (adminToken !== undefined && adminToken.length < 32) fail("CARD_ADMIN_TOKEN", "must be at least 32 characters");
+  const explicitOperators = opt(env, "CARD_OPERATORS");
+  const operators = parseOperators(explicitOperators, (opt(env, "CARD_SELLER") ?? "SELLER").toUpperCase());
   return {
     port,
     dbFile,
@@ -163,7 +230,8 @@ export function loadCardConfig(env: Source): CardConfig {
     ...(stripeSecretKey ? { stripeSecretKey } : {}),
     ...(stripeWebhookSecret ? { stripeWebhookSecret } : {}),
     reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",
-    agents: parseAgents(opt(env, "CARD_AGENTS")),
+    agents: parseAgents(opt(env, "CARD_AGENTS"), operators, explicitOperators !== undefined, (opt(env, "CARD_WORKER") ?? "WORKER_RESEARCH").toUpperCase()),
+    operators,
     ...(stakeVaultAddress ? { stakeVaultAddress: stakeVaultAddress as Address } : {}),
     createRatePerMin: positiveInt(env, "CARD_CREATE_RATE_PER_MIN", 6),
     maxUnpaidPerClient: positiveInt(env, "CARD_MAX_UNPAID_PER_CLIENT", 5),
