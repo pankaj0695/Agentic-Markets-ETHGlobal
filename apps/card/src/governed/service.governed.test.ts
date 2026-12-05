@@ -556,3 +556,11 @@ describe("governed mode: the customer and audit views", () => {
     expect(() => h.plain().auditStack()).toThrow(/governed mode only/);
   });
 });
+
+describe("governed mode: the admin summary", () => {
+  it("adds the SettlementVault's float, outstanding, revenue, fee and caps", async () => {
+    const h = setup();
+    expect((await h.service.summary()).settlement).toEqual({ availableUsdc: "100000000", outstandingUsdc: "0", revenueUsdc: "0", feeBps: "200", maxPerSettleUsdc: "50000000", maxOutstandingUsdc: "1000000000" });
+    expect((await h.plain().summary()).settlement).toBeUndefined();
+  });
+});

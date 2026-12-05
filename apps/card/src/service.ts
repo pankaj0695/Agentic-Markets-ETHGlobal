@@ -162,6 +162,8 @@ export type AdminSummary = {
     minLockUsdc: string;
     operators: ({ operatorId: string; operator: Address; agents: string[] } & ({ stakeUsdc: string; freeUsdc: string; debtUsdc: string; locks: number } | { error: string }))[];
   };
+  /** Governed mode: the SettlementVault's float (USDC base units), outstanding, revenue, fee and caps, read now (or the read error). */
+  settlement?: Record<"availableUsdc" | "outstandingUsdc" | "revenueUsdc" | "feeBps" | "maxPerSettleUsdc" | "maxOutstandingUsdc", string> | { error: string };
 };
 
 const outcomeName = (o: number | undefined): "pass" | "fail" | undefined => (o === 1 ? "pass" : o === 2 ? "fail" : undefined);
@@ -504,6 +506,21 @@ export class JobService {
       }),
     );
     out.vault = { minLockUsdc: stake.minLock.toString(), operators };
+    if (this.d.governed) {
+      try {
+        const v = await this.d.governed.settlement.summary();
+        out.settlement = {
+          availableUsdc: v.available.toString(),
+          outstandingUsdc: v.outstanding.toString(),
+          revenueUsdc: v.revenue.toString(),
+          feeBps: v.feeBps.toString(),
+          maxPerSettleUsdc: v.maxPerSettle.toString(),
+          maxOutstandingUsdc: v.maxOutstanding.toString(),
+        };
+      } catch (err) {
+        out.settlement = { error: errorMessage(err) };
+      }
+    }
     return out;
   }
 
