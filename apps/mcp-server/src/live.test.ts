@@ -3,7 +3,7 @@ import { AquaRouterAbi, CreditFacilityAbi, RepaymentRouterAbi, type Env } from "
 import { BaseError, decodeFunctionData, encodeErrorResult, erc20Abi, getAddress, keccak256, maxUint256, RawContractError, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { merchantOrigins, type AgentKeyRole, type McpConfig } from "./config.js";
-import { exactApprovalCall, fundCalldata, inProcessAllowed, mirrorLogSource, toToolError } from "./live.js";
+import { createLiveAqua, exactApprovalCall, fundCalldata, inProcessAllowed, mirrorLogSource, toToolError } from "./live.js";
 import { enqueue } from "./orchestrator/queue.js";
 
 const CALL = { to: getAddress("0x00000000000000000000000000000000000000a3"), data: "0x" as Hex, description: "CreditFacility.reserve(...)" };
@@ -195,6 +195,32 @@ describe("mirrorLogSource", () => {
       const again = await source.logs(address);
       expect(again).toHaveLength(3);
       expect(urls[1]).toContain("timestamp=gt:1800000001.000000002");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+describe("createLiveAqua discovery", () => {
+  it("reads the Aqua logs from the mirror node, once for concurrent callers, without a relay log scan", async () => {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      urls.push(init?.body ? `${url} ${String(init.body)}` : url);
+      if (url.startsWith("https://mirror.example/api/v1/contracts/")) return new Response(JSON.stringify({ logs: [], links: { next: null } }), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    }) as typeof fetch;
+    try {
+      const env = { HEDERA_MIRROR_NODE_URL: "https://mirror.example/api/v1", HEDERA_JSON_RPC_URL: "https://relay.example/api" } as unknown as Env;
+      const cfg = { aquaFromBlock: 1n } as unknown as McpConfig;
+      const aqua = createLiveAqua(env, cfg, []);
+      const [a, b] = await Promise.all([aqua.discover(), aqua.discover()]);
+      expect(a).toEqual({ strategies: [], skipped: [] });
+      expect(b).toEqual({ strategies: [], skipped: [] });
+      const logReads = urls.filter((u) => /\/contracts\/0x[0-9a-fA-F]{40}\/results\/logs\?order=asc&limit=100$/.test(u));
+      expect(logReads).toHaveLength(1);
+      expect(urls.filter((u) => u.startsWith("https://relay.example"))).toEqual([]);
     } finally {
       globalThis.fetch = original;
     }
