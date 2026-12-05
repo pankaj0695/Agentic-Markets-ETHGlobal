@@ -25,6 +25,10 @@ export type Job = {
   receivableId?: Hex;
   fundedUsdc?: string;
   financeTx?: Hex;
+  /** A finance attempt ended in an error other than a decline: the receivable may exist on chain. Cleared on success. */
+  financeUnconfirmed?: boolean;
+  /** When the worker was started; it is started at most once. */
+  workerStartedAt?: number;
   deliverable?: { text: string; hash: Hex; deliveredAt: number };
   evaluation?: {
     verdict: "pass" | "fail";

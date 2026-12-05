@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { keccak256, toHex, type Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
-import { holdRef, jobCommitment } from "./credit.js";
+import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
 import { JobError, JobService } from "./service.js";
 import { JobStore } from "./store.js";
@@ -197,6 +197,7 @@ describe("hold_placed", () => {
       deadline: T0 + 3_600,
       acceptBy: T0 + 3_600 + DAY,
       fundedUsdc: "8000000",
+      workerStartedAt: T0,
     });
     expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "financed"]);
     expect(financeSpy).toHaveBeenCalledWith({
@@ -292,6 +293,7 @@ describe("hold_placed", () => {
     const { jobId, pi } = await hire(h);
     const j = job(h, jobId);
     expect(j.state).toBe("held");
+    expect(j.financeUnconfirmed).toBe(true);
     expect(j.failure).toBeUndefined();
     expect(j.history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("upstream unavailable") });
     expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error"]);
@@ -317,6 +319,99 @@ describe("hold_placed", () => {
     expect(finances[1]).toEqual(finances[0]);
     expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
     expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "financed"]);
+    expect(j.financeUnconfirmed).toBeUndefined();
+  });
+
+  describe("a held job with an unconfirmed finance attempt that leaves held", () => {
+    /** The first attempt funded the receivable but its response was lost: the job is held with the marker set. */
+    async function unconfirmed(h: H, errors = 1) {
+      h.credit.financeErrors = errors;
+      h.credit.financeErrorAfterFunding = true;
+      const hired = await hire(h);
+      expect(job(h, hired.jobId)).toMatchObject({ state: "held", financeUnconfirmed: true });
+      return hired;
+    }
+    const unconfirmedAudits = (h: H) => h.audits.filter((a) => a.type === "finance_unconfirmed");
+
+    it("by hold_canceled, replay succeeds: the receivable is recorded and the lenders covered, no worker", async () => {
+      const h = setup();
+      const { jobId, pi } = await unconfirmed(h);
+      const r = [...h.credit.receivables.values()][0]!;
+      h.stripe.holds.get(pi)!.status = "canceled";
+      await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+      const j = job(h, jobId);
+      expect(j).toMatchObject({
+        state: "covered",
+        failure: "HOLD_LOST",
+        receivableId: r.receivableId,
+        fundedUsdc: "8000000",
+        financeTx: r.txHash,
+        cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "5000000", lenderLoss: "0" },
+      });
+      expect(j.financeUnconfirmed).toBeUndefined();
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "holdLost", "released", "covered"]);
+      expect(h.reserve.stakeOf(seller)).toBe(0n);
+      expect(h.reserve.reserve()).toBe(45_000_000n);
+      expect(h.credit.receivables.size).toBe(1);
+      expect(h.worker.started).toEqual([]);
+      expect(unconfirmedAudits(h)).toEqual([]);
+    });
+
+    it("by hold_canceled, replay fails: released with one finance_unconfirmed audit and the marker kept", async () => {
+      const h = setup();
+      const { jobId, pi } = await unconfirmed(h, 2);
+      h.stripe.holds.get(pi)!.status = "canceled";
+      await h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: pi, jobId });
+      const j = job(h, jobId);
+      expect(j).toMatchObject({ state: "released", failure: "HOLD_LOST", financeUnconfirmed: true });
+      expect(j.receivableId).toBeUndefined();
+      expect(unconfirmedAudits(h)).toEqual([{ type: "finance_unconfirmed", jobId, at: T0, fields: { paymentIntentId: pi } }]);
+      expect(h.reserve.stakeOf(seller)).toBe(3_000_000n);
+      await h.service.sweep();
+      expect(job(h, jobId).state).toBe("released");
+      expect(unconfirmedAudits(h)).toHaveLength(1);
+      expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(2);
+      expect(h.worker.started).toEqual([]);
+    });
+
+    it("by CreditDeclined on a sweep retry, replay succeeds: the receivable is recorded and the lenders covered, no worker", async () => {
+      const h = setup();
+      const { jobId, pi } = await unconfirmed(h);
+      const r = [...h.credit.receivables.values()][0]!;
+      vi.spyOn(h.credit, "finance").mockRejectedValueOnce(new CreditDeclined(["BUYER_LIMIT"]));
+      await h.service.sweep();
+      const j = job(h, jobId);
+      expect(j).toMatchObject({
+        state: "covered",
+        failure: "CREDIT_DECLINED",
+        receivableId: r.receivableId,
+        fundedUsdc: "8000000",
+        cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "5000000" },
+      });
+      expect(j.financeUnconfirmed).toBeUndefined();
+      expect(events(h, jobId)).toEqual(["created", "holdConfirmed", "error", "financingFailed", "released", "covered"]);
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(h.reserve.reserve()).toBe(45_000_000n);
+      expect(h.credit.receivables.size).toBe(1);
+      expect(h.worker.started).toEqual([]);
+      expect(unconfirmedAudits(h)).toEqual([]);
+    });
+
+    it("by CreditDeclined on a sweep retry, replay fails: released with one finance_unconfirmed audit and the marker kept", async () => {
+      const h = setup();
+      const { jobId, pi } = await unconfirmed(h);
+      h.credit.decline = ["BUYER_LIMIT"];
+      await h.service.sweep();
+      const j = job(h, jobId);
+      expect(j).toMatchObject({ state: "released", failure: "CREDIT_DECLINED", financeUnconfirmed: true });
+      expect(j.receivableId).toBeUndefined();
+      expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+      expect(unconfirmedAudits(h)).toEqual([{ type: "finance_unconfirmed", jobId, at: T0, fields: { paymentIntentId: pi } }]);
+      expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(3);
+      await h.service.sweep();
+      expect(unconfirmedAudits(h)).toHaveLength(1);
+      expect(h.worker.started).toEqual([]);
+    });
   });
 
   it("financing still unconfirmed past the deadline: released with FINANCE_UNCONFIRMED and audited for reconciliation", async () => {
@@ -650,6 +745,8 @@ describe("hold lost, sweep and view", () => {
     await Promise.all([first, second]);
     expect(events(h, created.jobId)).toEqual(["created", "holdConfirmed", "financed", "holdLost", "released", "covered"]);
     expect(job(h, created.jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST", fundedUsdc: "8000000", cover: { owedUsdc: "8000000" } });
+    expect(h.worker.started).toEqual([]);
+    expect(job(h, created.jobId).workerStartedAt).toBeUndefined();
   });
 
   it("a hold_canceled that arrives while the hold is being read is applied once the hold_placed handling finishes", async () => {
@@ -731,11 +828,34 @@ describe("hold lost, sweep and view", () => {
     const { jobId } = await hire(h);
     const j = job(h, jobId);
     // the record a crash between storing the hold and financing it leaves behind
-    h.store.put({ ...j, state: "held", receivableId: undefined, fundedUsdc: undefined, financeTx: undefined, history: j.history.slice(0, 2) });
+    h.store.put({
+      ...j,
+      state: "held",
+      receivableId: undefined,
+      fundedUsdc: undefined,
+      financeTx: undefined,
+      workerStartedAt: undefined,
+      history: j.history.slice(0, 2),
+    });
     h.worker.started.length = 0;
     await h.service.sweep();
     expect(job(h, jobId)).toMatchObject({ state: "financed", receivableId: j.receivableId, fundedUsdc: "8000000" });
     expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
+  });
+
+  it("sweep starts the worker for a financed job a crash left unstarted, once", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    h.store.put({ ...job(h, jobId), workerStartedAt: undefined }); // crashed between storing financed and starting
+    h.worker.started.length = 0;
+    h.clock.advance(60);
+    await h.service.sweep();
+    await h.service.sweep();
+    expect(h.worker.started.map((s) => s.id)).toEqual([jobId]);
+    expect(job(h, jobId)).toMatchObject({ state: "financed", workerStartedAt: T0 + 60 });
+    // a redelivered hold_placed does not start it again either
+    await h.service.onCardEvent({ id: "evt_redelivered", type: "hold_placed", paymentIntentId: job(h, jobId).paymentIntentId!, jobId });
+    expect(h.worker.started).toHaveLength(1);
   });
 
   it("one job's error does not stop the sweep", async () => {

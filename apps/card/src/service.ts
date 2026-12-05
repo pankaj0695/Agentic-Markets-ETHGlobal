@@ -130,13 +130,12 @@ export class JobService {
   /** Handles a verified webhook event once: the event is marked seen only after its handling succeeded. */
   async onCardEvent(event: CardEvent): Promise<void> {
     if (event.type === "ignored") return;
-    const financed = await this.serial(`event:${event.id}`, async () => {
-      if (this.d.store.seenEvent(event.id)) return undefined;
-      const out = await this.handle(event);
+    await this.serial(`event:${event.id}`, async () => {
+      if (this.d.store.seenEvent(event.id)) return;
+      await this.handle(event);
       this.d.store.markEvent(event.id);
-      return out;
     });
-    if (financed) this.startWorker(financed);
+    if (event.type === "hold_placed" && event.jobId) await this.startWorker(event.jobId);
   }
 
   /** The agent's delivery: stored, evaluated, then passed or failed (an evaluator error propagates; sweep retries). */
@@ -175,8 +174,8 @@ export class JobService {
       const tipPending = listed.state === "settled" && !listed.tip;
       if (!tipPending && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
       try {
-        const financed = await this.serial(listed.id, () => this.resume(listed.id));
-        if (financed) this.startWorker(financed);
+        await this.serial(listed.id, () => this.resume(listed.id));
+        await this.startWorker(listed.id);
       } catch (err) {
         this.d.log?.("card sweep: job failed", { jobId: listed.id, error: errorMessage(err) });
       }
@@ -215,33 +214,33 @@ export class JobService {
 
   // --- webhook handling (each runs inside the job's queue) ---
 
-  /** Returns the job when it was just financed, so the caller starts the worker outside the job's queue. */
-  private async handle(event: Exclude<CardEvent, { type: "ignored" }>): Promise<Job | undefined> {
+  private async handle(event: Exclude<CardEvent, { type: "ignored" }>): Promise<void> {
     if (event.type === "hold_placed") {
       const jobId = event.jobId;
-      if (!jobId) return undefined;
-      return this.serial(jobId, () => this.onHoldPlaced(jobId, event.paymentIntentId));
+      if (jobId) await this.serial(jobId, () => this.onHoldPlaced(jobId, event.paymentIntentId));
+      return;
     }
     // By job id when the event has one: inside the job's queue an in-flight hold_placed has stored the payment intent.
     const jobId = (event.type === "hold_canceled" ? event.jobId : undefined) ?? this.d.store.byPaymentIntent(event.paymentIntentId)?.id;
-    if (!jobId) return undefined;
+    if (!jobId) return;
     await this.serial(jobId, async () => {
       const job = this.d.store.get(jobId);
       if (!job || job.paymentIntentId !== event.paymentIntentId) return;
       if (event.type === "hold_canceled") {
-        if (HOLD_LOSABLE.has(job.state)) await this.fail(job, "holdLost", "HOLD_LOST");
+        if (!HOLD_LOSABLE.has(job.state)) return;
+        await this.reconcileFinance(job);
+        await this.fail(job, "holdLost", "HOLD_LOST");
         return;
       }
       job.disputed = true;
       this.d.store.put(job);
       this.d.audit?.({ type: "dispute_opened", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: event.paymentIntentId } });
     });
-    return undefined;
   }
 
-  private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<Job | undefined> {
+  private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<void> {
     const job = this.d.store.get(jobId);
-    if (!job || job.state !== "requested") return undefined;
+    if (!job || job.state !== "requested") return;
     const agent = this.agentOf(job);
     const hold = await this.d.stripe.getHold(paymentIntentId);
     const total = job.priceCents + job.maxTipCents;
@@ -271,41 +270,73 @@ export class JobService {
   }
 
   /** Frees the customer's funds first: if the cancel fails the job stays requested and the redelivered event retries. */
-  private async refuse(job: Job, paymentIntentId: string, events: JobEvent[], failure: string): Promise<undefined> {
+  private async refuse(job: Job, paymentIntentId: string, events: JobEvent[], failure: string): Promise<void> {
     await this.d.stripe.cancel(paymentIntentId, `cancel:${job.id}`);
     this.advance(job, events, { paymentIntentId, failure });
-    return undefined;
   }
 
-  private async finance(job: Job): Promise<Job | undefined> {
-    const pi = job.paymentIntentId!;
+  private financeInput(job: Job): Parameters<CreditPort["finance"]>[0] {
+    return {
+      jobId: job.id,
+      agentId: job.agentId,
+      seller: job.seller,
+      amountUsdc: centsToUsdc(BigInt(job.priceCents)),
+      dueDate: BigInt(job.captureBefore!),
+      buyerRef: holdRef(job.paymentIntentId!),
+      detailsCommitment: jobCommitment(job),
+    };
+  }
+
+  private async finance(job: Job): Promise<void> {
     let funded: Awaited<ReturnType<CreditPort["finance"]>>;
     try {
-      funded = await this.d.credit.finance({
-        jobId: job.id,
-        agentId: job.agentId,
-        seller: job.seller,
-        amountUsdc: centsToUsdc(BigInt(job.priceCents)),
-        dueDate: BigInt(job.captureBefore!),
-        buyerRef: holdRef(pi),
-        detailsCommitment: jobCommitment(job),
-      });
+      funded = await this.d.credit.finance(this.financeInput(job));
     } catch (err) {
       if (!(err instanceof CreditDeclined)) {
         // The receivable may have been funded with only the response lost: stay held, sweep replays the same finance.
+        job.financeUnconfirmed = true;
         this.recordError(job, "finance", err);
-        return undefined;
+        return;
       }
       this.d.log?.("card job financing declined", { jobId: job.id, error: errorMessage(err) });
+      await this.reconcileFinance(job);
       await this.fail(job, "financingFailed", "CREDIT_DECLINED", errorMessage(err));
-      return undefined;
+      return;
     }
+    delete job.financeUnconfirmed;
     this.advance(job, "financed", { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
-    return job;
   }
 
-  /** The worker runs outside the job's queue (it delivers through `deliver`); a rejection is recorded, not thrown. */
-  private startWorker(job: Job): void {
+  /**
+   * A held job leaving `held` after an unconfirmed finance attempt may still own a funded receivable. One idempotent
+   * replay: on success the receivable is recorded (persisted by the caller's transition) so the failure path covers
+   * the lenders; otherwise one `finance_unconfirmed` audit for reconciling on chain, and the marker stays.
+   */
+  private async reconcileFinance(job: Job): Promise<void> {
+    if (!job.financeUnconfirmed || job.receivableId) return;
+    try {
+      const funded = await this.d.credit.finance(this.financeInput(job));
+      delete job.financeUnconfirmed;
+      Object.assign(job, { receivableId: funded.receivableId, fundedUsdc: funded.fundedUsdc.toString(), financeTx: funded.txHash });
+    } catch (err) {
+      this.recordError(job, "finance replay", err);
+      this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+    }
+  }
+
+  /**
+   * Starts the worker at most once, only while the job is `financed`: the marker is persisted in the job's queue, then
+   * the worker runs outside it (it delivers through `deliver`). A rejection is recorded, not thrown.
+   */
+  private async startWorker(jobId: string): Promise<void> {
+    const job = await this.serial(jobId, async () => {
+      const current = this.d.store.get(jobId);
+      if (!current || current.state !== "financed" || current.workerStartedAt !== undefined) return undefined;
+      current.workerStartedAt = this.d.now();
+      this.d.store.put(current);
+      return current;
+    });
+    if (!job) return;
     let started: Promise<void>;
     try {
       started = this.d.worker.start(structuredClone(job));
@@ -354,8 +385,8 @@ export class JobService {
         this.advance(job, "captured", { capturedCents });
       }
       if (job.state === "captured") {
-        const repayTx = job.repayTx ?? (await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1")).txHash;
-        this.advance(job, "repaid", { repayTx });
+        const { txHash } = await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1");
+        this.advance(job, "repaid", { repayTx: txHash });
       }
     } catch (err) {
       this.recordError(job, "capture path", err);
@@ -426,41 +457,41 @@ export class JobService {
 
   // --- sweep ---
 
-  private async resume(jobId: string): Promise<Job | undefined> {
+  private async resume(jobId: string): Promise<void> {
     const job = this.d.store.get(jobId);
-    if (!job) return undefined;
+    if (!job) return;
     switch (job.state) {
       case "held":
         if (this.d.now() <= job.deadline!) return this.finance(job);
         // Still unconfirmed at the deadline: give up and leave a trail for reconciling the receivable on chain.
         this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
         await this.fail(job, "financingFailed", "FINANCE_UNCONFIRMED");
-        return undefined;
+        return;
       case "financed":
         if (this.d.now() > job.deadline!) await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
-        return undefined;
+        return;
       case "delivered":
         await this.evaluateDelivery(job);
-        return undefined;
+        return;
       case "passed":
         if (this.d.now() > job.acceptBy!) {
           this.advance(job, "accepted", { rating: null });
           await this.capturePath(job);
         }
-        return undefined;
+        return;
       case "accepted":
       case "captured":
         await this.capturePath(job);
-        return undefined;
+        return;
       case "settled":
         await this.tipStep(job);
-        return undefined;
+        return;
       case "failed":
       case "released":
         await this.failurePath(job);
-        return undefined;
+        return;
       default:
-        return undefined;
+        return;
     }
   }
 
