@@ -1,9 +1,9 @@
-import { PurchaseError, type PurchaseOutcome, type PurchaseRequest, type WorkerBudget } from "@casheth/agents";
+import { PurchaseError, ToolCallError, type PurchaseOutcome, type PurchaseRequest, type WorkerBudget } from "@casheth/agents";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { evaluate } from "./evaluate.js";
 import type { Job } from "./store.js";
-import { composeReport, researchWorker } from "./worker.js";
+import { DRAIN_EVERY_MS, DRAIN_MAX_WAIT_MS, composeReport, researchWorker } from "./worker.js";
 
 const RECEIVABLE: Hex = `0x${"ab".repeat(32)}`;
 const WORKER: Address = "0x3333333333333333333333333333333333333333";
@@ -44,7 +44,10 @@ const financedJob = (over: Partial<Job> = {}): Job => ({
 type Step = PurchaseOutcome | Error | (() => Promise<PurchaseOutcome>);
 
 /** `script` answers each `buy` in turn (the last answer repeats); an Error is thrown, a function is awaited. */
-function fakes(script: Step | Step[], o: { release?: (spendId: Hex) => Promise<{ txHash: Hex }> } = {}) {
+function fakes(
+  script: Step | Step[],
+  o: { release?: (spendId: Hex, n: number) => Promise<{ txHash: Hex }>; everyMs?: number; maxWaitMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+) {
   const steps = Array.isArray(script) ? script : [script];
   const calls: string[] = [];
   const budgets: { id: Hex; budgets: WorkerBudget[] }[] = [];
@@ -52,6 +55,7 @@ function fakes(script: Step | Step[], o: { release?: (spendId: Hex) => Promise<{
   const releases: Hex[] = [];
   const delivered: { jobId: string; text: string }[] = [];
   const logs: { message: string; fields?: Record<string, unknown> }[] = [];
+  const sleeps: number[] = [];
   const seller = {
     async setBudgets(id: Hex, b: WorkerBudget[]) {
       calls.push(`setBudgets ${id.slice(0, 6)}`);
@@ -70,7 +74,7 @@ function fakes(script: Step | Step[], o: { release?: (spendId: Hex) => Promise<{
     async release(spendId: Hex) {
       calls.push("release");
       releases.push(spendId);
-      return o.release ? o.release(spendId) : { txHash: `0x${"02".repeat(32)}` as Hex };
+      return o.release ? o.release(spendId, releases.length) : { txHash: `0x${"02".repeat(32)}` as Hex };
     },
   };
   const port = researchWorker({
@@ -83,8 +87,18 @@ function fakes(script: Step | Step[], o: { release?: (spendId: Hex) => Promise<{
       delivered.push({ jobId, text });
     },
     log: (message, fields) => logs.push({ message, ...(fields ? { fields } : {}) }),
+    drain: {
+      ...(o.everyMs !== undefined ? { everyMs: o.everyMs } : {}),
+      ...(o.maxWaitMs !== undefined ? { maxWaitMs: o.maxWaitMs } : {}),
+      sleep:
+        o.sleep ??
+        (async (ms: number) => {
+          calls.push(`sleep ${ms}`);
+          sleeps.push(ms);
+        }),
+    },
   });
-  return { port, calls, budgets, buys, releases, delivered, logs };
+  return { port, calls, budgets, buys, releases, delivered, logs, sleeps };
 }
 
 const JOB = "job_0123456789abcdef";
@@ -157,7 +171,7 @@ describe("researchWorker", () => {
     expect(f.delivered).toEqual([]);
   });
 
-  it("cannot release after a pay-stage rejection (the outcome carries no spend id) and says so", async () => {
+  it("cannot release after a pay-stage rejection that carries no spend id, and says so", async () => {
     const f = fakes({ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED" });
     await expect(f.port.start(financedJob())).rejects.toThrow(/pay.*COSIGNER_REFUSED/);
     expect(f.releases).toEqual([]);
@@ -209,6 +223,105 @@ describe("researchWorker", () => {
     await expect(a).rejects.toThrow(/WALLET_BUSY/);
     await b;
     expect(f.delivered.map((d) => d.jobId)).toEqual(["job_b"]);
+  });
+
+  describe("pending reservations", () => {
+    const NOT_EXPIRED = () => Promise.reject(new ToolCallError("release_spend", { code: "RESERVATION_NOT_EXPIRED" }));
+    const OK = { txHash: `0x${"02".repeat(32)}` as Hex };
+    const jobB = () => financedJob({ id: "job_b", receivableId: `0x${"ef".repeat(32)}` });
+    const jobC = () => financedJob({ id: "job_c", receivableId: `0x${"fe".repeat(32)}` });
+
+    it("keeps a refused release and retries it every 30 s before the next job's purchase", async () => {
+      // Immediate release (1) refused; the next job's drain is refused twice more, then succeeds.
+      const f = fakes([new PurchaseError(SPEND, new Error("relay timeout")), COMMITTED], { release: (_s, n) => (n <= 3 ? NOT_EXPIRED() : Promise.resolve(OK)) });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      f.calls.length = 0;
+      await f.port.start(jobB());
+      expect(f.calls).toEqual(["release", "sleep 30000", "release", "sleep 30000", "release", "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+      expect(f.releases).toEqual([SPEND, SPEND, SPEND, SPEND]);
+      const attempts = f.logs.filter((l) => l.fields?.spendId === SPEND && /pending reservation/.test(l.message));
+      expect(attempts.map((l) => l.message)).toEqual([
+        "card worker: pending reservation still open",
+        "card worker: pending reservation still open",
+        "card worker: pending reservation cleared",
+      ]);
+
+      f.calls.length = 0;
+      await f.port.start(jobC());
+      expect(f.calls).toEqual(["setBudgets 0xfefe", "buy job_c", "deliver job_c"]);
+    });
+
+    it("puts a pay-stage rejection's spend id on the list and releases it before the next purchase", async () => {
+      const f = fakes([{ status: "rejected", stage: "pay", code: "COSIGNER_REFUSED", spendId: SPEND }, COMMITTED]);
+      await expect(f.port.start(financedJob())).rejects.toThrow(/pay.*COSIGNER_REFUSED/);
+      expect(f.releases).toEqual([]);
+      await f.port.start(jobB());
+      expect(f.calls.slice(2)).toEqual(["release", "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+      expect(f.releases).toEqual([SPEND]);
+    });
+
+    it("replays a still-uncommitted purchase before the next job's purchase, with the original request", async () => {
+      const f = fakes([UNCOMMITTED("T"), UNCOMMITTED("T"), UNCOMMITTED("T"), COMMITTED]);
+      await f.port.start(financedJob());
+      f.calls.length = 0;
+      await f.port.start(jobB());
+      expect(f.calls).toEqual([`buy ${JOB}`, "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+      expect(f.buys[3]).toEqual(f.buys[0]);
+      expect(f.releases).toEqual([]);
+    });
+
+    it("goes ahead after the maximum wait, keeps the leftover for the next job, and never fails the job by itself", async () => {
+      const f = fakes([new PurchaseError(SPEND, new Error("relay timeout")), COMMITTED], { everyMs: 1_000, maxWaitMs: 3_000, release: () => NOT_EXPIRED() });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      f.calls.length = 0;
+      await f.port.start(jobB());
+      expect(f.calls).toEqual(["release", "sleep 1000", "release", "sleep 1000", "release", "sleep 1000", "release", "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+      expect(f.logs.some((l) => /still open after waiting/.test(l.message) && (l.fields?.spendIds as Hex[]).includes(SPEND))).toBe(true);
+      f.calls.length = 0;
+      await f.port.start(jobC());
+      expect(f.calls[0]).toBe("release");
+    });
+
+    it("defaults to retrying every 30 s for up to 15 minutes", async () => {
+      const f = fakes([new PurchaseError(SPEND, new Error("x")), COMMITTED], { release: () => NOT_EXPIRED() });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      await f.port.start(jobB());
+      expect(DRAIN_EVERY_MS).toBe(30_000);
+      expect(DRAIN_MAX_WAIT_MS).toBe(900_000);
+      expect(f.sleeps).toHaveLength(30);
+      expect(f.sleeps.every((ms) => ms === 30_000)).toBe(true);
+    });
+
+    it("drops a reservation that is no longer open without waiting", async () => {
+      const f = fakes([new PurchaseError(SPEND, new Error("x")), COMMITTED], {
+        release: (_s, n) => (n === 1 ? NOT_EXPIRED() : Promise.reject(new ToolCallError("release_spend", { code: "RESERVATION_NOT_OPEN" }))),
+      });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      f.calls.length = 0;
+      await f.port.start(jobB());
+      expect(f.calls).toEqual(["release", "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+    });
+
+    it("switches a reservation that turns out to be paid to a commit replay", async () => {
+      const f = fakes([new PurchaseError(SPEND, new Error("x")), COMMITTED], {
+        release: () => Promise.reject(new ToolCallError("release_spend", { code: "RESERVATION_PAID" })),
+      });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      expect(f.calls).toEqual(["setBudgets 0xabab", `buy ${JOB}`, "release"]);
+      f.calls.length = 0;
+      await f.port.start(jobB());
+      expect(f.calls).toEqual([`buy ${JOB}`, "setBudgets 0xefef", "buy job_b", "deliver job_b"]);
+    });
+
+    it("survives a drain whose release and sleep both throw", async () => {
+      const f = fakes([new PurchaseError(SPEND, new Error("x")), COMMITTED], {
+        release: () => Promise.reject(new Error("socket hang up")),
+        sleep: () => Promise.reject(new Error("timer broke")),
+      });
+      await expect(f.port.start(financedJob())).rejects.toBeInstanceOf(PurchaseError);
+      await f.port.start(jobB());
+      expect(f.delivered.map((d) => d.jobId)).toEqual(["job_b"]);
+    });
   });
 
   it("refuses a job without a receivable or funded amount before touching the budget", async () => {
