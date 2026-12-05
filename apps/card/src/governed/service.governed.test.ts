@@ -228,3 +228,117 @@ describe("governed mode: create, attest and the guarded finance", () => {
   });
 });
 
+
+/** Hires, then delivers through the service's own worker path (the operator's delivery signer signs). */
+async function delivered(h: H, text = GOOD) {
+  const hired = await hire(h);
+  await h.service.deliver(hired.jobId, text);
+  return hired;
+}
+
+describe("governed mode: deliveries and the evaluators' verdict", () => {
+  it("the worker path's delivery is signed by the operator's delivery signer; a Pass verdict makes the job passed at once", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    const j = job(h, jobId);
+    const id = rid(h, pi);
+    expect(h.gov.deliveries).toEqual([{ jobId, receivableId: id, deliverableHash: keccak256(toHex(GOOD)) }]);
+    expect(j.deliverySignature).toBe(`0x${"cd".repeat(65)}`);
+    const ask = h.gov.asked.find((a) => a.path === "/evaluate")!;
+    expect(ask.role).toBe("evaluators");
+    expect(ask.body).toEqual({
+      receivableId: id,
+      spec: { id: jobId, agentId: agent.id, brief: BRIEF, criteria: agent.criteria, priceCents: 2_000, maxTipCents: 600 },
+      deliverable: GOOD,
+      deliverySignature: j.deliverySignature,
+      issuedAt: T0,
+    });
+    expect(j.state).toBe("passed");
+    expect(j.verdict).toEqual({ outcome: 1, tx: expect.stringMatching(/^0x/), signers: expect.any(Array), issuedAt: T0, submittedAt: T0, finalAt: T0 + WINDOW });
+    expect(j.evaluation).toEqual({ verdict: "pass", checks: [{ name: "judge", ok: true, detail: "evaluator's own judgement" }] });
+    expect(events(h, jobId).slice(-3)).toEqual(["delivered", "verdict_submitted", "evaluatedPass"]);
+    expect(audited(h, "verdict_submitted")[0]!.fields).toMatchObject({ outcome: 1, finalAt: T0 + WINDOW });
+  });
+
+  it("an external operator's delivery must carry the seller's Delivery signature", async () => {
+    const h = setup();
+    const { jobId, pi } = await hire(h);
+    await expectJobError(h.service.deliver(jobId, GOOD, { external: true }), "DELIVERY_NOT_SIGNED", 422);
+    const wrong = await privateKeyToAccount(`0x${"77".repeat(32)}`).signTypedData(cardTypedData("Delivery", verdictsDomain(STACK.verdictRegistry, 296), { id: rid(h, pi), deliverableHash: keccak256(toHex(GOOD)) }) as never);
+    await expectJobError(h.service.deliver(jobId, GOOD, { external: true, deliverySignature: wrong }), "DELIVERY_NOT_SIGNED", 422);
+    expect(job(h, jobId).state).toBe("financed");
+    const right = await sellerAccount.signTypedData(cardTypedData("Delivery", verdictsDomain(STACK.verdictRegistry, 296), { id: rid(h, pi), deliverableHash: keccak256(toHex(GOOD)) }) as never);
+    await h.service.deliver(jobId, GOOD, { external: true, deliverySignature: right });
+    expect(job(h, jobId)).toMatchObject({ state: "passed", deliverySignature: right });
+    expect(h.gov.deliveries).toEqual([]);
+  });
+
+  it("a Fail verdict keeps the job delivered through the dispute window, then fails it: hold cancelled and voided, the vault covers", async () => {
+    const h = setup();
+    h.gov.evaluatorOutcome = () => 2;
+    const { jobId, pi } = await delivered(h);
+    expect(job(h, jobId)).toMatchObject({ state: "delivered", verdict: { outcome: 2 }, evaluation: { verdict: "fail" } });
+    h.clock.advance(WINDOW);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("delivered");
+    h.clock.advance(1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.failure).toBe("EVALUATION_FAILED");
+    expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
+    expect(j.holdVoided).toEqual({ tx: expect.stringMatching(/^0x/) });
+    expect(h.gov.asked.find((a) => a.path === "/attest/void")!.body).toEqual({ paymentIntentId: pi, issuedAt: T0 + WINDOW + 1 });
+    expect(j.state).toBe("covered");
+    expect(j.cover).toMatchObject({ owedUsdc: "8000000", fromStake: "8000000", fromReserve: "0" });
+    expect(events(h, jobId).slice(-5)).toEqual(["verdict_submitted", "evaluatedFail", "released", "hold_voided", "covered"]);
+  });
+
+  it("no evaluator quorum: the job waits delivered, and fails EVALUATION_UNAVAILABLE at acceptBy (covered on the void ground)", async () => {
+    const h = setup();
+    h.gov.quorumFails["/evaluate"] = 99;
+    const { jobId } = await delivered(h);
+    expect(job(h, jobId).state).toBe("delivered");
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringMatching(/^verdict: signer quorum not met/) });
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("delivered");
+    h.clock.advance(3_600 + DAY + 1);
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j.failure).toBe("EVALUATION_UNAVAILABLE");
+    expect(j.holdVoided).toBeDefined();
+    expect(j.state).toBe("covered");
+  });
+
+  it("a STALE_VERDICT revert is one verdict_stale audit line, retried by the sweep with a fresh issuedAt", async () => {
+    const h = setup();
+    h.gov.refuse["VerdictRegistry.submit"] = { reason: "STALE_VERDICT", times: 2 };
+    const { jobId } = await delivered(h);
+    expect(job(h, jobId).state).toBe("delivered");
+    h.clock.advance(30);
+    await h.service.sweep();
+    expect(audited(h, "verdict_stale")).toHaveLength(1);
+    h.clock.advance(30);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("passed");
+    expect(h.gov.asked.filter((a) => a.path === "/evaluate").map((a) => a.body.issuedAt)).toEqual([T0, T0 + 30, T0 + 60]);
+  });
+
+  it("refuses a Verdict about another deliverable and submits nothing", async () => {
+    const h = setup();
+    h.gov.tamper = (path, s) => (path === "/evaluate" ? { ...s, deliverableHash: keccak256(toHex("other")) } : s);
+    const { jobId } = await delivered(h);
+    expect(job(h, jobId).state).toBe("delivered");
+    expect(job(h, jobId).history.at(-1)!.detail).toMatch(/the Verdict the signers returned names deliverableHash/);
+    expect(h.gov.writes).not.toContain("VerdictRegistry.submit");
+  });
+
+  it("adopts a verdict already on chain instead of collecting one", async () => {
+    const h = setup();
+    h.gov.quorumFails["/evaluate"] = 1;
+    const { jobId, pi } = await delivered(h);
+    h.gov.verdictRows.set(rid(h, pi).toLowerCase(), { outcome: 1, specHash: `0x${"00".repeat(32)}`, deliverableHash: keccak256(toHex(GOOD)), issuedAt: T0, submittedAt: T0, challenger: "0x0000000000000000000000000000000000000000", disputedAt: 0, resolved: false });
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "passed", verdict: { outcome: 1, signers: [] } });
+    expect(job(h, jobId).history.find((e) => e.event === "verdict_submitted")!.detail).toBe("found on chain");
+  });
+});
