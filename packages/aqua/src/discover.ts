@@ -101,24 +101,33 @@ const isLifecycle = (l: MirrorLog) => {
 };
 
 /**
- * Aqua's logs after the consensus timestamp `after` (all of them when undefined), in chain order, and the timestamp
- * of the last log returned. Topics are filtered here, not by the mirror: its `topic0` filter demands a timestamp
- * range of at most 7 days, while the unfiltered history is small (about 120 logs a month on testnet).
+ * A contract's logs from the mirror node after the consensus timestamp `opts.after` (all of them when undefined), in
+ * chain order, keeping those `opts.keep` accepts (all without it), and the timestamp of the last log read. Topics
+ * are filtered here, not by the mirror: its `topic0` filter demands a timestamp range of at most 7 days, while the
+ * unfiltered histories of our contracts are small (Aqua: about 120 logs a month on testnet).
  */
-async function mirrorAquaLogs(get: MirrorGet, aqua: Address, after: string | undefined): Promise<{ logs: Log[]; cursor: string | undefined }> {
+export async function mirrorContractLogs(
+  get: MirrorGet,
+  address: Address,
+  opts: { after?: string; keep?: (l: MirrorLog) => boolean } = {},
+): Promise<{ logs: Log[]; cursor: string | undefined }> {
+  const { after, keep } = opts;
   const out: Log[] = [];
   let cursor = after;
-  let next: string | null = `/contracts/${aqua}/results/logs?order=asc&limit=100${after ? `&timestamp=gt:${after}` : ""}`;
+  let next: string | null = `/contracts/${address}/results/logs?order=asc&limit=100${after ? `&timestamp=gt:${after}` : ""}`;
   while (next) {
     const body: { logs: MirrorLog[]; links?: { next?: string | null } } = await get(next);
     for (const l of body.logs) {
-      if (isLifecycle(l)) out.push(fromMirrorLog(l));
+      if (!keep || keep(l)) out.push(fromMirrorLog(l));
       cursor = l.timestamp;
     }
     next = body.links?.next ?? null;
   }
   return { logs: out, cursor };
 }
+
+/** Aqua's `Shipped` and `Docked` logs after `after` (see `mirrorContractLogs`). */
+const mirrorAquaLogs = (get: MirrorGet, aqua: Address, after: string | undefined) => mirrorContractLogs(get, aqua, { ...(after ? { after } : {}), keep: isLifecycle });
 
 /**
  * Remembers the Aqua logs already read, so a long-running server reads only what is new since its last discovery

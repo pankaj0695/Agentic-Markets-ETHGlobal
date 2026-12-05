@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getAddress, type Address, type Hex, type Log } from "viem";
-import { createAquaLogCache, fromMirrorLog, type MirrorLog } from "./discover.js";
+import { createAquaLogCache, fromMirrorLog, mirrorContractLogs, type MirrorLog } from "./discover.js";
 
 const AQUA = getAddress("0x00000000000000000000000000000000000000aa");
 const SHIPPED = "0xdc3622e06fb145651f567d421c9ef261d71d43e3778b761907bc0d70d42e52b0" as Hex;
@@ -66,6 +66,28 @@ describe("fromMirrorLog", () => {
 
   it("reads a missing data field as empty bytes", () => {
     expect(fromMirrorLog({ ...mlog(1, "1.0"), data: null }).data).toBe("0x");
+  });
+});
+
+describe("mirrorContractLogs", () => {
+  it("pages through any contract's logs in chain order, keeps those `keep` accepts and returns the last timestamp read", async () => {
+    const next = "/api/v1/contracts/x/results/logs?order=asc&limit=100&timestamp=gte:2.0&index=gt:0";
+    const mirror = fakeMirror({
+      [FIRST]: { logs: [mlog(10, "1.0", PUSHED), mlog(11, "2.0")], links: { next } },
+      [next]: { logs: [mlog(12, "3.0", PUSHED)], links: { next: null } },
+    });
+    const out = await mirrorContractLogs(mirror.get, AQUA, { keep: (l) => l.topics[0] === PUSHED });
+    expect(mirror.requests).toEqual([FIRST, next]);
+    expect(out.logs.map((l) => l.blockNumber)).toEqual([10n, 12n]);
+    expect(out.cursor).toBe("3.0");
+  });
+
+  it("asks only for logs after `after` and keeps every log without `keep`", async () => {
+    const mirror = fakeMirror({ [after("2.5")]: { logs: [mlog(20, "4.0", DOCKED), mlog(21, "5.0", PUSHED)], links: { next: null } } });
+    const out = await mirrorContractLogs(mirror.get, AQUA, { after: "2.5" });
+    expect(mirror.requests).toEqual([after("2.5")]);
+    expect(out.logs.map((l) => l.topics[0])).toEqual([DOCKED, PUSHED]);
+    expect(out.cursor).toBe("5.0");
   });
 });
 
