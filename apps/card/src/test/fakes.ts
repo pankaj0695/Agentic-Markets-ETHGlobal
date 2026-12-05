@@ -663,7 +663,16 @@ const ZERO32: Hex = `0x${"00".repeat(32)}`;
 /** The HCS audit topic: records every message published; `fail` makes the next publishes throw. */
 export class FakeHcs {
   readonly messages: Record<string, unknown>[] = [];
+  /** The next this many publishes fail before reaching the topic. */
   fail = 0;
+  /** The next this many publishes reach the topic, then the answer is lost (the receipt, or the process). */
+  loseReceipt = 0;
+  /** While set, `find` sees nothing (a lagging mirror). */
+  mirrorLag = false;
+
+  private receipt(i: number) {
+    return { sequenceNumber: i + 1, txId: `0.0.2@1800000000.${String(i + 1).padStart(9, "0")}` };
+  }
 
   async publish(message: Record<string, unknown>): Promise<{ sequenceNumber: number; txId: string }> {
     if (this.fail > 0) {
@@ -671,6 +680,16 @@ export class FakeHcs {
       throw new Error("hcs: topic unreachable");
     }
     this.messages.push(structuredClone(message));
-    return { sequenceNumber: this.messages.length, txId: `0.0.2@1800000000.${String(this.messages.length).padStart(9, "0")}` };
+    if (this.loseReceipt > 0) {
+      this.loseReceipt--;
+      throw new Error("hcs: receipt lost");
+    }
+    return this.receipt(this.messages.length - 1);
+  }
+
+  async find(m: { type: string; key: string; value: string }): Promise<{ sequenceNumber: number; txId: string } | undefined> {
+    if (this.mirrorLag) return undefined;
+    const i = this.messages.findIndex((x) => x.type === m.type && x[m.key] === m.value);
+    return i < 0 ? undefined : this.receipt(i);
   }
 }

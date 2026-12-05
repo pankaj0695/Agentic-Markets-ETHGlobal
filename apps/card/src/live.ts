@@ -21,7 +21,7 @@ import {
   type AgentWallet,
   type SellerAgent,
 } from "@casheth/agents";
-import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, publishAudit, transferUsdc, type AuditEvent } from "@casheth/hedera";
+import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, publishAudit, readAuditMessages, transferUsdc, type AuditEvent } from "@casheth/hedera";
 import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, cardTypedData, loadAddresses, verdictsDomain, type Env } from "@casheth/shared";
 import { resolve as resolvePath } from "node:path";
 import { keccak256, toHex, type Address, type Hex } from "viem";
@@ -388,6 +388,12 @@ export function hcsPort(env: Env, cfg: CardConfig): HcsPort | undefined {
     // The card service's own message types (agent_ledger_entry, card_reconciliation) are not in the MCP server's
     // AuditType union; publishAudit only encodes the JSON and checks it fits one message.
     publish: (message) => publishAudit(client, topicId, message as unknown as AuditEvent),
+    // A send whose answer was lost is looked for among the topic's latest messages on the mirror node.
+    async find(m) {
+      const recent = await readAuditMessages(env, topicId, { limit: 100 });
+      const hit = recent.find((x) => x.message.type === m.type && x.message[m.key] === m.value);
+      return hit ? { sequenceNumber: hit.sequenceNumber, txId: hit.txId ?? "" } : undefined;
+    },
   };
 }
 

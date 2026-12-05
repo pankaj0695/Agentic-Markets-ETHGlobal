@@ -45,15 +45,30 @@ describe("the agent ledger in the sweep", () => {
     expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toEqual([expect.objectContaining({ type: "agent_ledger_entry", jobId, digest })]);
   });
 
-  it("an HCS outage leaves the entry unpublished; a later sweep publishes it", async () => {
+  it("an HCS outage leaves the entry unpublished; a sweep after the topic's lag window publishes it", async () => {
     const h = setup();
     await settledJob(h);
     h.hcs.fail = 1;
     await h.service.sweep();
     expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toBeUndefined();
+    await h.service.sweep(); // within the lag window: it looks, finds nothing, and waits
+    expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toBeUndefined();
+    h.clock.advance(61);
     await h.service.sweep();
     expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toBeDefined();
     expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toHaveLength(1);
+  });
+
+  it("a message that reached the topic with its answer lost is found there, never sent twice (S3 review M-3)", async () => {
+    const h = setup();
+    await settledJob(h);
+    h.hcs.loseReceipt = 1;
+    await h.service.sweep();
+    h.clock.advance(3_600);
+    await h.service.sweep();
+    expect(h.hcs.messages.filter((m) => m.type === "agent_ledger_entry")).toHaveLength(1);
+    expect(h.service.agentLedger(agent.id).entries[0]!.hcs).toEqual({ sequenceNumber: expect.any(Number), txId: expect.any(String) });
+    expect(h.hcs.messages[0]).toMatchObject({ source: "card" });
   });
 
   it("a covered job and a job never financed are failed entries; an unfinished job has none", async () => {

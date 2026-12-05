@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
@@ -67,12 +67,22 @@ CREATE TABLE reports (
 CREATE INDEX reports_at ON reports (at);
 `;
 
+/**
+ * Schema 6: a write-ahead marker of each HCS publication (`hcs_pending_at`, set before the message is sent), so a
+ * restart after a send whose answer was lost looks for the message on the topic instead of sending it again.
+ */
+const HCS_PENDING = `
+ALTER TABLE agent_ledger ADD COLUMN hcs_pending_at INTEGER;
+ALTER TABLE reports ADD COLUMN hcs_pending_at INTEGER;
+`;
+
 /** Each step takes a database at version `from` to `from + 1`. */
 const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 1, sql: OPERATORS },
   { from: 2, sql: OPERATORS_REMOVED },
   { from: 3, sql: AGENT_LEDGER },
   { from: 4, sql: REPORTS },
+  { from: 5, sql: HCS_PENDING },
 ];
 
 const SCHEMA = `
@@ -104,7 +114,8 @@ CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (kind, memo) WHERE kin
 ${OPERATORS}
 ${OPERATORS_REMOVED}
 ${AGENT_LEDGER}
-${REPORTS}`;
+${REPORTS}
+${HCS_PENDING}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };
@@ -133,9 +144,15 @@ export class CardDb {
   ) {}
 
   /** Opens (or creates) the database; no `file` means an in-memory one. `now` is unix seconds for the import record. */
-  static open(o: { file?: string; legacy?: LegacyFiles; now?: () => number } = {}): CardDb {
+  /**
+   * Opens (or creates) the database; no `file` means an in-memory one. `now` is unix seconds for the import record.
+   * `migrate: false` (a tool beside the running service) refuses a new or older-schema database instead of creating or
+   * migrating it, so the service is always the one that upgrades its own database.
+   */
+  static open(o: { file?: string; legacy?: LegacyFiles; now?: () => number; migrate?: boolean } = {}): CardDb {
     const file = o.file?.trim() ? o.file.trim() : MEMORY;
     const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+    if (o.migrate === false && file !== MEMORY && !existsSync(file)) throw new CardDbError(file, "does not exist: start the card service once so it creates its database");
     let sql: DatabaseSync | undefined;
     try {
       if (file !== MEMORY) mkdirSync(dirname(file), { recursive: true });
@@ -146,6 +163,7 @@ export class CardDb {
       const check = sql.prepare("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
       if (check?.quick_check !== "ok") throw new CardDbError(file, `integrity check failed: ${check?.quick_check ?? "no answer"}`);
       const db = new CardDb(sql, file, undefined);
+      if (o.migrate === false) db.requireCurrent();
       const imported = db.prepareSchema(o.legacy ?? {}, now);
       return imported ? new CardDb(sql, file, imported) : db;
     } catch (err) {
@@ -215,6 +233,15 @@ export class CardDb {
    * An empty database gets the schema (and the legacy import) in one transaction; an existing one must be this
    * service's, at a schema version it knows.
    */
+  /** Throws unless this is a card database at exactly `SCHEMA_VERSION`. */
+  private requireCurrent(): void {
+    const tables = (this.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'").all() as { name: string }[]).length;
+    const version = tables ? Number(this.meta("schema_version")) : 0;
+    if (version !== SCHEMA_VERSION) {
+      throw new CardDbError(this.file, `is at schema version ${version || "none"}, this tool needs ${SCHEMA_VERSION}: start the upgraded card service once so it migrates its own database (back it up first), then run this again`);
+    }
+  }
+
   private prepareSchema(legacy: LegacyFiles, now: () => number): LegacyImport | undefined {
     const tables = (this.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((t) => t.name);
     if (tables.length > 0) {

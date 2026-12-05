@@ -247,6 +247,7 @@ export function entryDigest(entry: AgentLedgerEntry): Hex {
 export function ledgerHcsMessage(entry: AgentLedgerEntry, digest: Hex, ts: string): Record<string, unknown> {
   return {
     v: 1,
+    source: "card",
     type: "agent_ledger_entry",
     entryId: entry.entryId,
     agentId: entry.agentId,
@@ -263,6 +264,44 @@ export function ledgerHcsMessage(entry: AgentLedgerEntry, digest: Hex, ts: strin
 }
 
 export type HcsReceipt = { sequenceNumber: number; txId: string };
+
+/** The HCS topic as the ledger and the reconciliation use it: publish, and find a message already on it. */
+export type HcsTopic = {
+  publish(message: Record<string, unknown>): Promise<HcsReceipt>;
+  /** The recent message of `type` whose `key` field equals `value`, if the topic (its mirror) shows one. */
+  find?(match: { type: string; key: string; value: string }): Promise<HcsReceipt | undefined>;
+};
+
+/** A publication whose answer was lost is looked for on the topic; after this long without finding it, it is sent again. */
+export const HCS_LAG_SEC = 60;
+
+/**
+ * Publishes one message at most once: the attempt is marked before it is sent (`markPending`), and a marked attempt
+ * is first looked for on the topic (by `match`) before anything is sent again; while the topic may still lag
+ * (`HCS_LAG_SEC`) nothing is sent. A duplicate is then possible only if the mirror lags longer, and each message carries
+ * its own key (entry id, report digest), so a duplicate is detectable. Returns how it ended.
+ */
+export async function publishOnce(o: {
+  hcs: HcsTopic;
+  pendingAt: number | undefined;
+  now: number;
+  message: Record<string, unknown>;
+  match: { type: string; key: string; value: string };
+  markPending(at: number): void;
+  markPublished(r: HcsReceipt): void;
+}): Promise<"published" | "found" | "waiting"> {
+  if (o.pendingAt !== undefined) {
+    const found = o.hcs.find ? await o.hcs.find(o.match) : undefined;
+    if (found) {
+      o.markPublished(found);
+      return "found";
+    }
+    if (o.now - o.pendingAt < HCS_LAG_SEC) return "waiting";
+  }
+  o.markPending(o.now);
+  o.markPublished(await o.hcs.publish(o.message));
+  return "published";
+}
 
 type Row = { data: string; digest: string };
 
@@ -288,10 +327,15 @@ export class AgentLedger {
     return rows.map((r) => JSON.parse(r.data) as AgentLedgerEntry);
   }
 
-  /** Entries not yet published to HCS, oldest first, with their stored digest. */
-  unpublished(): { entry: AgentLedgerEntry; digest: Hex }[] {
-    const rows = this.db.sql.prepare("SELECT data, digest FROM agent_ledger WHERE hcs_seq IS NULL ORDER BY at, entry_id").all() as Row[];
-    return rows.map((r) => ({ entry: JSON.parse(r.data) as AgentLedgerEntry, digest: r.digest as Hex }));
+  /** Entries not yet published to HCS, oldest first, with their stored digest and the time a send was last begun. */
+  unpublished(): { entry: AgentLedgerEntry; digest: Hex; pendingAt?: number }[] {
+    const rows = this.db.sql.prepare("SELECT data, digest, hcs_pending_at FROM agent_ledger WHERE hcs_seq IS NULL ORDER BY at, entry_id").all() as (Row & { hcs_pending_at: number | null })[];
+    return rows.map((r) => ({ entry: JSON.parse(r.data) as AgentLedgerEntry, digest: r.digest as Hex, ...(r.hcs_pending_at !== null ? { pendingAt: Number(r.hcs_pending_at) } : {}) }));
+  }
+
+  /** Write-ahead: a send of the entry's HCS message begins now. */
+  markPending(entryId: string, at: number): void {
+    this.db.sql.prepare("UPDATE agent_ledger SET hcs_pending_at = ? WHERE entry_id = ?").run(at, entryId);
   }
 
   markPublished(entryId: string, hcs: HcsReceipt): void {

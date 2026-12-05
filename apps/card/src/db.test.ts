@@ -38,12 +38,12 @@ describe("CardDb", () => {
       INSERT INTO jobs VALUES ('job_1', 'settled', NULL, NULL, 1, 1, '{"id":"job_1"}');`);
     raw.close();
     const db = CardDb.open({ file });
-    expect(SCHEMA_VERSION).toBe(5);
-    expect(db.meta("schema_version")).toBe("5");
+    expect(SCHEMA_VERSION).toBe(6);
+    expect(db.meta("schema_version")).toBe("6");
     expect(db.sql.prepare("SELECT COUNT(*) AS n FROM operators").get()).toEqual({ n: 0 });
     expect(db.sql.prepare("SELECT id FROM jobs").all()).toEqual([{ id: "job_1" }]);
     db.close();
-    expect(CardDb.open({ file }).meta("schema_version")).toBe("5");
+    expect(CardDb.open({ file }).meta("schema_version")).toBe("6");
   });
 
   it("migrates a schema 2 database: operators gain removed_at, their rows kept", () => {
@@ -58,7 +58,7 @@ describe("CardDb", () => {
       INSERT INTO operators VALUES ('acme', 'Acme', NULL, 'SELLER', 'suspended', NULL, 1);`);
     raw.close();
     const db = CardDb.open({ file });
-    expect(db.meta("schema_version")).toBe("5");
+    expect(db.meta("schema_version")).toBe("6");
     expect(db.sql.prepare("SELECT id, status, removed_at FROM operators").all()).toEqual([{ id: "acme", status: "suspended", removed_at: null }]);
     db.close();
   });
@@ -73,11 +73,25 @@ describe("CardDb", () => {
       INSERT INTO jobs VALUES ('job_1', 'settled', NULL, NULL, 1, 1, '{"id":"job_1"}');`);
     raw.close();
     const db = CardDb.open({ file });
-    expect(db.meta("schema_version")).toBe("5");
+    expect(db.meta("schema_version")).toBe("6");
     expect(db.sql.prepare("SELECT COUNT(*) AS n FROM agent_ledger").get()).toEqual({ n: 0 });
     expect(db.sql.prepare("SELECT COUNT(*) AS n FROM reports").get()).toEqual({ n: 0 });
     expect(db.sql.prepare("SELECT id FROM jobs").all()).toEqual([{ id: "job_1" }]);
     db.close();
+  });
+
+  it("migrate: false (a tool beside the service) refuses a new or older database instead of creating or migrating it", () => {
+    const dir = tempDir();
+    expect(() => CardDb.open({ file: join(dir, "new.db"), migrate: false })).toThrow(/does not exist/);
+    expect(existsSync(join(dir, "new.db"))).toBe(false);
+    const file = join(dir, "old.db");
+    const raw = new DatabaseSync(file);
+    raw.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta (key, value) VALUES ('schema_version', '5');`);
+    raw.close();
+    expect(() => CardDb.open({ file, migrate: false })).toThrow(/schema version 5, this tool needs 6: start the upgraded card service/);
+    const current = join(dir, "current.db");
+    CardDb.open({ file: current }).close();
+    expect(CardDb.open({ file: current, migrate: false }).meta("schema_version")).toBe("6");
   });
 
   it("serves byPaymentIntent and openByFingerprint from indexes, not scans", () => {

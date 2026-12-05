@@ -13,7 +13,7 @@
  * latest is public (`GET /audit/reserves`), and each one's keccak256 is published to HCS (`card_reconciliation`).
  */
 import { keccak256, toHex, type Hex } from "viem";
-import { canonicalJson, type HcsReceipt } from "./agentLedger.js";
+import { canonicalJson, publishOnce, type HcsReceipt, type HcsTopic } from "./agentLedger.js";
 import type { CardDb } from "./db.js";
 import type { SettledSplit } from "./governed/settlement.js";
 import type { Job } from "./store.js";
@@ -234,6 +234,7 @@ export function reportSummary(r: ReconReport): string {
 export function reportHcsMessage(report: ReconReport, digest: Hex): Record<string, unknown> {
   return {
     v: 1,
+    source: "card",
     type: "card_reconciliation",
     at: report.at,
     mode: report.mode,
@@ -263,9 +264,14 @@ export class ReportStore {
     return { id: Number(row.id), report: JSON.parse(row.data) as ReconReport, digest: row.digest as Hex, ...(hcs ? { hcs } : {}) };
   }
 
-  unpublished(): { id: number; report: ReconReport; digest: Hex }[] {
-    const rows = this.db.sql.prepare("SELECT id, data, digest FROM reports WHERE hcs_seq IS NULL ORDER BY at, id").all() as Row[];
-    return rows.map((r) => ({ id: Number(r.id), report: JSON.parse(r.data) as ReconReport, digest: r.digest as Hex }));
+  unpublished(): { id: number; report: ReconReport; digest: Hex; pendingAt?: number }[] {
+    const rows = this.db.sql.prepare("SELECT id, data, digest, hcs_pending_at FROM reports WHERE hcs_seq IS NULL ORDER BY at, id").all() as (Row & { hcs_pending_at: number | null })[];
+    return rows.map((r) => ({ id: Number(r.id), report: JSON.parse(r.data) as ReconReport, digest: r.digest as Hex, ...(r.hcs_pending_at !== null ? { pendingAt: Number(r.hcs_pending_at) } : {}) }));
+  }
+
+  /** Write-ahead: a send of the report's HCS message begins now. */
+  markPending(id: number, at: number): void {
+    this.db.sql.prepare("UPDATE reports SET hcs_pending_at = ? WHERE id = ?").run(at, id);
   }
 
   markPublished(id: number, hcs: HcsReceipt): void {
@@ -278,7 +284,9 @@ export type ReconcileDeps = {
   reports: ReportStore;
   jobs(): Job[];
   now(): number;
-  hcs?: { publish(message: Record<string, unknown>): Promise<HcsReceipt> };
+  hcs?: HcsTopic;
+  /** Publish only the report this run writes (`pnpm card:reconcile`), never the service's pending ones. */
+  ownOnly?: boolean;
   audit?(event: { type: string; jobId: string; at: number; fields: Record<string, unknown> }): void;
   log?(line: string, fields?: Record<string, unknown>): void;
 };
@@ -289,22 +297,35 @@ export type ReconcileDeps = {
  */
 export async function runReconciliation(d: ReconcileDeps): Promise<ReconReport> {
   const report = await buildReport(d.reads, d.jobs(), d.now(), d.log ? { log: d.log } : {});
-  d.reports.put(report);
+  const id = d.reports.put(report);
   const digest = reportDigest(report);
   d.audit?.({ type: "card_reconciliation", jobId: "", at: report.at, fields: { digest, ok: report.ok, summary: reportSummary(report) } });
   if (report.mismatches.length > 0 || report.capturedThenFailed.length > 0) {
     d.audit?.({ type: "reconciliation_mismatch", jobId: "", at: report.at, fields: { digest, mismatches: report.mismatches, capturedThenFailed: report.capturedThenFailed.map((c) => c.jobId) } });
   }
-  await publishReports(d);
+  await publishReports({ ...d, now: d.now, ...(d.ownOnly ? { only: id } : {}) });
   return report;
 }
 
-/** Publishes the stored reports not yet on HCS, oldest first; stops at the first failure (the next run tries again). */
-export async function publishReports(d: Pick<ReconcileDeps, "reports" | "hcs" | "log">): Promise<void> {
-  if (!d.hcs) return;
-  for (const { id, report, digest } of d.reports.unpublished()) {
+/**
+ * Publishes the stored reports not yet on HCS (or only report `only`), oldest first, each at most once
+ * (`publishOnce`); stops at the first failure (the next run tries again).
+ */
+export async function publishReports(d: Pick<ReconcileDeps, "reports" | "hcs" | "log"> & { only?: number; now?: () => number }): Promise<void> {
+  const hcs = d.hcs;
+  if (!hcs) return;
+  for (const { id, report, digest, pendingAt } of d.reports.unpublished()) {
+    if (d.only !== undefined && id !== d.only) continue;
     try {
-      d.reports.markPublished(id, await d.hcs.publish(reportHcsMessage(report, digest)));
+      await publishOnce({
+        hcs,
+        pendingAt,
+        now: d.now ? d.now() : Math.floor(Date.now() / 1000),
+        message: reportHcsMessage(report, digest),
+        match: { type: "card_reconciliation", key: "digest", value: digest },
+        markPending: (at) => d.reports.markPending(id, at),
+        markPublished: (r) => d.reports.markPublished(id, r),
+      });
     } catch (err) {
       d.log?.("card reconciliation: HCS publish failed; the next run tries again", { at: report.at, error: redact(message(err)) });
       return;

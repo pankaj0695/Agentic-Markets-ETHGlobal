@@ -18,7 +18,7 @@ import {
 } from "@casheth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
-import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, type AgentLedgerEntry, type HcsReceipt, type LedgerTotals } from "./agentLedger.js";
+import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, publishOnce, type AgentLedgerEntry, type HcsReceipt, type HcsTopic, type LedgerTotals } from "./agentLedger.js";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { JobError } from "./errors.js";
@@ -40,10 +40,8 @@ export interface PayoutPort {
   transfer(to: Address, usdc: bigint, memo: string): Promise<{ txId: string }>;
 }
 
-/** The HCS audit topic: one JSON message (at most 1024 bytes) per call; absent, nothing is published. */
-export interface HcsPort {
-  publish(message: Record<string, unknown>): Promise<HcsReceipt>;
-}
+/** The HCS audit topic: one JSON message (at most 1024 bytes) per call, and a lookup of one already sent; absent, nothing is published. */
+export type HcsPort = HcsTopic;
 
 /** A worker's x402 purchase for a job: the merchant payment's Hedera transaction and, once committed, merchant and amount. */
 export type PurchaseRecord = { spendId: Hex; txId: string; merchant?: string; amountUsdc?: string };
@@ -501,7 +499,7 @@ export class JobService {
    * when the last is older), and every stored report not yet on HCS is published.
    */
   private async reconcileStep(): Promise<void> {
-    const deps = { reports: this.reports, ...(this.d.hcs ? { hcs: this.d.hcs } : {}), ...(this.d.log ? { log: this.d.log } : {}) };
+    const deps = { reports: this.reports, now: () => this.d.now(), ...(this.d.hcs ? { hcs: this.d.hcs } : {}), ...(this.d.log ? { log: this.d.log } : {}) };
     if (!this.d.reconcile || !reconcileDue(this.reports, this.d.now())) return publishReports(deps);
     await runReconciliation({ ...deps, reads: this.d.reconcile, jobs: () => this.d.store.list(), now: () => this.d.now(), ...(this.d.audit ? { audit: this.d.audit } : {}) });
   }
@@ -566,9 +564,17 @@ export class JobService {
     }
     const hcs = this.d.hcs;
     if (!hcs) return;
-    for (const { entry, digest } of this.ledger.unpublished().slice(0, LEDGER_PUBLISH_PER_SWEEP)) {
+    for (const { entry, digest, pendingAt } of this.ledger.unpublished().slice(0, LEDGER_PUBLISH_PER_SWEEP)) {
       try {
-        this.ledger.markPublished(entry.entryId, await hcs.publish(ledgerHcsMessage(entry, digest, new Date(this.d.now() * 1000).toISOString())));
+        await publishOnce({
+          hcs,
+          pendingAt,
+          now: this.d.now(),
+          message: ledgerHcsMessage(entry, digest, new Date(this.d.now() * 1000).toISOString()),
+          match: { type: "agent_ledger_entry", key: "entryId", value: entry.entryId },
+          markPending: (at) => this.ledger.markPending(entry.entryId, at),
+          markPublished: (r) => this.ledger.markPublished(entry.entryId, r),
+        });
       } catch (err) {
         this.d.log?.("card ledger: HCS publish failed; the next sweep tries again", { entryId: entry.entryId, error: redact(errorMessage(err)) });
         return;

@@ -2,7 +2,8 @@
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { CardDb } from "./db.js";
-import { ReportStore, buildReport, redact, reportDigest, reportHcsMessage, type ReconcileReads } from "./reconcile.js";
+import { ReportStore, buildReport, redact, reportDigest, reportHcsMessage, runReconciliation, type ReconcileReads } from "./reconcile.js";
+import { FakeHcs } from "./test/fakes.js";
 import type { Job } from "./store.js";
 
 const NOW = 1_800_100_000;
@@ -191,5 +192,16 @@ describe("ReportStore (the reports table)", () => {
     expect(store.unpublished().map((u) => u.report.at)).toEqual([NOW, NOW + 86_400]);
     store.markPublished(ida, { sequenceNumber: 3, txId: "0.0.2@1.2" });
     expect(store.unpublished().map((u) => u.report.at)).toEqual([NOW + 86_400]);
+  });
+});
+
+describe("runReconciliation for pnpm card:reconcile (S3 review M-8)", () => {
+  it("publishes only its own report, never the service's pending ones", async () => {
+    const store = new ReportStore(CardDb.open());
+    store.put(await buildReport(reads(), [], NOW - 86_400)); // the service's, not yet published
+    const hcs = new FakeHcs();
+    const report = await runReconciliation({ reads: reads(), reports: store, jobs: () => [], now: () => NOW, hcs, ownOnly: true });
+    expect(hcs.messages).toEqual([expect.objectContaining({ type: "card_reconciliation", digest: reportDigest(report) })]);
+    expect(store.unpublished().map((u) => u.report.at)).toEqual([NOW - 86_400]);
   });
 });
