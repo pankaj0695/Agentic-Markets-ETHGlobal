@@ -5,6 +5,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
+import { CoverEventMissing, MAX_LOCKS_PER_OPERATOR, NothingToPay, VaultReverted, type CoverSplit, type StakePort } from "../stake.js";
 import type { Job } from "../store.js";
 import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
 
@@ -139,9 +140,19 @@ export class FakeCredit implements CreditPort {
 
   async owed(receivableId: Hex) {
     this.calls.push({ method: "owed", args: [receivableId] });
+    return this.due(receivableId);
+  }
+
+  /** What the lenders are due now, without recording a call (the vault fake reads `lenderDue` through this). */
+  due(receivableId: Hex): bigint {
     const r = this.receivable(receivableId);
     const owed = r.fundedUsdc + this.feeUsdc - r.repaidUsdc;
     return owed > 0n ? owed : 0n;
+  }
+
+  /** A payment to the lenders that did not come from the guarantor (the vault's cover through the router). */
+  payLenders(receivableId: Hex, amountUsdc: bigint): void {
+    this.receivable(receivableId).repaidUsdc += amountUsdc;
   }
 
   async repay(receivableId: Hex, amountUsdc: bigint, attempt: string) {
@@ -155,7 +166,7 @@ export class FakeCredit implements CreditPort {
     return out;
   }
 
-  private receivable(id: Hex): FakeReceivable {
+  receivable(id: Hex): FakeReceivable {
     const r = this.receivables.get(id);
     if (!r) throw new Error(`unknown receivable ${id}`);
     return r;
@@ -163,6 +174,177 @@ export class FakeCredit implements CreditPort {
 
   private tx(): Hex {
     return keccak256(toHex(`fake-credit-tx-${++this.txs}`));
+  }
+}
+
+type StakeMethod = "position" | "lockOf" | "lock" | "release" | "cover" | "preview";
+type StakeLock = { operator: Address; amount: bigint };
+
+/**
+ * `StakeVault` in memory, behind the same port rules as `vaultStake`. Contract rules the service depends on: a lock
+ * needs a funded receivable whose seller is the operator, at least `minLock`, no debt, fewer than 32 open locks and
+ * enough free stake (else it reverts); a cover needs a lock and takes the operator's whole stake first, then the
+ * reserve up to `maxReservePerCover` per receivable and `maxDebtPerOperator` of debt, pays the lenders (in
+ * `FakeCredit`, not through `credit.repay`) and records the reserve's part as debt; a bond repays debt first. Port
+ * rules: an existing lock is success, no lock is a successful release, and a cover replayed after its response was
+ * lost returns the recorded `Covered` split.
+ */
+export class FakeStake implements StakePort {
+  minLock = 1_000_000n;
+  maxReservePerCover = 20_000_000n;
+  maxDebtPerOperator = 20_000_000n;
+  reserve = 0n;
+  readonly stakes = new Map<string, bigint>();
+  readonly debts = new Map<string, bigint>();
+  readonly locks = new Map<string, StakeLock>();
+  readonly reserveUsed = new Map<string, bigint>();
+  /** The last `Covered` event per receivable. */
+  readonly covered = new Map<string, CoverSplit & { txHash: Hex }>();
+  readonly calls: { method: StakeMethod; args: unknown[] }[] = [];
+  /** The next this many calls of a method throw a generic error before doing anything (an outage). */
+  readonly errors: Partial<Record<StakeMethod, number>> = {};
+  /** The next this many `cover` calls run on chain, then throw: the response was lost or the process stopped. */
+  coverLostResponse = 0;
+  private txs = 0;
+
+  constructor(private readonly credit: FakeCredit) {}
+
+  /** `bond`: repays the operator's debt into the reserve first, the rest is stake. */
+  bond(operator: Address, amount: bigint): void {
+    const k = operator.toLowerCase();
+    const debt = this.debts.get(k) ?? 0n;
+    const repaid = amount < debt ? amount : debt;
+    this.debts.set(k, debt - repaid);
+    this.reserve += repaid;
+    this.stakes.set(k, (this.stakes.get(k) ?? 0n) + amount - repaid);
+  }
+
+  stakeOf(operator: Address): bigint {
+    return this.stakes.get(operator.toLowerCase()) ?? 0n;
+  }
+
+  debtOf(operator: Address): bigint {
+    return this.debts.get(operator.toLowerCase()) ?? 0n;
+  }
+
+  /** Sum of the operator's lock amounts. */
+  lockedOf(operator: Address): bigint {
+    return this.openLocks(operator).reduce((sum, [, l]) => sum + l.amount, 0n);
+  }
+
+  async position(operator: Address) {
+    this.enter("position", [operator]);
+    const stake = this.stakeOf(operator);
+    return { stake, free: stake - this.lockedOf(operator), debt: this.debtOf(operator), locks: this.openLocks(operator).length };
+  }
+
+  async lockOf(receivableId: Hex) {
+    this.enter("lockOf", [receivableId]);
+    const l = this.locks.get(receivableId.toLowerCase());
+    return l && { ...l };
+  }
+
+  async lock(receivableId: Hex, operator: Address, amountUsdc: bigint) {
+    this.enter("lock", [receivableId, operator, amountUsdc]);
+    const id = receivableId.toLowerCase();
+    if (this.locks.has(id)) return {};
+    const r = this.credit.receivables.get(receivableId);
+    const free = this.stakeOf(operator) - this.lockedOf(operator);
+    const refused =
+      amountUsdc < this.minLock ||
+      !r ||
+      this.credit.due(receivableId) === 0n ||
+      r.seller.toLowerCase() !== operator.toLowerCase() ||
+      this.debtOf(operator) > 0n ||
+      this.openLocks(operator).length >= MAX_LOCKS_PER_OPERATOR ||
+      amountUsdc > free;
+    const txHash = this.tx();
+    if (refused) throw new VaultReverted("lock", txHash);
+    this.locks.set(id, { operator, amount: amountUsdc });
+    return { txHash };
+  }
+
+  async release(receivableId: Hex) {
+    this.enter("release", [receivableId]);
+    if (!this.locks.delete(receivableId.toLowerCase())) return {};
+    return { txHash: this.tx() };
+  }
+
+  async preview(receivableId: Hex): Promise<CoverSplit> {
+    this.enter("preview", [receivableId]);
+    return this.waterfall(receivableId);
+  }
+
+  async cover(receivableId: Hex) {
+    this.enter("cover", [receivableId]);
+    const id = receivableId.toLowerCase();
+    const l = this.locks.get(id);
+    if (!l) throw new Error(`no stake lock for ${receivableId}: the vault covers only registered jobs`);
+    const now = this.waterfall(receivableId);
+    const prior = this.covered.get(id);
+    if (now.owed === 0n || l.amount === 0n) {
+      if (prior) return { ...prior };
+      if (now.owed === 0n) throw new CoverEventMissing(receivableId);
+    }
+    if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
+
+    const op = l.operator.toLowerCase();
+    this.stakes.set(op, this.stakeOf(l.operator) - now.fromStake);
+    this.reserve -= now.fromReserve;
+    this.reserveUsed.set(id, (this.reserveUsed.get(id) ?? 0n) + now.fromReserve);
+    this.debts.set(op, this.debtOf(l.operator) + now.fromReserve);
+    l.amount = 0n;
+    this.fitToStake(l.operator);
+    this.credit.payLenders(receivableId, now.fromStake + now.fromReserve);
+    const out = { ...now, txHash: this.tx() };
+    this.covered.set(id, out);
+    if (this.coverLostResponse > 0) {
+      this.coverLostResponse--;
+      throw new Error("cover: response lost");
+    }
+    return { ...out };
+  }
+
+  private waterfall(receivableId: Hex): CoverSplit {
+    const owed = this.credit.receivables.has(receivableId) ? this.credit.due(receivableId) : 0n;
+    const l = this.locks.get(receivableId.toLowerCase());
+    if (!l) return { owed, fromStake: 0n, fromReserve: 0n, lenderLoss: owed };
+    const min = (a: bigint, b: bigint) => (a < b ? a : b);
+    const headroom = (cap: bigint, used: bigint) => (cap > used ? cap - used : 0n);
+    const fromStake = min(owed, this.stakeOf(l.operator));
+    const rest = owed - fromStake;
+    const capLeft = headroom(this.maxReservePerCover, this.reserveUsed.get(receivableId.toLowerCase()) ?? 0n);
+    const debtLeft = headroom(this.maxDebtPerOperator, this.debtOf(l.operator));
+    const fromReserve = min(min(rest, this.reserve), min(capLeft, debtLeft));
+    return { owed, fromStake, fromReserve, lenderLoss: rest - fromReserve };
+  }
+
+  /** After a cover took stake, the operator's other locks shrink (newest first) until they fit what is left. */
+  private fitToStake(operator: Address): void {
+    let excess = this.lockedOf(operator) - this.stakeOf(operator);
+    for (const [, l] of this.openLocks(operator).reverse()) {
+      if (excess <= 0n) return;
+      const cut = l.amount < excess ? l.amount : excess;
+      l.amount -= cut;
+      excess -= cut;
+    }
+  }
+
+  private openLocks(operator: Address): [string, StakeLock][] {
+    return [...this.locks.entries()].filter(([, l]) => l.operator.toLowerCase() === operator.toLowerCase() && l.amount > 0n);
+  }
+
+  private enter(method: StakeMethod, args: unknown[]): void {
+    this.calls.push({ method, args });
+    const n = this.errors[method] ?? 0;
+    if (n > 0) {
+      this.errors[method] = n - 1;
+      throw new Error(`${method}: vault unavailable`);
+    }
+  }
+
+  private tx(): Hex {
+    return keccak256(toHex(`fake-stake-tx-${++this.txs}`));
   }
 }
 

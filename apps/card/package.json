@@ -13,6 +13,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.3.0",
     "@casheth/agents": "workspace:*",
+    "@casheth/aqua": "workspace:*",
     "@casheth/engine": "workspace:*",
     "@casheth/hedera": "workspace:*",
     "@casheth/shared": "workspace:*",

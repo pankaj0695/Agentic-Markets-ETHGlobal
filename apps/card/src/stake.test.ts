@@ -1,0 +1,346 @@
+/**
+ * `vaultStake` against viem clients whose transport is an in-memory JSON-RPC node speaking the real `StakeVault` ABI:
+ * every read and write is ABI-encoded and decoded exactly as on Hedera, and the node records what was sent.
+ */
+import type { MirrorGet, MirrorLog } from "@casheth/aqua";
+import { StakeVaultAbi } from "@casheth/shared";
+import {
+  createPublicClient,
+  createWalletClient,
+  custom,
+  decodeFunctionData,
+  defineChain,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionResult,
+  getAddress,
+  keccak256,
+  toHex,
+  zeroAddress,
+  type Address,
+  type Hex,
+} from "viem";
+import { describe, expect, it } from "vitest";
+import {
+  COVER_GAS,
+  CoverEventMissing,
+  LOCK_GAS,
+  MAX_LOCKS_PER_OPERATOR,
+  NothingToPay,
+  RELEASE_GAS,
+  VaultReverted,
+  stakeRefusal,
+  vaultStake,
+} from "./stake.js";
+
+const VAULT: Address = getAddress("0x00000000000000000000000000000000000057a0");
+const CONTROLLER: Address = getAddress("0x00000000000000000000000000000000000000c1");
+const OPERATOR: Address = getAddress("0x1111111111111111111111111111111111111111");
+const ID: Hex = keccak256(toHex("receivable-1"));
+const OTHER_ID: Hex = keccak256(toHex("receivable-2"));
+const chain = defineChain({ id: 296, name: "Hedera Testnet", nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 }, rpcUrls: { default: { http: ["http://unused"] } } });
+
+type Split = readonly [bigint, bigint, bigint, bigint];
+type Sent = { functionName: string; args: readonly unknown[]; gas: bigint; to: Address; from: Address };
+type RpcLog = { address: Address; topics: Hex[]; data: Hex };
+
+const coveredLog = (id: Hex, s: Split): RpcLog => ({
+  address: VAULT,
+  topics: encodeEventTopics({ abi: StakeVaultAbi, eventName: "Covered", args: { id, operator: OPERATOR } }) as Hex[],
+  data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }], [...s]),
+});
+
+/** A JSON-RPC node holding the vault's readable state; writes apply their effect and leave a receipt. */
+function fakeNode() {
+  const node = {
+    locks: new Map<string, { operator: Address; amount: bigint }>(),
+    previews: new Map<string, Split>(),
+    position: { stake: 9_000_000n, free: 4_000_000n, debt: 0n, locks: 3n },
+    /** The split the next `cover` transaction's `Covered` event carries. */
+    nextCover: [8_000_000n, 3_000_000n, 5_000_000n, 0n] as Split,
+    /** The status of the next write's receipt. */
+    revertNext: false,
+    sent: [] as Sent[],
+    receipts: new Map<string, { status: "0x1" | "0x0"; logs: RpcLog[] }>(),
+    requests: [] as string[],
+  };
+  const result = (functionName: string, args: readonly unknown[]): unknown => {
+    const id = String(args[0]).toLowerCase();
+    switch (functionName) {
+      case "stakeOf":
+        return node.position.stake;
+      case "freeStakeOf":
+        return node.position.free;
+      case "debtOf":
+        return node.position.debt;
+      case "lockCountOf":
+        return node.position.locks;
+      case "lockOf": {
+        const l = node.locks.get(id);
+        return [l?.operator ?? zeroAddress, l?.amount ?? 0n];
+      }
+      case "previewCover":
+        return node.previews.get(id) ?? [0n, 0n, 0n, 0n];
+      default:
+        throw new Error(`unexpected read ${functionName}`);
+    }
+  };
+  const send = (tx: { to: Address; from: Address; data: Hex; gas: Hex }): Hex => {
+    const { functionName, args = [] } = decodeFunctionData({ abi: StakeVaultAbi, data: tx.data });
+    node.sent.push({ functionName, args, gas: BigInt(tx.gas), to: getAddress(tx.to), from: getAddress(tx.from) });
+    const hash = keccak256(toHex(`tx-${node.sent.length}`));
+    const reverted = node.revertNext;
+    node.revertNext = false;
+    const logs: RpcLog[] = [];
+    const id = String(args[0]).toLowerCase();
+    if (!reverted && functionName === "lock") node.locks.set(id, { operator: args[1] as Address, amount: args[2] as bigint });
+    if (!reverted && functionName === "release") node.locks.delete(id);
+    if (!reverted && functionName === "cover") logs.push(coveredLog(args[0] as Hex, node.nextCover));
+    node.receipts.set(hash, { status: reverted ? "0x0" : "0x1", logs });
+    return hash;
+  };
+  const receipt = (hash: Hex) => {
+    const r = node.receipts.get(hash);
+    if (!r) return null;
+    const block = { blockHash: `0x${"bb".repeat(32)}` as Hex, blockNumber: "0x10", transactionHash: hash, transactionIndex: "0x0" };
+    return {
+      ...block,
+      status: r.status,
+      from: CONTROLLER,
+      to: VAULT,
+      contractAddress: null,
+      cumulativeGasUsed: "0x1",
+      gasUsed: "0x1",
+      effectiveGasPrice: "0x1",
+      logsBloom: `0x${"00".repeat(256)}`,
+      type: "0x0",
+      logs: r.logs.map((l, i) => ({ ...l, ...block, logIndex: toHex(i), removed: false })),
+    };
+  };
+  const request = async ({ method, params }: { method: string; params?: unknown }): Promise<unknown> => {
+    node.requests.push(method);
+    const p = (params ?? []) as unknown[];
+    switch (method) {
+      case "eth_chainId":
+        return toHex(296);
+      case "eth_blockNumber":
+        return "0x10";
+      case "eth_call": {
+        const { data } = p[0] as { data: Hex };
+        const { functionName, args = [] } = decodeFunctionData({ abi: StakeVaultAbi, data });
+        return encodeFunctionResult({ abi: StakeVaultAbi, functionName, result: result(functionName, args) } as never);
+      }
+      case "eth_sendTransaction":
+        return send(p[0] as never);
+      case "eth_getTransactionReceipt":
+        return receipt(p[0] as Hex);
+      case "eth_getTransactionByHash":
+        return null;
+      default:
+        throw new Error(`unexpected RPC ${method}`);
+    }
+  };
+  return { node, transport: custom({ request }) };
+}
+
+/** A mirror node serving the vault's logs on one page; records every request. */
+function fakeMirror(logs: { id: Hex; split: Split; txHash: Hex; timestamp: string }[]) {
+  const requests: string[] = [];
+  const get: MirrorGet = async <T,>(path: string): Promise<T> => {
+    requests.push(path);
+    const body: { logs: MirrorLog[]; links: { next: null } } = {
+      logs: logs.map((l, i) => {
+        const log = coveredLog(l.id, l.split);
+        return {
+          address: VAULT.toLowerCase(),
+          data: log.data,
+          topics: log.topics,
+          block_number: 100 + i,
+          block_hash: `0x${"cd".repeat(48)}`,
+          timestamp: l.timestamp,
+          transaction_hash: l.txHash,
+          transaction_index: 0,
+          index: 0,
+        };
+      }),
+      links: { next: null },
+    };
+    return body as T;
+  };
+  return { get, requests };
+}
+
+function setup(mirrorLogs: Parameters<typeof fakeMirror>[0] = []) {
+  const { node, transport } = fakeNode();
+  const mirror = fakeMirror(mirrorLogs);
+  const port = vaultStake({
+    address: VAULT,
+    public: createPublicClient({ chain, transport, pollingInterval: 1 }),
+    wallet: createWalletClient({ account: CONTROLLER, chain, transport, pollingInterval: 1 }),
+    minLock: 1_000_000n,
+    mirror: mirror.get,
+  });
+  return { node, mirror, port };
+}
+
+const writes = (node: ReturnType<typeof fakeNode>["node"]) => node.sent.map((s) => s.functionName);
+
+describe("stakeRefusal", () => {
+  const ok = { stake: 5_000_000n, free: 1_000_000n, debt: 0n, locks: MAX_LOCKS_PER_OPERATOR - 1 };
+  it("refuses debt first, then free stake below the minimum lock, then the lock limit", () => {
+    expect(stakeRefusal(ok, 1_000_000n)).toBeUndefined();
+    expect(stakeRefusal({ ...ok, debt: 1n, free: 0n, locks: 32 }, 1_000_000n)).toBe("OPERATOR_HAS_DEBT");
+    expect(stakeRefusal({ ...ok, free: 999_999n, locks: 32 }, 1_000_000n)).toBe("OPERATOR_NO_FREE_STAKE");
+    expect(stakeRefusal({ ...ok, locks: 32 }, 1_000_000n)).toBe("OPERATOR_LOCK_LIMIT");
+  });
+});
+
+describe("vaultStake reads", () => {
+  it("position reads stake, free stake, debt and the open lock count", async () => {
+    const { port, node } = setup();
+    expect(await port.position(OPERATOR)).toEqual({ stake: 9_000_000n, free: 4_000_000n, debt: 0n, locks: 3 });
+    expect(node.sent).toEqual([]);
+  });
+
+  it("lockOf is undefined without a lock and the operator and amount with one", async () => {
+    const { port, node } = setup();
+    expect(await port.lockOf(ID)).toBeUndefined();
+    node.locks.set(ID, { operator: OPERATOR, amount: 2_000_000n });
+    expect(await port.lockOf(ID)).toEqual({ operator: OPERATOR, amount: 2_000_000n });
+  });
+
+  it("preview returns previewCover's split", async () => {
+    const { port, node } = setup();
+    node.previews.set(ID, [8_000_000n, 3_000_000n, 4_000_000n, 1_000_000n]);
+    expect(await port.preview(ID)).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 4_000_000n, lenderLoss: 1_000_000n });
+  });
+
+  it("exposes the minimum lock it was built with", () => {
+    expect(setup().port.minLock).toBe(1_000_000n);
+  });
+});
+
+describe("vaultStake lock and release", () => {
+  it("lock sends lock(id, operator, amount) from the controller with an explicit 1,000,000 gas and waits for the receipt", async () => {
+    const { port, node } = setup();
+    const out = await port.lock(ID, OPERATOR, 2_000_000n);
+    expect(node.sent).toEqual([{ functionName: "lock", args: [ID, OPERATOR, 2_000_000n], gas: LOCK_GAS, to: VAULT, from: CONTROLLER }]);
+    expect(LOCK_GAS).toBe(1_000_000n);
+    expect(out.txHash).toBe(keccak256(toHex("tx-1")));
+    expect(node.requests).toContain("eth_getTransactionReceipt");
+  });
+
+  it("a lock that already exists for the id is success without a transaction", async () => {
+    const { port, node } = setup();
+    node.locks.set(ID, { operator: OPERATOR, amount: 2_000_000n });
+    expect(await port.lock(ID, OPERATOR, 3_000_000n)).toEqual({});
+    expect(node.sent).toEqual([]);
+  });
+
+  it("a reverted lock throws VaultReverted with the transaction hash", async () => {
+    const { port, node } = setup();
+    node.revertNext = true;
+    const err = await port.lock(ID, OPERATOR, 2_000_000n).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(VaultReverted);
+    expect(err).toMatchObject({ fn: "lock", txHash: keccak256(toHex("tx-1")) });
+  });
+
+  it("release sends release(id) with 1,000,000 gas when a lock exists, and is success without one", async () => {
+    const { port, node } = setup();
+    expect(await port.release(ID)).toEqual({});
+    expect(node.sent).toEqual([]);
+    node.locks.set(ID, { operator: OPERATOR, amount: 2_000_000n });
+    const out = await port.release(ID);
+    expect(node.sent).toEqual([{ functionName: "release", args: [ID], gas: RELEASE_GAS, to: VAULT, from: CONTROLLER }]);
+    expect(RELEASE_GAS).toBe(1_000_000n);
+    expect(out.txHash).toBe(keccak256(toHex("tx-1")));
+  });
+
+  it("a reverted release throws VaultReverted", async () => {
+    const { port, node } = setup();
+    node.locks.set(ID, { operator: OPERATOR, amount: 2_000_000n });
+    node.revertNext = true;
+    await expect(port.release(ID)).rejects.toBeInstanceOf(VaultReverted);
+  });
+});
+
+describe("vaultStake cover", () => {
+  const locked = (s: ReturnType<typeof setup>, amount = 2_000_000n) => s.node.locks.set(ID, { operator: OPERATOR, amount });
+
+  it("sends cover(id) with an explicit 3,000,000 gas and returns the split of the receipt's Covered event", async () => {
+    const s = setup();
+    locked(s);
+    s.node.previews.set(ID, [8_000_000n, 3_000_000n, 5_000_000n, 0n]);
+    s.node.nextCover = [8_000_000n, 3_000_000n, 4_000_000n, 1_000_000n];
+    const out = await s.port.cover(ID);
+    expect(s.node.sent).toEqual([{ functionName: "cover", args: [ID], gas: COVER_GAS, to: VAULT, from: CONTROLLER }]);
+    expect(COVER_GAS).toBe(3_000_000n);
+    expect(out).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 4_000_000n, lenderLoss: 1_000_000n, txHash: keccak256(toHex("tx-1")) });
+    expect(s.mirror.requests).toEqual([]);
+  });
+
+  it("nothing to pay (stake and reserve empty): throws NothingToPay with what is owed, sends nothing", async () => {
+    const s = setup();
+    locked(s);
+    s.node.previews.set(ID, [8_000_000n, 0n, 0n, 8_000_000n]);
+    const err = await s.port.cover(ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NothingToPay);
+    expect(err).toMatchObject({ receivableId: ID, owed: 8_000_000n });
+    expect(s.node.sent).toEqual([]);
+  });
+
+  it("after a crash between send and record (nothing owed): returns the split of this id's Covered event from the mirror", async () => {
+    const coverTx = keccak256(toHex("earlier-cover"));
+    const s = setup([
+      { id: OTHER_ID, split: [1n, 1n, 0n, 0n], txHash: keccak256(toHex("other")), timestamp: "1.0" },
+      { id: ID, split: [8_000_000n, 3_000_000n, 5_000_000n, 0n], txHash: coverTx, timestamp: "2.0" },
+    ]);
+    locked(s, 0n);
+    const out = await s.port.cover(ID);
+    expect(out).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 5_000_000n, lenderLoss: 0n, txHash: coverTx });
+    expect(s.node.sent).toEqual([]);
+    expect(s.mirror.requests).toEqual([`/contracts/${VAULT}/results/logs?order=asc&limit=100`]);
+  });
+
+  it("after a crash following a partial cover (lock emptied, loss still owed): returns the earlier event, sends nothing", async () => {
+    const coverTx = keccak256(toHex("partial-cover"));
+    const s = setup([{ id: ID, split: [8_000_000n, 3_000_000n, 0n, 5_000_000n], txHash: coverTx, timestamp: "2.0" }]);
+    locked(s, 0n);
+    s.node.previews.set(ID, [5_000_000n, 0n, 0n, 5_000_000n]);
+    expect(await s.port.cover(ID)).toEqual({ owed: 8_000_000n, fromStake: 3_000_000n, fromReserve: 0n, lenderLoss: 5_000_000n, txHash: coverTx });
+    expect(s.node.sent).toEqual([]);
+  });
+
+  it("nothing owed and no Covered event for the id: throws CoverEventMissing, never invents a split", async () => {
+    const s = setup([{ id: OTHER_ID, split: [1n, 1n, 0n, 0n], txHash: keccak256(toHex("other")), timestamp: "1.0" }]);
+    locked(s);
+    const err = await s.port.cover(ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CoverEventMissing);
+    expect(err).toMatchObject({ receivableId: ID });
+    expect(s.node.sent).toEqual([]);
+  });
+
+  it("a lock emptied by another job's cover, with no event of its own, is covered normally", async () => {
+    const s = setup();
+    locked(s, 0n);
+    s.node.previews.set(ID, [8_000_000n, 0n, 5_000_000n, 3_000_000n]);
+    s.node.nextCover = [8_000_000n, 0n, 5_000_000n, 3_000_000n];
+    expect((await s.port.cover(ID)).fromReserve).toBe(5_000_000n);
+    expect(writes(s.node)).toEqual(["cover"]);
+  });
+
+  it("a reverted cover throws VaultReverted", async () => {
+    const s = setup();
+    locked(s);
+    s.node.previews.set(ID, [8_000_000n, 3_000_000n, 5_000_000n, 0n]);
+    s.node.revertNext = true;
+    await expect(s.port.cover(ID)).rejects.toBeInstanceOf(VaultReverted);
+  });
+
+  it("refuses to cover a receivable with no lock (the vault would revert NOT_LOCKED), sending nothing", async () => {
+    const s = setup();
+    s.node.previews.set(ID, [8_000_000n, 0n, 0n, 8_000_000n]);
+    await expect(s.port.cover(ID)).rejects.toThrow(/no stake lock/);
+    expect(s.node.sent).toEqual([]);
+  });
+});
