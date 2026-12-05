@@ -6,7 +6,7 @@ import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
 import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService, MIRROR_FRESHNESS_MARGIN_SEC } from "./service.js";
-import { OperatorRegistry } from "./operators.js";
+import { OperatorRegistry, OperatorUnavailable } from "./operators.js";
 import { JobStore } from "./store.js";
 import { VaultReverted } from "./stake.js";
 import { FakeCredit, FakeJudge, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./test/fakes.js";
@@ -41,7 +41,7 @@ const GOOD = "A report on Hedera stablecoin payments, see https://example.com/he
 const BAD = "too short";
 const BRIEF = "Summarise USDC payments on Hedera";
 
-function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: FakeJudge; vault?: { stake?: bigint; reserve?: bigint } } = {}) {
+function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: FakeJudge; vault?: { stake?: bigint; reserve?: bigint }; recheck?: () => Promise<void> } = {}) {
   let t = T0;
   const clock = {
     now: () => t,
@@ -94,6 +94,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
     ...(o.payout === false ? {} : { payout }),
     ...(o.judge ? { judge: o.judge } : {}),
     ...(o.vault ? { stake } : {}),
+    ...(o.recheck ? { recheckOperators: o.recheck } : {}),
     now: clock.now,
     randomBytes,
     audit: (e) => audits.push(e),
@@ -2362,6 +2363,96 @@ describe("operators", () => {
     await h.service.deliver(jobId, GOOD);
     await h.service.accept(jobId, 5);
     expect(job(h, jobId).state).toBe("settled");
+  });
+
+  it("the sweep re-runs the checks of unchecked operators every pass, and one that reads fine takes jobs again", async () => {
+    let passes = 0;
+    let h: H;
+    const recheck = async () => {
+      passes++;
+      h.registry.recheck(operators, passes < 2 ? { acme: { unreadable: "relay 502" } } : { acme: { address: seller } });
+    };
+    h = setup({ recheck });
+    h.registry.load(operators, { acme: { unreadable: "KYA level cannot be read: relay 502" }, big: { address: bigSeller } });
+    await expectJobError(h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 }), "OPERATOR_UNAVAILABLE", 503);
+    expect(h.service.catalogue().map((a) => a.id)).toEqual(["big-bot"]);
+    await h.service.sweep();
+    expect(h.registry.get("acme")).toMatchObject({ unchecked: true });
+    await h.service.sweep();
+    expect(passes).toBe(2);
+    expect(h.registry.get("acme")).toMatchObject({ usable: true });
+    expect(h.service.catalogue().map((a) => a.id)).toEqual(["research-bot", "big-bot"]);
+  });
+
+  it("a failing recheck does not stop the sweep", async () => {
+    const h = setup({
+      recheck: async () => {
+        throw new Error("relay down");
+      },
+    });
+    const { jobId } = await hire(h);
+    h.clock.advance(3_601);
+    await h.service.sweep();
+    expect(job(h, jobId).state).not.toBe("financed");
+  });
+
+  it("a hold for an unchecked operator's job is neither financed nor cancelled: the webhook fails so Stripe redelivers it", async () => {
+    const h = setup();
+    const { jobId } = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 0 });
+    h.registry.load(operators, { acme: { unreadable: "relay 502" }, big: { address: bigSeller } });
+    const event = h.stripe.placeHold(jobId, { amountCents: 2_000, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    await expect(h.service.onCardEvent(event)).rejects.toThrow(/unchecked/);
+    expect(job(h, jobId).state).toBe("requested");
+    expect(h.stripe.holds.get(event.type === "hold_placed" ? event.paymentIntentId : "")!.status).toBe("requires_capture");
+    h.registry.recheck(operators, { acme: { address: seller } });
+    await h.service.onCardEvent(event); // the redelivery
+    await h.service.idle();
+    expect(job(h, jobId).state).toBe("financed");
+  });
+
+  it("an unusable operator's jobs in flight still finish: a held one is financed by the sweep, a financed one delivers and settles", async () => {
+    const h = setup();
+    h.credit.financeErrors = 1; // the first financing fails, so the job stays held for the sweep
+    const held = await hire(h);
+    expect(job(h, held.jobId).state).toBe("held");
+    const financed = await hire(h, { fingerprint: "fp_card_2" });
+    expect(job(h, financed.jobId).state).toBe("financed");
+    h.registry.load(operators, { acme: { error: "KYA level 1 on chain, at least 2 needed" }, big: { address: bigSeller } });
+    expect(h.registry.get("acme")?.usable).toBe(false);
+
+    await h.service.sweep();
+    expect(job(h, held.jobId).state).toBe("financed");
+    await h.service.deliver(financed.jobId, GOOD);
+    await h.service.accept(financed.jobId, 5);
+    expect(job(h, financed.jobId).state).toBe("settled");
+  });
+
+  it("an unusable or removed operator's failed job is still covered", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    h.registry.load([operators[1]!], { big: { address: bigSeller } }); // acme left the configuration
+    expect(h.registry.get("acme")?.usable).toBe(false);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "EVALUATION_FAILED", cover: { owedUsdc: "8000000" } });
+  });
+
+  it("a worker that could not start because its operator was unavailable is not counted, and starts again 60 s later", async () => {
+    const h = setup();
+    h.worker.fail = new OperatorUnavailable("acme", "SELLER_KEY is not set");
+    const { jobId } = await hire(h);
+    await vi.waitFor(() => expect(job(h, jobId).workerFailedAt).toBe(T0));
+    expect(job(h, jobId).workerAttempts).toBe(0);
+    for (let i = 1; i <= 4; i++) {
+      h.clock.advance(60);
+      await h.service.sweep();
+      await vi.waitFor(() => expect(job(h, jobId).workerFailedAt).toBe(T0 + 60 * i));
+    }
+    expect(h.worker.started).toHaveLength(5);
+    expect(job(h, jobId).workerAttempts).toBe(0);
+    h.worker.fail = new Error("budget refused");
+    h.clock.advance(60);
+    await h.service.sweep();
+    await vi.waitFor(() => expect(job(h, jobId).workerAttempts).toBe(1));
   });
 
   it("operatorJobs lists only that operator's jobs, with brief and criteria but no customer secret or deliverable", async () => {

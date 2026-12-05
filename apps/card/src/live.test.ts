@@ -7,6 +7,7 @@ import { keccak256, toHex, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
+import { OperatorUnavailable, type OperatorView } from "./operators.js";
 import {
   SWEEP_EVERY_MS,
   assertIdentityRoles,
@@ -20,6 +21,8 @@ import {
   judgeMode,
   ledgerSeed,
   logLine,
+  operatorSellerIdentity,
+  readerOperatorId,
   openCardDb,
   payoutAccount,
   reserveFileFor,
@@ -356,5 +359,41 @@ describe("startSweeper", () => {
     stop();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(sweep).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("operatorSellerIdentity / readerOperatorId", () => {
+  const S: Address = "0x1111111111111111111111111111111111111111";
+  const view = (over: Partial<OperatorView> = {}): OperatorView => ({ id: "acme", name: "Acme", identity: "SELLER", seller: S, status: "active", createdAt: 1, hasToken: true, usable: true, ...over });
+  const identity = (address: Address) => ({ address, accountId: "0.0.1", key: `0x${"11".repeat(32)}` as const, uaid: "uaid", role: "seller" as const, mandateHash: `0x${"22".repeat(32)}` as const });
+
+  it("gives an in-flight job its operator's seller identity whatever its checks say (unusable, unchecked, suspended, removed)", async () => {
+    const load = vi.fn(async (prefix: string) => {
+      expect(prefix).toBe("SELLER");
+      return identity(S);
+    });
+    for (const op of [view({ usable: false, unusableReason: "KYA level 1" }), view({ usable: false, unchecked: true }), view({ status: "suspended" }), view({ usable: false, unusableReason: "not in the configuration" })]) {
+      expect((await operatorSellerIdentity(op, "acme", load)).address).toBe(S);
+    }
+  });
+
+  it("refuses with OperatorUnavailable an unknown operator, an identity that does not load, a seller never recorded, or one that moved", async () => {
+    const ok = async () => identity(S);
+    const cases: [OperatorView | undefined, (p: string) => Promise<ReturnType<typeof identity>>, RegExp][] = [
+      [undefined, ok, /unknown operator/],
+      [view(), async () => Promise.reject(new Error("SELLER_KEY is not set")), /SELLER_KEY is not set/],
+      [view({ seller: undefined }), ok, /never recorded/],
+      [view(), async () => identity("0x2222222222222222222222222222222222222222"), /recorded seller/],
+    ];
+    for (const [op, load, msg] of cases) {
+      const err = await operatorSellerIdentity(op, "acme", load).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(OperatorUnavailable);
+      expect((err as Error).message).toMatch(msg);
+    }
+  });
+
+  it("reads receivables through any operator whose seller was recorded, usable or not", () => {
+    expect(readerOperatorId([view({ id: "a", seller: undefined }), view({ id: "b", usable: false }), view({ id: "c" })])).toBe("b");
+    expect(() => readerOperatorId([view({ seller: undefined })])).toThrow(/no operator/);
   });
 });

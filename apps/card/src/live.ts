@@ -27,7 +27,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { CardConfig } from "./config.js";
 import { mcpCredit } from "./credit.js";
-import { OperatorRegistry, checkOperators, type OperatorChecks, type OperatorView } from "./operators.js";
+import { OperatorRegistry, OperatorUnavailable, checkOperators, recheckUnchecked, type OperatorChecks, type OperatorView } from "./operators.js";
 import { CardDb, MEMORY } from "./db.js";
 import { anthropicJudge } from "./judge.js";
 import { ReserveLedger } from "./reserve.js";
@@ -131,6 +131,33 @@ export async function loadPrefixIdentity(env: Env, prefix: string, role: AgentRo
   const label = identityLabel(prefix);
   const uaid = opt(vars, `${prefix}_UAID`) ?? (await buildUaid({ evmAddress: address, accountId, name: label, role, network: "hedera:testnet" })).uaid;
   return { address, accountId, key, uaid, role, mandateHash: keccak256(toHex(`mandate-v1-${label}`)) };
+}
+
+/**
+ * The seller identity behind an operator's jobs in flight, whatever its checks say (usability only gates new jobs):
+ * its recorded identity, which must still resolve to its recorded seller (its stake and receivables are keyed by it).
+ * Every failure is `OperatorUnavailable`.
+ */
+export async function operatorSellerIdentity(op: OperatorView | undefined, operatorId: string, load: (prefix: string) => Promise<AgentIdentity>): Promise<AgentIdentity> {
+  if (!op) throw new OperatorUnavailable(operatorId, "unknown operator");
+  if (!op.seller) throw new OperatorUnavailable(operatorId, "its seller was never recorded");
+  let identity: AgentIdentity;
+  try {
+    identity = await load(op.identity);
+  } catch (err) {
+    throw new OperatorUnavailable(operatorId, `identity ${op.identity} does not load: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (identity.address.toLowerCase() !== op.seller.toLowerCase()) {
+    throw new OperatorUnavailable(operatorId, `identity ${op.identity} resolves to ${identity.address}, not the recorded seller ${op.seller}`);
+  }
+  return identity;
+}
+
+/** The operator whose seller agent reads receivable statuses (open to every role): any whose seller was recorded. */
+export function readerOperatorId(list: OperatorView[]): string {
+  const op = list.find((o) => o.seller !== undefined);
+  if (!op) throw new Error("no operator has a recorded seller: no seller agent can read receivables");
+  return op.id;
 }
 
 /** Values made on first use per key (concurrent first uses share one creation; a failed one is tried again next time), closed together. */
@@ -396,13 +423,16 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const operators = new OperatorRegistry(db);
   operators.load(cfg.operators, await checkOperators(cfg.operators, cfg.agents, checks, log));
 
-  // One seller agent per operator and one worker agent per worker identity, connected on first use.
+  // One seller agent per operator and one worker agent per worker identity, connected on first use. A seller agent
+  // serves the operator's jobs in flight whatever its checks say: only new jobs are gated by usability.
   const sellers = lazyPool<SellerAgent>(async (operatorId) => {
-    const op = operators.get(operatorId);
-    const identity = sellerIdentities.get(cfg.operators.find((o) => o.id === operatorId)?.seller ?? "");
-    if (!op?.usable || !identity) throw new Error(`operator ${operatorId} cannot run in this process: ${op?.unusableReason ?? "unknown operator"}`);
-    const client = clientOf(identity);
-    return { value: createSellerAgent(client, sender(identity)), close: () => client.close() };
+    const identity = await operatorSellerIdentity(operators.get(operatorId), operatorId, async (prefix) => sellerIdentities.get(prefix) ?? loadPrefixIdentity(env, prefix, "seller"));
+    try {
+      const client = clientOf(identity);
+      return { value: createSellerAgent(client, sender(identity)), close: () => client.close() };
+    } catch (err) {
+      throw new OperatorUnavailable(operatorId, `its seller agent cannot connect: ${err instanceof Error ? err.message : String(err)}`);
+    }
   });
   const workers = lazyPool<WorkerIdentity>(async (prefix) => {
     const identity = await loadPrefixIdentity(env, prefix, "worker");
@@ -421,11 +451,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     guarantor: createBuyerAgent({ client: guarantorClient, account: privateKeyToAccount(guarantorIdentity.key), send: sender(guarantorIdentity) }),
     guarantorAddress: guarantorIdentity.address,
     seller: (operatorId) => sellers.get(operatorId),
-    reader: () => {
-      const first = operators.list().find((o) => o.usable);
-      if (!first) throw new Error("no usable operator: no seller agent can read receivables");
-      return sellers.get(first.id);
-    },
+    reader: async () => sellers.get(readerOperatorId(operators.list())),
     lenderDue: (receivableId: Hex) => evm.readContract({ address: repaymentRouter, abi: RepaymentRouterAbi, functionName: "lenderDue", args: [receivableId] }),
   });
 
@@ -468,6 +494,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     worker: workerPort,
     ...(payout ? { payout } : {}),
     ...(judging === "anthropic" ? { judge: anthropicJudge() } : {}),
+    recheckOperators: () => recheckUnchecked(operators, cfg.operators, cfg.agents, checks, log),
     now: () => Math.floor(Date.now() / 1000),
     randomBytes,
     audit: (e) => log(`card audit: ${e.type}`, { jobId: e.jobId, at: e.at, ...e.fields }),

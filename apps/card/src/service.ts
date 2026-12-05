@@ -21,7 +21,7 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
-import type { OperatorRegistry, OperatorStatus, OperatorView } from "./operators.js";
+import { OperatorUnavailable, type OperatorRegistry, type OperatorStatus, type OperatorView } from "./operators.js";
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
@@ -62,6 +62,8 @@ export type JobServiceDeps = {
   worker: WorkerPort;
   payout?: PayoutPort;
   judge?: JudgePort;
+  /** Runs the checks of operators whose checks could not be read yet (`OperatorRegistry.recheck`); every sweep calls it first. */
+  recheckOperators?(): Promise<void>;
   now(): number;
   randomBytes(n: number): Buffer;
   audit?(event: { type: string; jobId: string; at: number; fields: Record<string, unknown> }): void;
@@ -325,6 +327,13 @@ export class JobService {
 
   /** Resumes every job a crash, an outage or the clock left mid-way. One job's error does not stop the sweep. */
   async sweep(): Promise<void> {
+    if (this.d.recheckOperators) {
+      try {
+        await this.d.recheckOperators();
+      } catch (err) {
+        this.d.log?.("card sweep: operator recheck failed", { error: errorMessage(err) });
+      }
+    }
     for (const listed of this.d.store.list()) {
       const tipPending = listed.state === "settled" && !listed.tip;
       if (!tipPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
@@ -565,7 +574,10 @@ export class JobService {
     const agent = this.d.config.agents.find((a) => a.id === job.agentId);
     if (!agent) return this.refuse(job, paymentIntentId, ["holdFailed"], "UNKNOWN_AGENT");
     const operatorId = this.operatorIdOf(job);
-    const refused = this.operatorRefusal(operatorId === undefined ? undefined : this.d.operators.get(operatorId));
+    const operator = operatorId === undefined ? undefined : this.d.operators.get(operatorId);
+    // Unchecked is not refused: the webhook fails, Stripe redelivers it, and by then the sweep has read the checks.
+    if (operator?.unchecked && operator.status !== "suspended") throw new Error(`operator ${operator.id} is unchecked (${operator.unusableReason}); the hold waits for its checks`);
+    const refused = this.operatorRefusal(operator);
     if (refused) return this.refuse(job, paymentIntentId, ["holdFailed"], refused);
     let hold: Awaited<ReturnType<StripePort["getHold"]>>;
     try {
@@ -867,7 +879,8 @@ export class JobService {
    *   is started again, which is safe because the purchase replays by job id and the budget call has a fixed
    *   idempotency key;
    * - again after a failed run (`workerFailedAt`), at most `WORKER_MAX_ATTEMPTS` starts in all, no sooner than
-   *   `WORKER_RETRY_AFTER_SEC` after the failure and never after the deadline.
+   *   `WORKER_RETRY_AFTER_SEC` after the failure and never after the deadline; a start that failed with
+   *   `OperatorUnavailable` (the operator's seller agent could not be had, so nothing was tried) is not counted.
    * The start is persisted in the job's queue, then the worker runs outside it (it delivers through `deliver`). A
    * rejection is recorded with `workerFailedAt`, not thrown.
    */
@@ -896,6 +909,8 @@ export class JobService {
           const current = this.d.store.get(job.id);
           if (!current) return;
           current.workerFailedAt = this.d.now();
+          // Nothing was attempted when the operator's seller agent could not be had: that start does not count.
+          if (err instanceof OperatorUnavailable) current.workerAttempts = Math.max(0, (current.workerAttempts ?? 1) - 1);
           this.recordError(current, "worker start", err);
         }),
       )

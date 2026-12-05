@@ -3,7 +3,7 @@ import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import type { OperatorConfig } from "./config.js";
 import { CardDb } from "./db.js";
-import { MIN_OPERATOR_KYA_LEVEL, OperatorRegistry, checkOperators, type OperatorChecks } from "./operators.js";
+import { MIN_OPERATOR_KYA_LEVEL, OperatorRegistry, checkOperators, recheckUnchecked, type OperatorChecks } from "./operators.js";
 
 const A: Address = "0x1111111111111111111111111111111111111111";
 const B: Address = "0x2222222222222222222222222222222222222222";
@@ -48,6 +48,56 @@ describe("OperatorRegistry", () => {
     expect(reg.get("acme")).toMatchObject({ usable: true });
     expect(reg.get("beta")).toMatchObject({ usable: false, unusableReason: "KYA level 1 on chain, at least 2 needed" });
     expect(reg.get("beta")).not.toHaveProperty("seller");
+  });
+
+  it("an unreadable check leaves the operator unchecked; a recheck with a definite answer makes it usable or failed", () => {
+    const { reg } = registry();
+    reg.load([acme, beta], { acme: { unreadable: "KYA level cannot be read: relay 502" }, beta: { unreadable: "relay 502" } });
+    expect(reg.get("acme")).toMatchObject({ usable: false, unchecked: true, unusableReason: "KYA level cannot be read: relay 502" });
+    expect(reg.unchecked([acme, beta]).map((o) => o.id)).toEqual(["acme", "beta"]);
+    reg.recheck([acme, beta], { acme: { address: A }, beta: { unreadable: "relay 503" } });
+    expect(reg.get("acme")).toMatchObject({ usable: true, seller: A });
+    expect(reg.get("acme")).not.toHaveProperty("unchecked");
+    expect(reg.get("beta")).toMatchObject({ usable: false, unchecked: true, unusableReason: "relay 503" });
+    reg.recheck([acme, beta], { beta: { error: "KYA level 1 on chain, at least 2 needed" } });
+    expect(reg.get("beta")).toMatchObject({ usable: false, unusableReason: "KYA level 1 on chain, at least 2 needed" });
+    expect(reg.get("beta")).not.toHaveProperty("unchecked");
+    expect(reg.unchecked([acme, beta])).toEqual([]);
+  });
+
+  it("recheckUnchecked checks only the unchecked operators and applies the answers; with none it reads nothing", async () => {
+    const { reg } = registry();
+    reg.load([acme, beta], { acme: { address: A }, beta: { unreadable: "relay 502" } });
+    const resolved: string[] = [];
+    const checks: OperatorChecks = {
+      async resolve(identity) {
+        resolved.push(identity);
+        return identity === "SELLER" ? A : B;
+      },
+      kyaLevel: async () => 2,
+    };
+    await recheckUnchecked(reg, [acme, beta], [], checks);
+    expect(resolved).toEqual(["SELLER_B"]);
+    expect(reg.get("beta")).toMatchObject({ usable: true, seller: B });
+    await recheckUnchecked(reg, [acme, beta], [], checks);
+    expect(resolved).toEqual(["SELLER_B"]);
+  });
+
+  it("a recheck never touches an operator that is usable or definitely failed", () => {
+    const { reg } = registry();
+    reg.load([acme, beta], { acme: { address: A }, beta: { error: "SELLER_B_KEY is not set" } });
+    reg.recheck([acme, beta], { acme: { error: "should be ignored" }, beta: { address: B } });
+    expect(reg.get("acme")).toMatchObject({ usable: true });
+    expect(reg.get("beta")).toMatchObject({ usable: false, unusableReason: "SELLER_B_KEY is not set" });
+  });
+
+  it("a recheck still refuses a resolved address that differs from the recorded seller", () => {
+    const db = CardDb.open();
+    new OperatorRegistry(db).load([acme], { acme: { address: A } });
+    const later = new OperatorRegistry(db);
+    later.load([acme], { acme: { unreadable: "relay 502" } });
+    later.recheck([acme], { acme: { address: B } });
+    expect(later.get("acme")).toMatchObject({ usable: false, unusableReason: expect.stringMatching(new RegExp(`${B}.*${A}`)) });
   });
 
   it("records the seller once it resolves after a start where it did not", () => {
@@ -153,10 +203,11 @@ describe("checkOperators", () => {
     expect(out.acme).toEqual({ address: A });
     expect(out.beta).toEqual({ error: `KYA level 1 on chain for ${B}, at least 2 needed` });
     expect(out.gamma).toEqual({ error: expect.stringMatching(/identity SELLER_C does not resolve: SELLER_C_KEY is not set/) });
-    expect(out.delta).toEqual({ error: `stake position of ${D} cannot be read: vault unavailable` });
+    expect(out.delta).toEqual({ unreadable: `stake position of ${D} cannot be read: vault unavailable` });
     expect(logs.map((l) => l.fields?.operatorId)).toEqual(expect.arrayContaining(["beta", "gamma", "delta"]));
     expect(logs).toHaveLength(3);
-    expect(logs[0]!.line).toMatch(/operator.*unusable/);
+    expect(logs.find((l) => l.fields?.operatorId === "beta")!.line).toMatch(/operator.*unusable/);
+    expect(logs.find((l) => l.fields?.operatorId === "delta")!.line).toMatch(/operator.*unchecked/);
   });
 
   it("fails an operator one of whose agents names another seller address (the legacy seller field), ignoring case", async () => {
@@ -168,11 +219,11 @@ describe("checkOperators", () => {
     expect(bad.beta).toEqual({ address: B });
   });
 
-  it("a KYA read that fails is a failed check, not a crash", async () => {
+  it("a KYA read that fails is unreadable (the operator stays unchecked), not a failure and not a crash", async () => {
     const { checks } = fakeChecks();
     checks.kyaLevel = async () => {
       throw new Error("relay 502");
     };
-    expect(await checkOperators([acme], [], checks)).toEqual({ acme: { error: `KYA level of ${A} cannot be read: relay 502` } });
+    expect(await checkOperators([acme], [], checks)).toEqual({ acme: { unreadable: `KYA level of ${A} cannot be read: relay 502` } });
   });
 });
