@@ -736,15 +736,64 @@ describe("hold_placed", () => {
     });
   });
 
-  it("a worker that fails to start is logged and recorded, not thrown", async () => {
+  it("a worker that fails is recorded, not thrown, and retried by the sweep: at most 3 attempts, at least 60 s apart", async () => {
     const h = setup();
     h.worker.fail = new Error("budget refused");
     const { jobId } = await hire(h);
-    await vi.waitFor(() => expect(job(h, jobId).history.some((e) => e.event === "error" && e.detail?.includes("budget refused"))).toBe(true));
-    expect(job(h, jobId).state).toBe("financed");
+    const failedOnce = () => job(h, jobId).history.some((e) => e.event === "error" && e.detail?.includes("budget refused"));
+    await vi.waitFor(() => expect(failedOnce()).toBe(true));
+    expect(job(h, jobId)).toMatchObject({ state: "financed", workerAttempts: 1, workerStartedAt: T0, workerFailedAt: T0 });
+
+    h.clock.advance(59);
+    await h.service.sweep();
+    expect(h.worker.started).toHaveLength(1); // too soon
+
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(h.worker.started).toHaveLength(2);
+    await vi.waitFor(() => expect(job(h, jobId).workerFailedAt).toBe(T0 + 60));
+    expect(job(h, jobId)).toMatchObject({ workerAttempts: 2, workerStartedAt: T0 + 60 });
+
     h.clock.advance(60);
     await h.service.sweep();
-    expect(h.worker.started).toHaveLength(1); // not retried within the same process
+    await vi.waitFor(() => expect(job(h, jobId).workerFailedAt).toBe(T0 + 120));
+    expect(job(h, jobId).workerAttempts).toBe(3);
+
+    h.clock.advance(600);
+    await h.service.sweep();
+    await h.restart().sweep(); // a new process does not reset the count either
+    expect(h.worker.started).toHaveLength(3);
+    expect(job(h, jobId).history.filter((e) => e.event === "error")).toEqual([
+      expect.objectContaining({ detail: expect.stringContaining("budget refused"), count: 3 }),
+    ]);
+  });
+
+  it("a retried worker that succeeds delivers, and a worker still running is not started twice", async () => {
+    const h = setup();
+    h.worker.fail = new Error("purchase rejected");
+    const { jobId } = await hire(h);
+    await vi.waitFor(() => expect(job(h, jobId).workerFailedAt).toBe(T0));
+    h.worker.fail = undefined;
+    h.clock.advance(60);
+    await h.service.sweep();
+    await h.service.sweep();
+    expect(h.worker.started).toHaveLength(2);
+    expect(job(h, jobId)).toMatchObject({ workerAttempts: 2, workerStartedAt: T0 + 60, workerFailedAt: T0 });
+    h.clock.advance(600);
+    await h.service.sweep();
+    expect(h.worker.started).toHaveLength(2);
+    expect((await h.service.deliver(jobId, GOOD)).state).toBe("passed");
+  });
+
+  it("a failed worker is never retried after the job's deadline", async () => {
+    const h = setup();
+    const { jobId } = await hire(h);
+    h.clock.advance(3_590);
+    h.store.put({ ...job(h, jobId), workerFailedAt: T0 + 3_590 }); // the first attempt failed just before the deadline
+    h.clock.advance(60);
+    await h.service.sweep();
+    expect(h.worker.started).toHaveLength(1);
+    expect(job(h, jobId)).toMatchObject({ state: "covered", failure: "DEADLINE_PASSED" });
   });
 
   it("a new process restarts the worker of a financed job an earlier process started, once, and records the new start", async () => {

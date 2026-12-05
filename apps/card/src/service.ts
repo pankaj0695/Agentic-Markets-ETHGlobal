@@ -120,6 +120,10 @@ export const COVER_TX_EXPIRY_NO_BROADCAST_END_SEC = Math.ceil(RELAY_REQUEST_MAX_
  * have reached consensus. A stalled or unreachable mirror rules nothing out.
  */
 export const MIRROR_FRESHNESS_MARGIN_SEC = 30;
+/** A failed worker is started again by the sweep, up to this many attempts in all... */
+export const WORKER_MAX_ATTEMPTS = 3;
+/** ...and no sooner than this many seconds after its last failure (and never after the job's deadline). */
+export const WORKER_RETRY_AFTER_SEC = 60;
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -597,18 +601,24 @@ export class JobService {
   }
 
   /**
-   * Starts the worker only while the job is `financed`, at most once per process: a job started by an earlier process
-   * (before `bootedAt`) lost its worker with that process and is started again, which is safe because the purchase
-   * replays by job id and the budget call has a fixed idempotency key. `workerStartedAt` is persisted in the job's
-   * queue, then the worker runs outside it (it delivers through `deliver`). A rejection is recorded, not thrown.
+   * Starts the worker only while the job is `financed`:
+   * - once per process: a job started by an earlier process (before `bootedAt`) lost its worker with that process and
+   *   is started again, which is safe because the purchase replays by job id and the budget call has a fixed
+   *   idempotency key;
+   * - again after a failed run (`workerFailedAt`), at most `WORKER_MAX_ATTEMPTS` starts in all, no sooner than
+   *   `WORKER_RETRY_AFTER_SEC` after the failure and never after the deadline.
+   * The start is persisted in the job's queue, then the worker runs outside it (it delivers through `deliver`). A
+   * rejection is recorded with `workerFailedAt`, not thrown.
    */
   private async startWorker(jobId: string): Promise<void> {
     const job = await this.serial(jobId, async () => {
       const current = this.d.store.get(jobId);
-      if (!current || current.state !== "financed" || this.startedHere.has(jobId)) return undefined;
-      if (current.workerStartedAt !== undefined && current.workerStartedAt > this.bootedAt) return undefined;
+      if (!current || current.state !== "financed" || !this.workerDue(current)) return undefined;
+      const now = this.d.now();
+      const attempts = current.workerAttempts ?? (current.workerStartedAt !== undefined ? 1 : 0);
       this.startedHere.add(jobId);
-      current.workerStartedAt = this.d.now();
+      current.workerStartedAt = now;
+      current.workerAttempts = attempts + 1;
       this.d.store.put(current);
       return current;
     });
@@ -623,10 +633,24 @@ export class JobService {
       .catch((err: unknown) =>
         this.serial(job.id, async () => {
           const current = this.d.store.get(job.id);
-          if (current) this.recordError(current, "worker start", err);
+          if (!current) return;
+          current.workerFailedAt = this.d.now();
+          this.recordError(current, "worker start", err);
         }),
       )
       .catch((err: unknown) => this.d.log?.("card job: worker error not recorded", { jobId: job.id, error: errorMessage(err) }));
+  }
+
+  /** Whether a financed job's worker should be started now (see `startWorker`). */
+  private workerDue(job: Job): boolean {
+    const lastFailed = job.workerFailedAt !== undefined && job.workerStartedAt !== undefined && job.workerFailedAt >= job.workerStartedAt;
+    if (lastFailed) {
+      const now = this.d.now();
+      const attempts = job.workerAttempts ?? 1;
+      return attempts < WORKER_MAX_ATTEMPTS && now >= job.workerFailedAt! + WORKER_RETRY_AFTER_SEC && now <= job.deadline!;
+    }
+    if (this.startedHere.has(job.id)) return false;
+    return job.workerStartedAt === undefined || job.workerStartedAt <= this.bootedAt;
   }
 
   private async evaluateDelivery(job: Job): Promise<void> {

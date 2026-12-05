@@ -29,8 +29,12 @@ export type Job = {
    * a funded receivable or none): while set, the receivable may exist on chain.
    */
   financeUnconfirmed?: boolean;
-  /** When the worker was last started; it is started at most once per process. */
+  /** When the worker was last started. */
   workerStartedAt?: number;
+  /** How many times the worker was started for this job (a record without it but with `workerStartedAt` counts as 1). */
+  workerAttempts?: number;
+  /** When the last worker run failed; the attempt failed if this is not before `workerStartedAt`. */
+  workerFailedAt?: number;
   deliverable?: { text: string; hash: Hex; deliveredAt: number };
   evaluation?: {
     verdict: "pass" | "fail";
