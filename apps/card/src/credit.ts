@@ -24,6 +24,14 @@ export type ReceivableLookup =
   | { state: "unfunded"; receivableId: Hex } // uploaded (maybe confirmed), no facility drawn
   | { state: "funded"; receivableId: Hex; fundedUsdc: bigint; txHash?: Hex };
 
+export type FinanceOptions = {
+  /**
+   * Runs right before the guarantor signs the receivable's confirmation (governed mode: the hold must be attested on
+   * chain for this operator and amount). A throw stops the financing with that error, which is never a decline.
+   */
+  beforeConfirm?(): Promise<void>;
+};
+
 export interface CreditPort {
   guarantor: Address;
   /**
@@ -40,7 +48,7 @@ export interface CreditPort {
     dueDate: bigint;
     buyerRef: Hex;
     detailsCommitment: Hex;
-  }): Promise<{ receivableId: Hex; fundedUsdc: bigint; txHash?: Hex }>;
+  }, o?: FinanceOptions): Promise<{ receivableId: Hex; fundedUsdc: bigint; txHash?: Hex }>;
   /** What exists on chain for this hold. Never writes. */
   lookup(buyerRef: Hex): Promise<ReceivableLookup>;
   /** What lenders are due now (principal + fee). */
@@ -100,7 +108,7 @@ export function mcpCredit(o: {
   return {
     guarantor: o.guarantorAddress,
 
-    async finance({ operatorId, seller: sellerAddress, amountUsdc, dueDate, buyerRef, detailsCommitment }) {
+    async finance({ operatorId, seller: sellerAddress, amountUsdc, dueDate, buyerRef, detailsCommitment }, opts = {}) {
       const seller = await o.seller(operatorId);
       const receivableId = computeReceivableId(o.guarantorAddress, buyerRef);
       const checkSeller = (actual: string) => {
@@ -127,6 +135,7 @@ export function mcpCredit(o: {
           const got = String(message[field as keyof typeof expected]);
           if (got.toLowerCase() !== want.toLowerCase()) throw new Error(`receivable ${receivableId} upload names ${field} ${got}, not ${want}`);
         }
+        await opts.beforeConfirm?.();
         const { decision } = await o.guarantor.confirm(upload);
         if (!decision.approved) throw new CreditDeclined(decision.reasons);
       }

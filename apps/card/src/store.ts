@@ -87,6 +87,37 @@ export type Job = {
   /** Vault mode: the one `cover_unconfirmed` audit line was written. */
   coverUnconfirmedAudited?: boolean;
   disputed?: boolean;
+  // --- governed mode (CARD_STACK_FILE) ---
+  /** The hold attestors' quorum attestation on HoldAttestor (`tx` absent when it was found on chain). */
+  attestation?: { tx?: Hex; signers: Address[] };
+  /** The seller's `Delivery(id, deliverableHash)` signature over the deliverable (the evaluators and arbiters need it). */
+  deliverySignature?: Hex;
+  /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends (absent while unknown). */
+  verdict?: { outcome: number; tx?: Hex; signers: Address[]; issuedAt: number; submittedAt: number; finalAt: number };
+  /** The one `verdict_stale` audit line was written. */
+  verdictStaleAudited?: boolean;
+  /** A dispute on the verdict: the customer's (posted by the relayer) or the operator's (seen on chain). */
+  dispute?: {
+    by: "customer" | "operator";
+    status: "open" | "resolved" | "expired";
+    disputedAt: number;
+    tx?: Hex;
+    approveTx?: Hex;
+    outcome?: number;
+    overturned?: boolean;
+    resolveTx?: Hex;
+    expireTx?: Hex;
+  };
+  /** The SettlementVault settlement of the captured charge and its `Settled` split (USDC base units), or `covered` when a cover had paid the lenders first. */
+  settlement?: { tx?: Hex; split?: Record<"priceUsdc" | "tipUsdc" | "toLenders" | "feeKept" | "lenderTip" | "reserveIn", string>; covered?: boolean };
+  /** Write-ahead: the signed settle transaction, stored before it is broadcast. */
+  settlePending?: { txHash: Hex; signedAt: number };
+  /** The one `settle_blocked` audit line (a float or cap refusal) was written. */
+  settleBlockedAudited?: boolean;
+  /** The attestors' `voidHold` of the cancelled card hold (`tx` absent when it was found on chain). */
+  holdVoided?: { tx?: Hex };
+  /** The attested hold was closed on HoldAttestor (`tx` absent when it was found closed). */
+  holdClosed?: { tx?: Hex };
   failure?: string;
   /** `sha256` of the client address that created the job (the address itself is not stored), for the unpaid-jobs limit. */
   clientRef?: string;

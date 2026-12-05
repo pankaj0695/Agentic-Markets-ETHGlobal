@@ -189,6 +189,29 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     expect(stack.orchestrator.events.list().at(-1)).toMatchObject({ type: "FacilityFunded", id: out.receivableId, txHash: out.txHash });
   });
 
+  it("runs beforeConfirm right before the guarantor signs; a throw stops it unsigned and unregistered, and is not a decline", async () => {
+    const { credit } = guarantorOf();
+    fundWith(4_000_000n);
+    const input = financeInput("pi_precondition");
+    const order: string[] = [];
+    const error = await credit
+      .finance(input, {
+        beforeConfirm: async () => {
+          order.push("check");
+          throw new Error("hold not attested yet");
+        },
+      })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(CreditDeclined);
+    expect(order).toEqual(["check"]);
+    const id = computeReceivableId(credit.guarantor, input.buyerRef);
+    expect(stack.orchestrator.chain.receivables.get(id.toLowerCase())).toBeUndefined();
+    // Once the check passes, the same call finances.
+    expect((await credit.finance(input, { beforeConfirm: async () => void order.push("ok") })).fundedUsdc).toBe(4_000_000n);
+    expect(order).toEqual(["check", "ok"]);
+  });
+
   it("finances each operator's job through that operator's own seller agent", async () => {
     const beta = sellerAgent();
     const { kya, credit } = guarantorOf({ sellers: { acme: seller, beta: beta.agent } });

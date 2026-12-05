@@ -20,10 +20,12 @@ import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
+import { JobError } from "./errors.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import { OperatorUnavailable, type OperatorRegistry, type OperatorStatus, type OperatorView } from "./operators.js";
 import type { LedgerBalances, ReserveLedger } from "./reserve.js";
-import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
+import { GovernedFlow, type GovernedDeps } from "./governed/flow.js";
+import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
 
@@ -35,16 +37,7 @@ export interface PayoutPort {
   transfer(to: Address, usdc: bigint, memo: string): Promise<{ txId: string }>;
 }
 
-export class JobError extends Error {
-  constructor(
-    readonly code: string,
-    readonly status: number,
-    message: string = code,
-  ) {
-    super(message);
-    this.name = "JobError";
-  }
-}
+export { JobError } from "./errors.js";
 
 export type JobServiceDeps = {
   config: CardConfig;
@@ -59,6 +52,11 @@ export type JobServiceDeps = {
    * failed one. Absent: the off-chain ledger (`reserve`) and the guarantor cover it, as before.
    */
   stake?: StakePort;
+  /**
+   * Governed mode (`CARD_STACK_FILE`): the card stack's ports and signer quorums (`governed/flow.ts`); `stake` is then
+   * the stack's StakeVaultV2. Absent: ledger or vault mode, as before.
+   */
+  governed?: GovernedDeps;
   worker: WorkerPort;
   payout?: PayoutPort;
   judge?: JudgePort;
@@ -206,9 +204,24 @@ export class JobService {
   private readonly startedHere = new Set<string>();
   /** Work started outside a request, such as financing a job after its webhook answered: `idle` waits for it. */
   private readonly background = new Set<Promise<void>>();
+  /** Governed mode's steps (`governed/flow.ts`); undefined in ledger and vault mode. */
+  private readonly gov: GovernedFlow | undefined;
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
+    if (d.governed) {
+      if (!d.stake) throw new Error("governed mode needs the stack's StakeVaultV2 as the stake port");
+      this.gov = new GovernedFlow(d.governed, {
+        now: () => d.now(),
+        guarantor: d.credit.guarantor,
+        put: (job) => d.store.put(job),
+        audit: (type, job, fields) => d.audit?.({ type, jobId: job.id, at: d.now(), fields }),
+        log: (line, fields) => d.log?.(line, fields),
+        advance: (job, events, patch) => this.advance(job, events, patch),
+        recordError: (job, stage, err) => this.recordError(job, stage, err),
+        fail: (job, event, failure, detail) => this.fail(job, event, failure, detail),
+      });
+    }
   }
 
   /**
@@ -231,7 +244,7 @@ export class JobService {
     if (this.d.stake) {
       let refusal: StakeRefusal | undefined;
       try {
-        refusal = await this.stakeRefusalFor(seller);
+        refusal = await this.stakeRefusalFor(seller, centsToUsdc(BigInt(agent.priceCents)));
       } catch (err) {
         this.d.log?.("card job: stake position read failed", { agentId: agent.id, error: errorMessage(err) });
         throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
@@ -297,8 +310,13 @@ export class JobService {
     while (this.background.size > 0) await Promise.allSettled([...this.background]);
   }
 
-  /** The agent's delivery: stored, evaluated, then passed or failed (an evaluator error propagates; sweep retries). */
-  async deliver(jobId: string, text: string): Promise<Job> {
+  /**
+   * The agent's delivery: stored, evaluated, then passed or failed (an evaluator error propagates; sweep retries).
+   * Governed mode: the delivery carries the seller's `Delivery` signature: an external operator's (`external`) must
+   * send `deliverySignature`, the service's own worker path is signed by the operator's seller key; the evaluators'
+   * quorum then judges it.
+   */
+  async deliver(jobId: string, text: string, o: { deliverySignature?: Hex; external?: boolean } = {}): Promise<Job> {
     return this.serial(jobId, async () => {
       const job = this.load(jobId);
       if (job.state !== "financed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not financed`);
@@ -307,7 +325,8 @@ export class JobService {
         await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
         throw new JobError("DEADLINE_PASSED", 409, "the job's deadline has passed");
       }
-      this.advance(job, "delivered", { deliverable: { text, hash: keccak256(toHex(text)), deliveredAt: now } });
+      const signature = this.gov ? await this.gov.deliverySignature(job, text, o.deliverySignature, o.external === true) : undefined;
+      this.advance(job, "delivered", { deliverable: { text, hash: keccak256(toHex(text)), deliveredAt: now }, ...(signature ? { deliverySignature: signature } : {}) });
       await this.evaluateDelivery(job);
       return job;
     });
@@ -320,6 +339,8 @@ export class JobService {
     }
     return this.serial(jobId, async () => {
       const job = this.load(jobId);
+      if (job.state !== "passed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
+      if (this.gov) await this.gov.requireAcceptable(job);
       if (job.state !== "passed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
       this.advance(job, "accepted", { rating });
       await this.capturePath(job);
@@ -336,9 +357,17 @@ export class JobService {
         this.d.log?.("card sweep: operator recheck failed", { error: errorMessage(err) });
       }
     }
+    if (this.gov) {
+      try {
+        await this.gov.claimBonds();
+      } catch (err) {
+        this.d.log?.("card sweep: claiming the relayer's dispute bonds failed", { error: errorMessage(err) });
+      }
+    }
     for (const listed of this.d.store.list()) {
-      const tipPending = listed.state === "settled" && !listed.tip;
-      if (!tipPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
+      const tipPending = !this.gov && listed.state === "settled" && !listed.tip;
+      const governedPending = this.gov?.pending(listed) ?? false;
+      if (!tipPending && !governedPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
       try {
         await this.serial(listed.id, () => this.resume(listed.id));
         await this.startWorker(listed.id);
@@ -598,7 +627,7 @@ export class JobService {
     const total = job.priceCents + job.maxTipCents;
     if (hold.amountCapturableCents !== total) return this.refuse(job, paymentIntentId, ["holdFailed"], "HOLD_AMOUNT_MISMATCH");
     if (this.d.stake) {
-      const refusal = await this.stakeRefusalFor(job.seller);
+      const refusal = await this.stakeRefusalFor(job.seller, centsToUsdc(BigInt(job.priceCents)));
       if (refusal) return this.refuse(job, paymentIntentId, ["holdFailed"], refusal);
     }
 
@@ -682,7 +711,9 @@ export class JobService {
     this.d.store.put(job);
     let funded: Awaited<ReturnType<CreditPort["finance"]>>;
     try {
-      funded = await this.d.credit.finance(this.financeInput(job));
+      const gov = this.gov;
+      const input = this.financeInput(job);
+      funded = await (gov ? this.d.credit.finance(input, { beforeConfirm: () => gov.requireAttested(job) }) : this.d.credit.finance(input));
     } catch (err) {
       if (!(err instanceof CreditDeclined)) {
         // The receivable may have been funded with only the response lost: stay held; sweep looks it up before retrying.
@@ -720,6 +751,21 @@ export class JobService {
    * In vault mode a job that is funded but still held only lacks its stake lock.
    */
   private async retryFinance(job: Job): Promise<void> {
+    if (this.gov && !job.attestation) {
+      let refused: string | undefined;
+      try {
+        refused = (await this.gov.attest(job)).refused;
+      } catch (err) {
+        this.recordError(job, "attestation", err);
+        return;
+      }
+      if (refused) {
+        // A HoldAttestor cap: no loan may stand on this hold. The customer's funds are freed first.
+        await this.d.stripe.cancel(job.paymentIntentId!, `cancel:${job.id}`);
+        this.advance(job, "attestationRefused", { failure: "ATTESTATION_REFUSED" }, refused);
+        return;
+      }
+    }
     if (this.d.stake && job.receivableId) return this.lockAndFinance(job);
     if (job.financeUnconfirmed) {
       const found = await this.lookupFinance(job);
@@ -736,10 +782,13 @@ export class JobService {
 
   // --- vault mode: stake locks ---
 
-  /** Vault mode: why the operator cannot take a job now (`stakeRefusal` on its vault position); undefined otherwise. */
-  private async stakeRefusalFor(operator: Address): Promise<StakeRefusal | undefined> {
+  /**
+   * Vault mode: why the operator cannot take a job now (`stakeRefusal` on its vault position); undefined otherwise.
+   * Governed mode also needs the operator's recapture allowance to the vault to cover the job's price.
+   */
+  private async stakeRefusalFor(operator: Address, priceUsdc: bigint): Promise<StakeRefusal | undefined> {
     if (!this.d.stake) return undefined;
-    return stakeRefusal(await this.d.stake.position(operator), this.d.stake.minLock);
+    return stakeRefusal(await this.d.stake.position(operator), this.d.stake.minLock, this.gov ? priceUsdc : undefined);
   }
 
   /**
@@ -767,7 +816,7 @@ export class JobService {
       }
       if (found && sameAddress(found.operator, job.seller)) {
         this.recordLock(job, { amountUsdc: found.amount.toString() });
-      } else if (err instanceof VaultReverted && !err.reason?.startsWith("LOCK_EXISTS")) {
+      } else if ((err instanceof VaultReverted || err instanceof VaultRefused) && !err.reason?.startsWith("LOCK_EXISTS")) {
         await this.fail(job, "financingFailed", "STAKE_LOCK_FAILED", errorMessage(err));
         return;
       } else {
@@ -786,13 +835,15 @@ export class JobService {
     if (found && !sameAddress(found.operator, job.seller)) throw new Error(`the vault's lock for ${receivableId} is ${found.operator}'s, not the job's operator ${job.seller}`);
     if (found) return this.recordLock(job, { amountUsdc: found.amount.toString() });
     const position = await stake.position(job.seller);
-    const refusal = stakeRefusal(position, stake.minLock);
-    if (refusal) throw new StakeRefused(refusal);
     const funded = BigInt(job.fundedUsdc!);
+    // StakeVaultV2 refuses a lock unless the operator's allowance covers the advance (the cover's recapture).
+    const refusal = stakeRefusal(position, stake.minLock, this.gov ? funded : undefined);
+    if (refusal) throw new StakeRefused(refusal);
     const fit = position.free < funded ? position.free : funded;
     const amount = fit < stake.minLock ? stake.minLock : fit;
-    const { txHash } = await stake.lock(receivableId, job.seller, amount);
-    this.recordLock(job, { amountUsdc: amount.toString(), ...(txHash ? { tx: txHash } : {}) });
+    // V2 sizes the lock itself and reports what it locked.
+    const { txHash, amount: locked } = await stake.lock(receivableId, job.seller, amount);
+    this.recordLock(job, { amountUsdc: (locked ?? amount).toString(), ...(txHash ? { tx: txHash } : {}) });
   }
 
   private recordLock(job: Job, lock: NonNullable<Job["stakeLock"]>): void {
@@ -937,6 +988,7 @@ export class JobService {
   }
 
   private async evaluateDelivery(job: Job): Promise<void> {
+    if (this.gov) return this.gov.evaluate(job);
     let evaluation: Evaluation;
     try {
       evaluation = await evaluate({ brief: job.brief, criteria: job.criteria, deliverable: job.deliverable!.text, judge: this.d.judge });
@@ -977,6 +1029,26 @@ export class JobService {
         }
         this.advance(job, "captured", { capturedCents: captured.capturedCents });
       }
+      if (job.state === "captured" && this.gov) {
+        // Governed mode: the SettlementVault repays the lenders from the captured card dollars (and splits the tip).
+        try {
+          await this.gov.settle(job);
+        } catch (err) {
+          this.recordError(job, "settlement", err);
+          return;
+        }
+        if (!job.settlement?.covered) {
+          try {
+            await this.releaseStake(job);
+          } catch (err) {
+            this.recordError(job, "stake release", err);
+            return;
+          }
+        }
+        this.advance(job, "repaid");
+        await this.closeGovernedHold(job);
+        return;
+      }
       if (job.state === "captured" && !this.d.stake) {
         const { txHash } = await this.d.credit.repay(job.receivableId!, centsToUsdc(BigInt(job.priceCents)), "1");
         this.advance(job, "repaid", { repayTx: txHash });
@@ -1006,7 +1078,7 @@ export class JobService {
    * step done. The operator payout is not idempotent, so it is attempted only in the run that stored `tip`: at most once.
    */
   private async tipStep(job: Job): Promise<void> {
-    if (job.state !== "settled" || job.tip) return;
+    if (this.gov || job.state !== "settled" || job.tip) return;
     let split: ReturnType<typeof splitTip>;
     try {
       split = splitTip(BigInt(Math.max(0, job.capturedCents! - job.priceCents)));
@@ -1039,8 +1111,18 @@ export class JobService {
   private async failurePath(job: Job): Promise<void> {
     try {
       if (job.state === "failed") {
+        // Governed mode: while the verdict is Pending or Disputed the job may still pass, so the hold stays.
+        if (this.gov && (await this.gov.verdictPending(job))) return;
         if (job.paymentIntentId) await this.d.stripe.cancel(job.paymentIntentId, `cancel:${job.id}`);
         this.advance(job, "released");
+      }
+      if (this.gov && job.state === "released") {
+        // The attestors' notice that the hold is void makes the job coverable at once; failing it, the sweep retries both.
+        try {
+          await this.gov.voidHold(job);
+        } catch (err) {
+          this.recordError(job, "hold void", err);
+        }
       }
       if (job.state !== "released" || !job.receivableId) return;
       if (this.d.stake) {
@@ -1301,6 +1383,11 @@ export class JobService {
           await this.fail(job, "financingFailed", "STAKE_LOCK_UNCONFIRMED");
           return;
         }
+        // Governed mode: no attestation by the deadline and no finance attempt, so no loan: the hold is released.
+        if (this.gov && !job.attestation && !job.financeUnconfirmed) {
+          await this.fail(job, "financingFailed", "ATTESTATION_UNAVAILABLE");
+          return;
+        }
         let outcome: Reconciled = "unknown";
         if (job.financeUnconfirmed) outcome = await this.reconcileFinance(job);
         else this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
@@ -1314,6 +1401,7 @@ export class JobService {
         await this.evaluateDelivery(job);
         return;
       case "passed":
+        if (this.gov) return this.resumeGovernedPassed(job);
         if (this.d.now() > job.acceptBy!) {
           this.advance(job, "accepted", { rating: null });
           await this.capturePath(job);
@@ -1324,7 +1412,12 @@ export class JobService {
         await this.capturePath(job);
         return;
       case "settled":
+        if (this.gov) return this.closeGovernedHold(job);
         await this.tipStep(job);
+        return;
+      case "covered":
+      case "cancelled":
+        if (this.gov?.pending(job)) await this.voidGovernedHold(job);
         return;
       case "failed":
         await this.failurePath(job);
@@ -1337,6 +1430,61 @@ export class JobService {
       default:
         return;
     }
+  }
+
+  // --- governed mode ---
+
+  /** A passed job: its dispute is driven (an overturned Pass fails it); after `acceptBy`, with Pass on chain and no open dispute, it is accepted. */
+  private async resumeGovernedPassed(job: Job): Promise<void> {
+    const gov = this.gov!;
+    try {
+      if (await gov.passedDispute(job)) return;
+      if (job.state !== "passed" || this.d.now() <= job.acceptBy!) return;
+      await gov.requireAcceptable(job);
+    } catch (err) {
+      this.recordError(job, "dispute", err);
+      return;
+    }
+    this.advance(job, "accepted", { rating: null });
+    await this.capturePath(job);
+  }
+
+  /** Closes a settled job's attested hold; a failure is recorded and retried by the sweep, never blocking the job. */
+  private async closeGovernedHold(job: Job): Promise<void> {
+    try {
+      await this.gov!.closeHold(job);
+    } catch (err) {
+      this.recordError(job, "hold close", err);
+    }
+  }
+
+  private async voidGovernedHold(job: Job): Promise<void> {
+    try {
+      await this.gov!.voidHold(job);
+    } catch (err) {
+      this.recordError(job, "hold void", err);
+    }
+  }
+
+  /**
+   * `POST /jobs/:id/dispute` by the customer: disputes a passed job's Pending verdict, the relayer posting the bond.
+   * While it is open, `accept` answers `409 DISPUTE_OPEN` and the automatic accept waits.
+   */
+  async disputeAsCustomer(jobId: string): Promise<PublicJob> {
+    const gov = this.requireGoverned();
+    await this.serial(jobId, () => gov.disputeAsCustomer(this.load(jobId)));
+    return this.view(jobId);
+  }
+
+  /** `POST /jobs/:id/dispute` by the operator: what it must send itself to dispute its job's Pending Fail verdict. */
+  async operatorDispute(jobId: string): Promise<Awaited<ReturnType<GovernedFlow["operatorDisputeCall"]>>> {
+    const gov = this.requireGoverned();
+    return gov.operatorDisputeCall(this.load(jobId));
+  }
+
+  private requireGoverned(): GovernedFlow {
+    if (!this.gov) throw new JobError("NOT_GOVERNED", 404, "disputes exist in governed mode only");
+    return this.gov;
   }
 
   // --- plumbing ---

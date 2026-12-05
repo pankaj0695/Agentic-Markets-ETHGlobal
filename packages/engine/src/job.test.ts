@@ -21,6 +21,8 @@ const LEGAL: [JobState, JobEvent, JobState][] = [
   ["accepted", "holdLost", "failed"],
   ["failed", "released", "released"],
   ["released", "covered", "covered"],
+  ["held", "attestationRefused", "cancelled"],
+  ["passed", "verdictOverturned", "failed"],
 ];
 
 describe("nextJobState", () => {
@@ -34,6 +36,9 @@ describe("nextJobState", () => {
     ["settled", "released"],
     ["captured", "holdLost"],
     ["cancelled", "holdConfirmed"],
+    ["financed", "attestationRefused"],
+    ["delivered", "verdictOverturned"],
+    ["accepted", "verdictOverturned"],
   ])("rejects %s --%s-->", (from, event) => {
     expect(() => nextJobState(from, event)).toThrow(JobTransitionError);
     expect(() => nextJobState(from, event)).toThrow(new RegExp(`${from}.*${event}`));

@@ -28,10 +28,12 @@ export type JobEvent =
   | "financed"
   | "financingFailed"
   | "holdLost"
+  | "attestationRefused"
   | "delivered"
   | "deadlinePassed"
   | "evaluatedPass"
   | "evaluatedFail"
+  | "verdictOverturned"
   | "accepted"
   | "captured"
   | "repaid"
@@ -51,10 +53,12 @@ export class JobTransitionError extends Error {
 
 const TRANSITIONS: Readonly<Partial<Record<JobState, Partial<Record<JobEvent, JobState>>>>> = {
   requested: { holdConfirmed: "held", holdFailed: "cancelled" },
-  held: { financed: "financed", financingFailed: "failed", limitsExceeded: "cancelled", holdLost: "failed" },
+  // Governed mode: the hold attestors' quorum was refused by a HoldAttestor cap, so the job is cancelled unfunded.
+  held: { financed: "financed", financingFailed: "failed", limitsExceeded: "cancelled", holdLost: "failed", attestationRefused: "cancelled" },
   financed: { delivered: "delivered", deadlinePassed: "failed", holdLost: "failed" },
   delivered: { evaluatedPass: "passed", evaluatedFail: "failed", holdLost: "failed" },
-  passed: { accepted: "accepted", holdLost: "failed" },
+  // Governed mode: a customer's dispute overturned the Pass verdict to Fail.
+  passed: { accepted: "accepted", holdLost: "failed", verdictOverturned: "failed" },
   // A capture that finds the hold cancelled or expired: the lenders are covered like any other lost hold.
   accepted: { captured: "captured", holdLost: "failed" },
   captured: { repaid: "settled" },

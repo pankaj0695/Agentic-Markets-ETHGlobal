@@ -2,12 +2,14 @@
 import type { Buffer } from "node:buffer";
 import { computeReceivableId } from "@casheth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
-import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credit.js";
+import { CreditDeclined, type CreditPort, type FinanceOptions, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
 import {
   BroadcastRejected,
   CoverEventMissing,
+  CoverNotYet,
+  VaultRefused,
   MAX_LOCKS_PER_OPERATOR,
   NothingToPay,
   VaultReverted,
@@ -118,9 +120,11 @@ export class FakeCredit implements CreditPort {
   private readonly repays = new Map<string, { txHash: Hex }>();
   private txs = 0;
 
-  async finance(i: FinanceInput) {
+  async finance(i: FinanceInput, o: FinanceOptions = {}) {
     this.calls.push({ method: "finance", args: [i] });
     if (this.decline) throw new CreditDeclined(this.decline);
+    // The guarantor confirms only a receivable that does not exist yet: the precondition runs before that signature.
+    if (!this.receivables.has(computeReceivableId(this.guarantor, i.buyerRef))) await o.beforeConfirm?.();
     const failing = this.financeErrors > 0;
     if (failing) this.financeErrors--;
     if (failing && !this.financeErrorAfterFunding) throw new Error("finance: upstream unavailable");
@@ -205,6 +209,14 @@ type StakeLock = { operator: Address; amount: bigint };
  */
 export class FakeStake implements StakePort {
   minLock = 1_000_000n;
+  /** 2 models StakeVaultV2 (governed mode): locks sized by the vault, the recapture allowance, releases only once repaid. */
+  version: 1 | 2 = 1;
+  /** V2: each operator's USDC allowance to the vault. */
+  readonly allowances = new Map<string, bigint>();
+  /** V2: why a cover is not allowed yet (`NOT_COVERABLE`, `VERDICT_NOT_FINAL`), or undefined when it is. */
+  coverGround: ((receivableId: Hex) => string | undefined) | undefined;
+  /** V2: a final Pass shields the operator's stake (the reserve pays, or nothing is paid and the lock is emptied). */
+  passed: ((receivableId: Hex) => boolean) | undefined;
   maxReservePerCover = 20_000_000n;
   maxDebtPerOperator = 20_000_000n;
   reserve = 0n;
@@ -273,7 +285,8 @@ export class FakeStake implements StakePort {
   async position(operator: Address) {
     this.enter("position", [operator]);
     const stake = this.stakeOf(operator);
-    return { stake, free: stake - this.lockedOf(operator), debt: this.debtOf(operator), locks: this.openLocks(operator).length };
+    const out = { stake, free: stake - this.lockedOf(operator), debt: this.debtOf(operator), locks: this.openLocks(operator).length };
+    return this.version === 2 ? { ...out, frozen: 0n, allowance: this.allowances.get(operator.toLowerCase()) ?? 0n } : out;
   }
 
   async lockOf(receivableId: Hex) {
@@ -285,9 +298,17 @@ export class FakeStake implements StakePort {
   async lock(receivableId: Hex, operator: Address, amountUsdc: bigint) {
     this.enter("lock", [receivableId, operator, amountUsdc]);
     const id = receivableId.toLowerCase();
-    if (this.locks.has(id)) return {};
+    if (this.locks.has(id)) return this.version === 2 ? { amount: this.locks.get(id)!.amount } : {};
     const r = this.credit.receivables.get(receivableId);
     const free = this.stakeOf(operator) - this.lockedOf(operator);
+    if (this.version === 2) {
+      // The vault sizes the lock: min(free stake, funded); what was sent is only the minimum.
+      const funded = r?.fundedUsdc ?? 0n;
+      const sized = free < funded ? free : funded;
+      if (sized < amountUsdc || sized < this.minLock) throw new VaultRefused("lock", `LOCK_TOO_SMALL(${sized}, ${amountUsdc})`);
+      if ((this.allowances.get(operator.toLowerCase()) ?? 0n) < funded) throw new VaultRefused("lock", "RECAPTURE_NOT_APPROVED");
+      amountUsdc = sized;
+    }
     const refused =
       amountUsdc < this.minLock
         ? `LOCK_TOO_SMALL(${amountUsdc}, ${this.minLock})`
@@ -305,11 +326,12 @@ export class FakeStake implements StakePort {
     const txHash = this.tx();
     if (refused) throw new VaultReverted("lock", txHash, refused);
     this.locks.set(id, { operator, amount: amountUsdc });
-    return { txHash };
+    return this.version === 2 ? { txHash, amount: amountUsdc } : { txHash };
   }
 
   async release(receivableId: Hex) {
     this.enter("release", [receivableId]);
+    if (this.version === 2 && this.locks.has(receivableId.toLowerCase()) && this.credit.due(receivableId) > 0n) throw new VaultRefused("release", "NOT_RELEASABLE");
     if (!this.locks.delete(receivableId.toLowerCase())) return {};
     return { txHash: this.tx() };
   }
@@ -324,13 +346,22 @@ export class FakeStake implements StakePort {
     const id = receivableId.toLowerCase();
     const l = this.locks.get(id);
     if (!l) throw new Error(`no stake lock for ${receivableId}: the vault covers only registered jobs`);
+    const notYet = this.coverGround?.(receivableId);
+    if (notYet) throw new CoverNotYet(receivableId, notYet);
     const now = this.waterfall(receivableId);
     const prior = this.covered.get(id);
     if (now.owed === 0n || l.amount === 0n) {
       if (prior?.visible) return { owed: prior.owed, fromStake: prior.fromStake, fromReserve: prior.fromReserve, lenderLoss: prior.lenderLoss, txHash: prior.txHash };
       if (now.owed === 0n) throw new CoverEventMissing(receivableId);
     }
-    if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
+    if (now.fromStake + now.fromReserve === 0n) {
+      if (this.passed?.(receivableId)) {
+        // A final Pass with nothing to pay: the cover only frees the operator's stake; the id stays uncovered.
+        l.amount = 0n;
+        throw new CoverNotYet(receivableId, "PASS_NOTHING_TO_PAY");
+      }
+      throw new NothingToPay(receivableId, now.owed);
+    }
     const txHash = this.tx();
     await o.onSigned?.(txHash);
     if (this.coverCrashMidSend > 0) {
@@ -377,7 +408,7 @@ export class FakeStake implements StakePort {
     this.stakes.set(op, this.stakeOf(l.operator) - now.fromStake);
     this.reserve -= now.fromReserve;
     this.reserveUsed.set(id, (this.reserveUsed.get(id) ?? 0n) + now.fromReserve);
-    this.debts.set(op, this.debtOf(l.operator) + now.fromReserve);
+    if (!this.passed?.(receivableId)) this.debts.set(op, this.debtOf(l.operator) + now.fromReserve);
     l.amount = 0n;
     this.fitToStake(l.operator);
     this.credit.payLenders(receivableId, now.fromStake + now.fromReserve);
@@ -422,10 +453,10 @@ export class FakeStake implements StakePort {
     if (!l) return { owed, fromStake: 0n, fromReserve: 0n, lenderLoss: owed };
     const min = (a: bigint, b: bigint) => (a < b ? a : b);
     const headroom = (cap: bigint, used: bigint) => (cap > used ? cap - used : 0n);
-    const fromStake = min(owed, this.stakeOf(l.operator));
+    const fromStake = this.passed?.(receivableId) ? 0n : min(owed, this.stakeOf(l.operator));
     const rest = owed - fromStake;
     const capLeft = headroom(this.maxReservePerCover, this.reserveUsed.get(receivableId.toLowerCase()) ?? 0n);
-    const debtLeft = headroom(this.maxDebtPerOperator, this.debtOf(l.operator));
+    const debtLeft = this.passed?.(receivableId) ? rest : headroom(this.maxDebtPerOperator, this.debtOf(l.operator));
     const fromReserve = min(min(rest, this.reserve), min(capLeft, debtLeft));
     return { owed, fromStake, fromReserve, lenderLoss: rest - fromReserve };
   }

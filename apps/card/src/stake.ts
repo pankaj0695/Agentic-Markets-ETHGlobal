@@ -99,13 +99,17 @@ export type CoverOptions = {
   since?: number;
 };
 
-export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT";
+export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED";
 
-/** Why the vault would refuse this operator a new lock (debt, free stake below `minLock`, the lock limit), or undefined. */
-export function stakeRefusal(p: StakePosition, minLock: bigint): StakeRefusal | undefined {
+/**
+ * Why the vault would refuse this operator a new lock (debt, free stake below `minLock`, the lock limit), or undefined.
+ * With `allowanceNeeded` (StakeVaultV2), a recapture allowance below it is refused too.
+ */
+export function stakeRefusal(p: StakePosition, minLock: bigint, allowanceNeeded?: bigint): StakeRefusal | undefined {
   if (p.debt > 0n) return "OPERATOR_HAS_DEBT";
   if (p.free < minLock) return "OPERATOR_NO_FREE_STAKE";
   if (p.locks >= MAX_LOCKS_PER_OPERATOR) return "OPERATOR_LOCK_LIMIT";
+  if (allowanceNeeded !== undefined && p.allowance !== undefined && p.allowance < allowanceNeeded) return "OPERATOR_RECAPTURE_NOT_APPROVED";
   return undefined;
 }
 
