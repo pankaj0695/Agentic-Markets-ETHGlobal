@@ -1,0 +1,81 @@
+/**
+ * The evaluator (`pnpm card:evaluator`): one of an independent set of signers whose quorum the VerdictRegistry needs
+ * for a verdict. Given a receivable id, the job spec and the deliverable, it checks the spec against the receivable's
+ * commitment on chain, evaluates the deliverable itself (deterministic checks, then its own judge when
+ * `ANTHROPIC_API_KEY` is set) and signs `Verdict` (outcome 1 Pass / 2 Fail, reason 1 when failed). The caller's
+ * `issuedAt` is signed as given, so every evaluator signs the same struct, but only within 300 s of its own clock.
+ */
+import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import type express from "express";
+import type { LocalAccount } from "viem";
+import { z } from "zod";
+import type { JudgePort } from "../evaluate.js";
+import type { ReceivableReader } from "./chain.js";
+import { Refusal, Unavailable, createSignerApp, hex32, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
+import { DeliverableSchema, SpecSchema, checkSpec, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
+import type { CardStack } from "./stack.js";
+
+export type JudgeSignerDeps = {
+  account: LocalAccount;
+  authToken: string;
+  receivables: ReceivableReader;
+  stack: Pick<CardStack, "chainId" | "verdictRegistry">;
+  /** The signer's own LLM judge; absent: the deterministic checks only. */
+  judge?: JudgePort;
+  /** Milliseconds. */
+  now?: () => number;
+  log?: SignerLog;
+};
+
+const EvaluateBody = z.strictObject({ receivableId: hex32, spec: SpecSchema, deliverable: DeliverableSchema, issuedAt: unixSeconds });
+
+/** Logs one decision (id, code and outcome; never the brief or the deliverable). */
+export function decisionLog<T extends { outcome: number }>(log: SignerLog, role: string, id: string, run: () => Promise<T>): Promise<T> {
+  return run().then(
+    (out) => {
+      log(`${role} decision`, { id, code: "SIGNED", outcome: out.outcome });
+      return out;
+    },
+    (err: unknown) => {
+      log(`${role} decision`, { id, code: err instanceof Refusal || err instanceof Unavailable ? err.code : "ERROR" });
+      throw err;
+    },
+  );
+}
+
+export function createEvaluatorApp(d: JudgeSignerDeps): express.Express {
+  const now = d.now ?? Date.now;
+  const log = d.log ?? (() => {});
+  return createSignerApp({
+    authToken: d.authToken,
+    signer: d.account.address,
+    now,
+    log,
+    routes: (app) => {
+      app.post(
+        "/evaluate",
+        wrap(async (req, res) => {
+          const b = parseBody(EvaluateBody, req.body);
+          const receivableId = b.receivableId.toLowerCase() as `0x${string}`;
+          const answer = await decisionLog(log, "evaluator", receivableId, async () => {
+            const issuedAt = issuedAtOf(b.issuedAt, unixNow(now));
+            const specHash = await checkSpec(d.receivables, receivableId, b.spec);
+            const evaluation = await evaluateOwn(b.spec, b.deliverable, d.judge);
+            const outcome = outcomeOf(evaluation);
+            const td = cardTypedData("Verdict", verdictsDomain(d.stack.verdictRegistry, d.stack.chainId), {
+              id: receivableId,
+              specHash,
+              deliverableHash: deliverableHash(b.deliverable),
+              outcome,
+              reason: outcome === 2 ? 1 : 0,
+              issuedAt: BigInt(issuedAt),
+            });
+            const signed = await signCard(d.account, td);
+            return { outcome, body: { verdict: signed.typedData.message, ...signed, checks: evaluation.checks, ...(evaluation.judge ? { judge: evaluation.judge } : {}) } };
+          });
+          res.json(answer.body);
+        }),
+      );
+    },
+  });
+}
