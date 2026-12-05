@@ -522,3 +522,37 @@ describe("governed mode: the failure path (void, then cover)", () => {
     expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromReserve: "8000000" } });
   });
 });
+
+describe("governed mode: the customer and audit views", () => {
+  it("both views show the attestation, the verdict, the dispute and the settlement, never a secret", async () => {
+    const h = setup();
+    const { jobId, pi } = await delivered(h);
+    await h.service.disputeAsCustomer(jobId);
+    await h.service.sweep(); // upheld
+    await h.service.accept(jobId, 5);
+    const j = job(h, jobId);
+    const expected = {
+      attestation: { tx: j.attestation!.tx, signers: j.attestation!.signers },
+      verdict: { outcome: "pass", tx: j.verdict!.tx, signers: j.verdict!.signers, finalAt: T0 + WINDOW },
+      dispute: { by: "customer", status: "resolved", outcome: "pass", overturned: false, txs: { dispute: j.dispute!.tx, approve: j.dispute!.approveTx, resolve: j.dispute!.resolveTx } },
+      settlement: { tx: j.settlement!.tx, split: j.settlement!.split },
+    };
+    expect(h.service.view(jobId)).toMatchObject(expected);
+    const audit = h.service.auditView(jobId);
+    expect(audit).toMatchObject({ ...expected, txs: { repay: j.settlement!.tx } });
+    const text = JSON.stringify(audit);
+    expect(text).not.toContain(pi);
+    expect(text).not.toContain(j.deliverySignature!);
+    expect(text).not.toContain(GOOD);
+  });
+
+  it("a failed job shows its voided hold; GET /audit/stack's data lists the stack's addresses", async () => {
+    const h = setup();
+    h.credit.decline = ["declined"];
+    const { jobId } = await hire(h);
+    expect(h.service.view(jobId).holdVoided).toEqual({ tx: job(h, jobId).holdVoided!.tx });
+    expect(h.service.auditView(jobId).holdVoided).toEqual({ tx: job(h, jobId).holdVoided!.tx });
+    expect(h.service.auditStack()).toEqual(STACK);
+    expect(() => h.plain().auditStack()).toThrow(/governed mode only/);
+  });
+});

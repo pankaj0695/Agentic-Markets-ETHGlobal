@@ -68,8 +68,22 @@ export type JobServiceDeps = {
   log?(line: string, fields?: Record<string, unknown>): void;
 };
 
+/** Governed mode's on-chain record of a job, the same in the customer and the audit view. */
+export type GovernedView = {
+  /** The hold attestors' attestation on HoldAttestor (`tx` absent when it was found on chain). */
+  attestation?: { tx?: Hex; signers: Address[] };
+  /** The evaluators' verdict on VerdictRegistry; `finalAt` is when its dispute window ends. */
+  verdict?: { outcome: "pass" | "fail"; tx?: Hex; signers: Address[]; finalAt: number };
+  /** A dispute on the verdict and its transactions. */
+  dispute?: { by: "customer" | "operator"; status: "open" | "resolved" | "expired"; outcome?: "pass" | "fail"; overturned?: boolean; txs: { dispute?: Hex; approve?: Hex; resolve?: Hex; expire?: Hex } };
+  /** The SettlementVault settlement and its split (USDC base units), or `covered` when a cover had paid the lenders first. */
+  settlement?: { tx?: Hex; split?: Record<string, string>; covered?: boolean };
+  /** The attestors' void of the cancelled card hold. */
+  holdVoided?: { tx?: Hex };
+};
+
 /** What the customer may see: no token hash, card fingerprint, payment intent or seller secrets. */
-export type PublicJob = {
+export type PublicJob = GovernedView & {
   id: string;
   agentId: string;
   state: Job["state"];
@@ -96,7 +110,7 @@ export type PublicJob = {
 };
 
 /** The public audit view (`GET /audit/jobs/:id`): only facts that are safe to publish, never the brief, the deliverable or a customer secret. */
-export type AuditJob = {
+export type AuditJob = GovernedView & {
   id: string;
   agentId: string;
   state: Job["state"];
@@ -149,6 +163,25 @@ export type AdminSummary = {
     operators: ({ operatorId: string; operator: Address; agents: string[] } & ({ stakeUsdc: string; freeUsdc: string; debtUsdc: string; locks: number } | { error: string }))[];
   };
 };
+
+const outcomeName = (o: number | undefined): "pass" | "fail" | undefined => (o === 1 ? "pass" : o === 2 ? "fail" : undefined);
+
+/** A job's governed-mode record as published (`GovernedView`); empty outside governed mode. */
+function governedView(j: Job): GovernedView {
+  const out: GovernedView = {};
+  if (j.attestation) out.attestation = { ...(j.attestation.tx ? { tx: j.attestation.tx } : {}), signers: [...j.attestation.signers] };
+  const verdict = j.verdict && outcomeName(j.verdict.outcome);
+  if (j.verdict && verdict) out.verdict = { outcome: verdict, ...(j.verdict.tx ? { tx: j.verdict.tx } : {}), signers: [...j.verdict.signers], finalAt: j.verdict.finalAt };
+  if (j.dispute) {
+    const d = j.dispute;
+    const outcome = outcomeName(d.outcome);
+    const txs = { ...(d.tx ? { dispute: d.tx } : {}), ...(d.approveTx ? { approve: d.approveTx } : {}), ...(d.resolveTx ? { resolve: d.resolveTx } : {}), ...(d.expireTx ? { expire: d.expireTx } : {}) };
+    out.dispute = { by: d.by, status: d.status, ...(outcome ? { outcome } : {}), ...(d.overturned !== undefined ? { overturned: d.overturned } : {}), txs };
+  }
+  if (j.settlement) out.settlement = { ...(j.settlement.tx ? { tx: j.settlement.tx } : {}), ...(j.settlement.split ? { split: { ...j.settlement.split } } : {}), ...(j.settlement.covered ? { covered: true } : {}) };
+  if (j.holdVoided) out.holdVoided = { ...(j.holdVoided.tx ? { tx: j.holdVoided.tx } : {}) };
+  return out;
+}
 
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
 const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed", "accepted"]);
@@ -404,7 +437,7 @@ export class JobService {
       const { owedUsdc, fromStake, fromReserve, lenderLoss, fromGuarantor, repayTx } = j.cover;
       out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}), ...(repayTx ? { tx: repayTx } : {}) };
     }
-    return out;
+    return Object.assign(out, governedView(j));
   }
 
   /** The public audit view of a job (`AuditJob`). */
@@ -437,7 +470,13 @@ export class JobService {
       out.cover = { owedUsdc, fromStake, fromReserve, lenderLoss, ...(fromGuarantor ? { fromGuarantor } : {}) };
     }
     if (j.failure !== undefined) out.failure = j.failure;
-    return out;
+    return Object.assign(out, governedView(j));
+  }
+
+  /** Governed mode: the card stack's contract addresses (`GET /audit/stack`); `NOT_GOVERNED` otherwise. */
+  auditStack(): NonNullable<GovernedDeps["stack"]> {
+    if (!this.d.governed) throw new JobError("NOT_GOVERNED", 404, "the card stack exists in governed mode only");
+    return { ...this.d.governed.stack };
   }
 
   // --- admin operations (the HTTP layer gates them behind CARD_ADMIN_TOKEN) ---

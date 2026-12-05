@@ -49,4 +49,11 @@ describe("governed routes", () => {
     expect(accept.status).toBe(409);
     expect(accept.body.error).toBe("DISPUTE_OPEN");
   });
+
+  it("GET /audit/stack publishes the stack's addresses", async () => {
+    const h = setup();
+    const res = await request(appOf(h)).get("/audit/stack");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(STACK);
+  });
 });

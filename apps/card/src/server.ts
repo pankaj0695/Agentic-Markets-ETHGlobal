@@ -198,6 +198,15 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // Governed mode: the card stack's contract addresses, once (404 NOT_GOVERNED otherwise).
+  app.get(
+    "/audit/stack",
+    auditLimit,
+    wrap((_req, res) => {
+      res.json(d.service.auditStack());
+    }),
+  );
+
   if (adminDigest) {
     app.use("/admin", (req, _res, next) => {
       if (!matchesAny(bearer(req), [adminDigest])) throw new Unauthorized();

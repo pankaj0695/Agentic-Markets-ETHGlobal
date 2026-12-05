@@ -63,7 +63,19 @@ export type GovernedDeps = {
   quorums: QuorumPort;
   /** The service's own worker path: the operator seller signs the delivery. External operators send their own. */
   delivery?: DeliverySigner;
-  stack: { chainId: number; holdAttestor: Address; verdictRegistry: Address; settlementVault: Address };
+  /** The stack's addresses (the first four are used; all are published by `GET /audit/stack`). */
+  stack: {
+    chainId: number;
+    holdAttestor: Address;
+    verdictRegistry: Address;
+    settlementVault: Address;
+    stakeVaultV2?: Address;
+    attestors?: Address;
+    evaluators?: Address;
+    arbiters?: Address;
+    council?: Address;
+    timelock?: Address;
+  };
 };
 
 /** What the flow needs from `JobService`: persistence, history, audit and the engine transitions. */

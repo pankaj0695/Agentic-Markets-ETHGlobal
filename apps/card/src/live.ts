@@ -436,7 +436,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
         read: (address) => readSignerSet(relayerClients.public, address),
         initial: wiring.sets,
       }),
-      stack: { chainId: stack.chainId, holdAttestor: stack.holdAttestor, verdictRegistry: stack.verdictRegistry, settlementVault: stack.settlementVault },
+      stack: { ...stack },
     };
     for (const warning of vaultModeWarnings(cfg)) log(warning);
     const sets = (["attestors", "evaluators", "arbiters"] as const).map((r) => `${r} ${wiring.sets[r].threshold} of ${wiring.sets[r].members.length}`).join(", ");

@@ -43,6 +43,16 @@ export type PublicJob = {
   stakeLock?: { amountUsdc: string; tx?: string };
   /** StakeVault mode, once `covered`: how the lenders were paid (USDC base units as strings) and the paying transaction. */
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; tx?: string };
+  /** Governed mode: the hold attestors' attestation on HoldAttestor (`tx` absent when it was found on chain). */
+  attestation?: { tx?: string; signers: string[] };
+  /** Governed mode: the evaluators' verdict on VerdictRegistry; `finalAt` (unix seconds) ends its dispute window. */
+  verdict?: { outcome: "pass" | "fail"; tx?: string; signers: string[]; finalAt: number };
+  /** Governed mode: a dispute on the verdict (`POST /jobs/:id/dispute`) and its transactions. */
+  dispute?: { by: "customer" | "operator"; status: "open" | "resolved" | "expired"; outcome?: "pass" | "fail"; overturned?: boolean; txs: { dispute?: string; approve?: string; resolve?: string; expire?: string } };
+  /** Governed mode: the SettlementVault settlement and its split (USDC base units as strings). */
+  settlement?: { tx?: string; split?: Record<string, string>; covered?: boolean };
+  /** Governed mode: the attestors' void of the cancelled card hold. */
+  holdVoided?: { tx?: string };
 };
 
 export type CreatedJob = { jobId: string; token: string; checkoutUrl: string };
