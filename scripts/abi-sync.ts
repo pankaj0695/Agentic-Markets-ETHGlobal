@@ -24,6 +24,7 @@ const CONTRACTS = [
   "CashEthOrderBuilder",
   "TestStablecoin",
   "CashEthTaker",
+  "StakeVault",
   // From the aqua submodule (lib/aqua/contracts/AquaRouter.sol), compiled into the same out/ tree.
   "AquaRouter",
 ] as const;
