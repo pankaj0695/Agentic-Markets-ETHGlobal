@@ -10494,6 +10494,19 @@ export const SettlementVaultAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_CAPTURE_AGE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "REGISTRY",
     "inputs": [],
     "outputs": [
@@ -11316,6 +11329,31 @@ export const SettlementVaultAbi = [
   },
   {
     "type": "event",
+    "name": "TipUndelivered",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "to",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Unpaused",
     "inputs": [
       {
@@ -11380,6 +11418,11 @@ export const SettlementVaultAbi = [
   {
     "type": "error",
     "name": "ABOVE_SETTLE_CAP",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ALREADY_COVERED",
     "inputs": []
   },
   {
@@ -11499,6 +11542,11 @@ export const SettlementVaultAbi = [
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "STALE_CAPTURE",
     "inputs": []
   },
   {
@@ -12612,6 +12660,25 @@ export const StakeVaultV2Abi = [
   },
   {
     "type": "function",
+    "name": "wasCovered",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "withdraw",
     "inputs": [],
     "outputs": [],
@@ -13455,6 +13522,11 @@ export const StakeVaultV2Abi = [
   {
     "type": "error",
     "name": "UNKNOWN_JOB",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "VERDICT_NOT_FINAL",
     "inputs": []
   },
   {

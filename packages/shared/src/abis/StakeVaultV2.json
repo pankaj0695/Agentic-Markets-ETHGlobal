@@ -1065,6 +1065,25 @@
   },
   {
     "type": "function",
+    "name": "wasCovered",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "withdraw",
     "inputs": [],
     "outputs": [],
@@ -1908,6 +1927,11 @@
   {
     "type": "error",
     "name": "UNKNOWN_JOB",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "VERDICT_NOT_FINAL",
     "inputs": []
   },
   {
