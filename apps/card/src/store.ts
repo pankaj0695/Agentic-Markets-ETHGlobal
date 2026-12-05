@@ -25,9 +25,12 @@ export type Job = {
   receivableId?: Hex;
   fundedUsdc?: string;
   financeTx?: Hex;
-  /** A finance attempt ended in an error other than a decline: the receivable may exist on chain. Cleared on success. */
+  /**
+   * Written before every finance call and cleared once the outcome is known (financed, declined, or a lookup that found
+   * a funded receivable or none): while set, the receivable may exist on chain.
+   */
   financeUnconfirmed?: boolean;
-  /** When the worker was started; it is started at most once. */
+  /** When the worker was last started; it is started at most once per process. */
   workerStartedAt?: number;
   deliverable?: { text: string; hash: Hex; deliveredAt: number };
   evaluation?: {
@@ -43,7 +46,8 @@ export type Job = {
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; repayTx?: Hex };
   disputed?: boolean;
   failure?: string;
-  history: { at: number; event: string; detail?: string }[];
+  /** `count` is set on an `error` entry that repeated: identical consecutive errors are kept as one entry. */
+  history: { at: number; event: string; detail?: string; count?: number }[];
 };
 
 type State = { jobs: Record<string, Job>; events: string[] };

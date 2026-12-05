@@ -17,12 +17,12 @@ import {
   type JobState,
 } from "@casheth/engine";
 import { keccak256, toHex, type Address } from "viem";
-import type { AgentOffer, CardConfig } from "./config.js";
+import type { CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import type { ReserveLedger } from "./reserve.js";
 import type { Job, JobStore } from "./store.js";
-import type { CardEvent, StripePort } from "./stripe.js";
+import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
 
 export interface WorkerPort {
   start(job: Job): Promise<void>;
@@ -80,13 +80,21 @@ export type PublicJob = {
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
 const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed"]);
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** What a lookup after an unconfirmed finance attempt established. */
+type Reconciled = "funded" | "absent" | "unknown";
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
 
 export class JobService {
   /** The tail of each key's queue: a job id, or `event:<id>` for a webhook event. */
   private readonly queues = new Map<string, Promise<void>>();
+  /** When this process built the service: a worker started before then was lost with the earlier process. */
+  private readonly bootedAt: number;
+  /** Jobs whose worker this process started: at most once per process. */
+  private readonly startedHere = new Set<string>();
 
-  constructor(private readonly d: JobServiceDeps) {}
+  constructor(private readonly d: JobServiceDeps) {
+    this.bootedAt = d.now();
+  }
 
   async createJob(i: { agentId: string; brief: string; maxTipCents: number }): Promise<{ jobId: string; token: string; checkoutUrl: string }> {
     const agent = this.d.config.agents.find((a) => a.id === i.agentId);
@@ -172,7 +180,7 @@ export class JobService {
   async sweep(): Promise<void> {
     for (const listed of this.d.store.list()) {
       const tipPending = listed.state === "settled" && !listed.tip;
-      if (!tipPending && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
+      if (!tipPending && !this.lookupPending(listed) && isJobTerminal(listed.state, BigInt(listed.fundedUsdc ?? "0"))) continue;
       try {
         await this.serial(listed.id, () => this.resume(listed.id));
         await this.startWorker(listed.id);
@@ -241,8 +249,17 @@ export class JobService {
   private async onHoldPlaced(jobId: string, paymentIntentId: string): Promise<void> {
     const job = this.d.store.get(jobId);
     if (!job || job.state !== "requested") return;
-    const agent = this.agentOf(job);
-    const hold = await this.d.stripe.getHold(paymentIntentId);
+    const agent = this.d.config.agents.find((a) => a.id === job.agentId);
+    if (!agent) return this.refuse(job, paymentIntentId, ["holdFailed"], "UNKNOWN_AGENT");
+    let hold: Awaited<ReturnType<StripePort["getHold"]>>;
+    try {
+      hold = await this.d.stripe.getHold(paymentIntentId);
+    } catch (err) {
+      if (!(err instanceof HoldNotCapturable)) throw err;
+      // Lost before it was processed: nothing to finance. A cancelled hold needs no cancel; anything else is freed.
+      if (err.status === "canceled") return this.advance(job, "holdFailed", { paymentIntentId, failure: "HOLD_LOST" });
+      return this.refuse(job, paymentIntentId, ["holdFailed"], "HOLD_LOST");
+    }
     const total = job.priceCents + job.maxTipCents;
     if (hold.amountCapturableCents !== total) return this.refuse(job, paymentIntentId, ["holdFailed"], "HOLD_AMOUNT_MISMATCH");
 
@@ -287,19 +304,27 @@ export class JobService {
     };
   }
 
+  /**
+   * The marker is persisted before the call (write-ahead), so a crash mid-call leaves a record that the receivable may
+   * exist: every later path that ends the job then looks it up.
+   */
   private async finance(job: Job): Promise<void> {
+    const earlierUnconfirmed = job.financeUnconfirmed === true;
+    job.financeUnconfirmed = true;
+    this.d.store.put(job);
     let funded: Awaited<ReturnType<CreditPort["finance"]>>;
     try {
       funded = await this.d.credit.finance(this.financeInput(job));
     } catch (err) {
       if (!(err instanceof CreditDeclined)) {
         // The receivable may have been funded with only the response lost: stay held; sweep looks it up before retrying.
-        job.financeUnconfirmed = true;
         this.recordError(job, "finance", err);
         return;
       }
       this.d.log?.("card job financing declined", { jobId: job.id, error: errorMessage(err) });
-      await this.reconcileFinance(job);
+      // This call's decline is a definite answer; an earlier attempt's outcome is checked by a lookup first.
+      if (earlierUnconfirmed) await this.reconcileFinance(job);
+      else delete job.financeUnconfirmed;
       await this.fail(job, "financingFailed", "CREDIT_DECLINED", errorMessage(err));
       return;
     }
@@ -349,31 +374,47 @@ export class JobService {
   }
 
   /**
-   * A held job leaving `held` after an unconfirmed finance attempt may still own a funded receivable. It is looked up,
-   * never financed again (the hold is dead or the job failing, so a new loan would have nothing behind it): a funded
-   * one is adopted (persisted by the caller's transition) so the failure path covers the lenders; none or an unfunded
-   * one means there is no loan. A failed read leaves one `finance_unconfirmed` audit for reconciling on chain, and the
-   * marker stays.
+   * A job ending after an unconfirmed finance attempt may still own a funded receivable. It is looked up, never
+   * financed again (the hold is dead or the job failing, so a new loan would have nothing behind it): a funded one is
+   * adopted so the failure path covers the lenders; none or an unfunded one means there is no loan, and the marker is
+   * cleared with a `finance_absent` audit. A failed read keeps the marker (a `released` job is then looked up again by
+   * every sweep) and, with `auditUnknown`, leaves one `finance_unconfirmed` audit for reconciling on chain.
    */
-  private async reconcileFinance(job: Job): Promise<void> {
-    if (!job.financeUnconfirmed || job.receivableId) return;
+  private async reconcileFinance(job: Job, o: { auditUnknown: boolean } = { auditUnknown: true }): Promise<Reconciled> {
+    if (job.receivableId) return "funded";
+    if (!job.financeUnconfirmed) return "unknown";
     const found = await this.lookupFinance(job);
     if (!found) {
-      this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
-      return;
+      if (o.auditUnknown) this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
+      return "unknown";
     }
-    if (found.state === "funded") this.adopt(job, found);
-    else delete job.financeUnconfirmed;
+    if (found.state === "funded") {
+      this.adopt(job, found);
+      return "funded";
+    }
+    delete job.financeUnconfirmed;
+    this.d.store.put(job);
+    this.d.audit?.({ type: "finance_absent", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId, state: found.state } });
+    return "absent";
+  }
+
+  /** A `released` job whose finance outcome is still unknown: the sweep keeps looking its receivable up. */
+  private lookupPending(job: Job): boolean {
+    return job.state === "released" && job.financeUnconfirmed === true && !job.receivableId;
   }
 
   /**
-   * Starts the worker at most once, only while the job is `financed`: the marker is persisted in the job's queue, then
-   * the worker runs outside it (it delivers through `deliver`). A rejection is recorded, not thrown.
+   * Starts the worker only while the job is `financed`, at most once per process: a job started by an earlier process
+   * (before `bootedAt`) lost its worker with that process and is started again, which is safe because the purchase
+   * replays by job id and the budget call has a fixed idempotency key. `workerStartedAt` is persisted in the job's
+   * queue, then the worker runs outside it (it delivers through `deliver`). A rejection is recorded, not thrown.
    */
   private async startWorker(jobId: string): Promise<void> {
     const job = await this.serial(jobId, async () => {
       const current = this.d.store.get(jobId);
-      if (!current || current.state !== "financed" || current.workerStartedAt !== undefined) return undefined;
+      if (!current || current.state !== "financed" || this.startedHere.has(jobId)) return undefined;
+      if (current.workerStartedAt !== undefined && current.workerStartedAt > this.bootedAt) return undefined;
+      this.startedHere.add(jobId);
       current.workerStartedAt = this.d.now();
       this.d.store.put(current);
       return current;
@@ -503,14 +544,17 @@ export class JobService {
     const job = this.d.store.get(jobId);
     if (!job) return;
     switch (job.state) {
-      case "held":
+      case "held": {
         if (this.d.now() <= job.deadline!) return this.retryFinance(job);
-        // Still unconfirmed at the deadline: give up. After a failed attempt the receivable is looked up (a funded one is
-        // covered); with no attempt on record, leave a trail for reconciling it on chain.
-        if (job.financeUnconfirmed) await this.reconcileFinance(job);
+        // Still not financed at the deadline: give up. After an attempt the receivable is looked up (a funded one is
+        // covered); with no attempt on record, leave a trail for reconciling it on chain. Only a lookup that found no
+        // loan makes this an ordinary financing failure.
+        let outcome: Reconciled = "unknown";
+        if (job.financeUnconfirmed) outcome = await this.reconcileFinance(job);
         else this.d.audit?.({ type: "finance_unconfirmed", jobId: job.id, at: this.d.now(), fields: { paymentIntentId: job.paymentIntentId } });
-        await this.fail(job, "financingFailed", "FINANCE_UNCONFIRMED");
+        await this.fail(job, "financingFailed", outcome === "absent" ? "CREDIT_DECLINED" : "FINANCE_UNCONFIRMED");
         return;
+      }
       case "financed":
         if (this.d.now() > job.deadline!) await this.fail(job, "deadlinePassed", "DEADLINE_PASSED");
         return;
@@ -531,7 +575,11 @@ export class JobService {
         await this.tipStep(job);
         return;
       case "failed":
+        await this.failurePath(job);
+        return;
       case "released":
+        // A failed lookup left the outcome unknown: look again (no new audit); a funded receivable is then covered.
+        if (this.lookupPending(job) && (await this.reconcileFinance(job, { auditUnknown: false })) !== "funded") return;
         await this.failurePath(job);
         return;
       default:
@@ -572,9 +620,18 @@ export class JobService {
     for (const h of hops) this.d.audit?.({ type: h.event, jobId: job.id, at, fields: { from: h.from, to: h.to } });
   }
 
+  /** Appends an `error` entry; the same error as the last entry only updates that entry's time and count. */
   private recordError(job: Job, stage: string, err: unknown): void {
     const message = errorMessage(err);
-    job.history.push({ at: this.d.now(), event: "error", detail: `${stage}: ${message}` });
+    const detail = `${stage}: ${message}`;
+    const at = this.d.now();
+    const last = job.history.at(-1);
+    if (last?.event === "error" && last.detail === detail) {
+      last.at = at;
+      last.count = (last.count ?? 1) + 1;
+    } else {
+      job.history.push({ at, event: "error", detail });
+    }
     this.d.store.put(job);
     this.d.log?.(`card job ${stage} failed`, { jobId: job.id, error: message });
   }
@@ -583,11 +640,5 @@ export class JobService {
     const job = this.d.store.get(jobId);
     if (!job) throw new JobError("NOT_FOUND", 404, `no job ${jobId}`);
     return job;
-  }
-
-  private agentOf(job: Job): AgentOffer {
-    const agent = this.d.config.agents.find((a) => a.id === job.agentId);
-    if (!agent) throw new Error(`job ${job.id}: agent ${job.agentId} is no longer in the catalogue`);
-    return agent;
   }
 }
