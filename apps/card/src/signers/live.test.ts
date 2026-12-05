@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertChainId, defaultDataFile, loadSignerEnv, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
+import { assertChainId, dataFileFor, loadSignerEnv, mergeEnvFile, signerLogLine, signerSetWarning } from "./live.js";
 
 describe("signer start-up helpers", () => {
   it("adds the .env file's values without overriding what the environment already holds", () => {
@@ -12,8 +12,13 @@ describe("signer start-up helpers", () => {
     expect(env).toEqual({ EVALUATOR_PORT: "5002", HEDERA_JSON_RPC_URL: "https://rpc.test", EMPTY: "" });
   });
 
-  it("defaults each signer's decision file to one per role and address, so signers never share a record", () => {
-    expect(defaultDataFile("evaluator", "0xAbCd000000000000000000000000000000000001")).toMatch(/data\/signers\/evaluator-0xabcd000000000000000000000000000000000001\.db$/);
+  it("anchors the decision file to the signer's env file directory (or an absolute path), never the working directory", () => {
+    const A = "0xAbCd000000000000000000000000000000000001";
+    expect(dataFileFor("evaluator", A, { SIGNER_ENV_FILE: "/etc/signers/e1.env" })).toBe("/etc/signers/evaluator-0xabcd000000000000000000000000000000000001.db");
+    expect(dataFileFor("evaluator", A, { SIGNER_ENV_FILE: "/etc/signers/e1.env" }, "state/e1.db")).toBe("/etc/signers/state/e1.db");
+    expect(dataFileFor("evaluator", A, {}, "/var/lib/e1.db")).toBe("/var/lib/e1.db");
+    expect(() => dataFileFor("evaluator", A, {}, "state/e1.db")).toThrow(/EVALUATOR_DATA_FILE.*absolute/);
+    expect(() => dataFileFor("evaluator", A, {})).toThrow(/EVALUATOR_DATA_FILE.*absolute.*SIGNER_ENV_FILE/);
   });
 
   it("reads only its own env file (SIGNER_ENV_FILE), never the card service's .env", () => {

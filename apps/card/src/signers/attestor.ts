@@ -26,6 +26,7 @@ import { z } from "zod";
 import { holdRef } from "../commitment.js";
 import type { HoldReader, ReceivableReader } from "./chain.js";
 import type { DecisionStore } from "./decisions.js";
+import { decisionKey } from "./judging.js";
 import { RECEIVABLE_NONE } from "./chain.js";
 import { MAX_CLOCK_SKEW_SEC, Refusal, Unavailable, createSignerApp, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
 import type { CardStack } from "./stack.js";
@@ -189,7 +190,7 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
       try {
         const { td, keyPart, termsExtra, logFields, requestedTime } = await decide(body, ids);
         logged = { ...logged, ...logFields };
-        const key = `${path}:${ids.id}${keyPart ? `:${keyPart}` : ""}`;
+        const key = decisionKey(td.domain, `${path}:${ids.id}${keyPart ? `:${keyPart}` : ""}`);
         const terms = termsOf(td, o.timeField, termsExtra);
         const at = unixNow(now);
         const stored = d.decisions.get(key);

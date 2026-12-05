@@ -245,6 +245,20 @@ describe("POST /attest/hold", () => {
     expect((await h.post("/attest/hold", wrong)).body.error).toBe("ALREADY_DECIDED");
   });
 
+  it("scopes decisions to the chain and verifying contract: a redeployed HoldAttestor starts afresh on the same record", async () => {
+    const decisions = DecisionStore.open(":memory:");
+    const app = (holdAttestor: Address) => {
+      const stripe = new FakeStripeReader();
+      stripe.intents.set(PI, held());
+      const chain = new FakeSignerChain();
+      const a = createAttestorApp({ account, authToken: TOKEN, stripe, receivables: chain, holds: chain, decisions, guarantor: GUARANTOR, stack: { ...stack, holdAttestor }, now: () => T0 * 1000 });
+      return (amountUsdc: string) => request(a).post("/attest/hold").set("Authorization", `Bearer ${TOKEN}`).send({ paymentIntentId: PI, operator: OPERATOR, amountUsdc });
+    };
+    expect((await app(stack.holdAttestor)("19000000")).status).toBe(200);
+    expect((await app(stack.holdAttestor)("20000000")).body.error).toBe("ALREADY_DECIDED");
+    expect((await app("0x6100000000000000000000000000000000000061")("20000000")).status).toBe(200);
+  });
+
   it("refuses a zero amount", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());

@@ -5,7 +5,7 @@
  * and serves until SIGINT or SIGTERM. It shares code with the card service but no state.
  */
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { loadAddresses } from "@casheth/shared";
@@ -16,7 +16,7 @@ import { anthropicJudge } from "../judge.js";
 import { createArbiterApp } from "./arbiter.js";
 import { createAttestorApp } from "./attestor.js";
 import { SIGNER_SET_READ_ABI, liveHolds, liveReceivables, liveVerdicts } from "./chain.js";
-import { loadSignerConfig, type SignerRole } from "./config.js";
+import { SIGNER_PREFIX, loadSignerConfig, type SignerRole } from "./config.js";
 import { DecisionStore } from "./decisions.js";
 import { createEvaluatorApp } from "./evaluator.js";
 import type { SignerLog } from "./http.js";
@@ -49,9 +49,19 @@ export function signerLogLine(role: string, line: string, fields?: Record<string
 
 const RPC_TIMEOUT_MS = 30_000;
 
-/** The default decision file: one per role and signer address, so two signers never share a record. */
-export function defaultDataFile(role: SignerRole, address: Address): string {
-  return resolve("data", "signers", `${role}-${address.toLowerCase()}.db`);
+/**
+ * The signer's decision file, anchored so a restart from another directory finds the same record: `<ROLE>_DATA_FILE`
+ * as an absolute path, or resolved against the directory of `SIGNER_ENV_FILE`; by default `<role>-<address>.db`
+ * beside that env file (one per signer). Without an env file the path must be absolute.
+ */
+export function dataFileFor(role: SignerRole, address: Address, env: Source, dataFile?: string): string {
+  const name = `${SIGNER_PREFIX[role]}_DATA_FILE`;
+  if (dataFile && isAbsolute(dataFile)) return dataFile;
+  const envFile = env.SIGNER_ENV_FILE?.trim();
+  if (!envFile) {
+    throw new Error(`${name}: set it to an absolute path, or use SIGNER_ENV_FILE (the record is then kept beside that file)`);
+  }
+  return resolve(dirname(resolve(envFile)), dataFile ?? `${role}-${address.toLowerCase()}.db`);
 }
 
 export async function startSigner(role: SignerRole, env: Source, log: SignerLog): Promise<{ app: express.Express; port: number; host: string }> {
@@ -59,17 +69,18 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
   const stack = loadCardStack(cfg.stackFile);
   const { receivableRegistry } = loadAddresses(cfg.addressesFile);
   if (!receivableRegistry) throw new Error(`${cfg.addressesFile} has no receivableRegistry`);
+  const account = privateKeyToAccount(cfg.key);
+  const dataFile = dataFileFor(role, account.address, env, cfg.dataFile);
   const client = createPublicClient({ transport: http(cfg.rpcUrl, { timeout: RPC_TIMEOUT_MS, retryCount: 3 }) }) as PublicClient;
   assertChainId(await client.getChainId(), stack.chainId);
-  const account = privateKeyToAccount(cfg.key);
   const set = { attestor: stack.attestors, evaluator: stack.evaluators, arbiter: stack.arbiters }[role];
   const member = await client.readContract({ address: set, abi: SIGNER_SET_READ_ABI, functionName: "isSigner", args: [account.address] }).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
   const warning = signerSetWarning(account.address, set, member);
   if (warning) log(warning);
 
   const receivables = liveReceivables(client, receivableRegistry);
-  const dataFile = cfg.dataFile ?? defaultDataFile(role, account.address);
   const decisions = DecisionStore.open(dataFile);
+  log(`decision record ${dataFile}: ${decisions.count()} decisions`);
   let app: express.Express;
   if (cfg.role === "attestor") {
     app = createAttestorApp({ account, authToken: cfg.authToken, stripe: liveStripeReader({ key: cfg.stripeKey }), receivables, holds: liveHolds(client, stack.holdAttestor), decisions, guarantor: cfg.guarantor, stack, log });
@@ -79,7 +90,7 @@ export async function startSigner(role: SignerRole, env: Source, log: SignerLog)
     const deps = { account, authToken: cfg.authToken, receivables, stack, decisions, log, ...(judge ? { judge } : {}) };
     app = cfg.role === "evaluator" ? createEvaluatorApp(deps) : createArbiterApp({ ...deps, verdicts: liveVerdicts(client, stack.verdictRegistry) });
   }
-  log(`signer ${account.address}, chain ${stack.chainId}, set ${set}, decisions ${dataFile}`);
+  log(`signer ${account.address}, chain ${stack.chainId}, set ${set}`);
   const host = env.HOST?.trim() || "127.0.0.1";
   return { app, port: cfg.port, host };
 }
