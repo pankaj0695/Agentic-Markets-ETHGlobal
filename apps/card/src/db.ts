@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
@@ -32,8 +32,14 @@ CREATE TABLE operators (
 );
 `;
 
+/** Schema 3: when an operator left the configuration (its token is then cleared); NULL while it is configured. */
+const OPERATORS_REMOVED = `ALTER TABLE operators ADD COLUMN removed_at INTEGER;`;
+
 /** Each step takes a database at version `from` to `from + 1`. */
-const MIGRATIONS: { from: number; sql: string }[] = [{ from: 1, sql: OPERATORS }];
+const MIGRATIONS: { from: number; sql: string }[] = [
+  { from: 1, sql: OPERATORS },
+  { from: 2, sql: OPERATORS_REMOVED },
+];
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -61,7 +67,8 @@ CREATE TABLE ledger_entries (
 );
 -- Per-memo idempotency: a reserve credit, a lender bonus or a cover applies once per memo (stake entries repeat).
 CREATE UNIQUE INDEX ledger_entries_once ON ledger_entries (kind, memo) WHERE kind <> 'stake';
-${OPERATORS}`;
+${OPERATORS}
+${OPERATORS_REMOVED}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };

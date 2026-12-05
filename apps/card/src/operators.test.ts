@@ -142,13 +142,23 @@ describe("OperatorRegistry", () => {
     expect(resolvedElsewhere.get("acme")).toMatchObject({ usable: false, unusableReason: expect.stringMatching(new RegExp(`${B}.*${A}`)) });
   });
 
-  it("keeps an operator that left the configuration listed, but unusable", () => {
+  it("marks an operator that left the configuration removed: listed, unusable, and its token no longer accepted", () => {
     const db = CardDb.open();
-    new OperatorRegistry(db).load([acme, beta], { acme: { address: A }, beta: { address: B } });
-    const later = new OperatorRegistry(db);
+    new OperatorRegistry(db, { now: () => 10 }).load([acme, beta], { acme: { address: A }, beta: { address: B } });
+    const later = new OperatorRegistry(db, { now: () => 20 });
     later.load([acme], { acme: { address: A } });
-    expect(later.get("beta")).toMatchObject({ seller: B, usable: false, unusableReason: "not in the configuration" });
+    expect(later.get("beta")).toMatchObject({ seller: B, usable: false, unusableReason: "removed from the configuration", removedAt: 20, hasToken: false });
     expect(later.list().map((o) => o.id)).toEqual(["acme", "beta"]);
+    expect(later.byToken(TOKEN_B)).toBeUndefined();
+    expect(db.sql.prepare("SELECT token_hash, removed_at FROM operators WHERE id = 'beta'").get()).toEqual({ token_hash: null, removed_at: 20 });
+    // a later start keeps the first removal time; configuring it again brings it back with its token
+    const third = new OperatorRegistry(db, { now: () => 30 });
+    third.load([acme], { acme: { address: A } });
+    expect(third.get("beta")?.removedAt).toBe(20);
+    third.load([acme, beta], { acme: { address: A }, beta: { address: B } });
+    expect(third.get("beta")).toMatchObject({ usable: true, hasToken: true });
+    expect(third.get("beta")).not.toHaveProperty("removedAt");
+    expect(third.byToken(TOKEN_B)?.id).toBe("beta");
   });
 
   it("an operator without a check result is unusable", () => {
@@ -164,6 +174,8 @@ describe("OperatorRegistry", () => {
     expect(reg.byToken("")).toBeUndefined();
     expect(reg.byToken(TOKEN_B)).toBeUndefined();
     expect(reg.get("default")).toMatchObject({ hasToken: false });
+    // a tokenless operator is compared against a stand-in digest that no presented token may match
+    expect(reg.byToken("no token:default")).toBeUndefined();
     expect(reg.bySeller(A.toUpperCase().replace("0X", "0x") as Address)?.id).toBe("acme");
     expect(reg.bySeller(B)?.id).toBe("default");
     expect(reg.bySeller("0x3333333333333333333333333333333333333333")).toBeUndefined();

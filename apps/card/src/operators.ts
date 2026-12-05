@@ -1,7 +1,8 @@
 /**
  * Operators: the parties that run catalogue agents. Each has its own seller identity (the receivables' seller and the
  * owner of the stake), a bearer token for its routes and a status. They are kept in the card database's `operators`
- * table: the configuration (`CARD_OPERATORS`) seeds new ones and updates the name and token hash of known ones, while
+ * table: the configuration (`CARD_OPERATORS`) seeds new ones and updates the name and token hash of known ones (one
+ * that left it is marked removed and its token revoked), while
  * the status (`active` | `suspended`) belongs to the database and is changed only through the admin API. The start-up
  * checks (`checkOperators`) decide which operators take new jobs in this process: a failed one is refused, one whose
  * checks could not be read is unchecked until the sweep reads them, the others run. Usability gates new jobs only: the
@@ -25,6 +26,8 @@ export type OperatorView = {
   status: OperatorStatus;
   createdAt: number;
   hasToken: boolean;
+  /** When the operator left the configuration: it takes no new jobs, its token was revoked, its jobs in flight finish. */
+  removedAt?: number;
   /** Whether this process takes new jobs for the operator: its start-up checks passed and it is still configured. */
   usable: boolean;
   unusableReason?: string;
@@ -61,6 +64,7 @@ type Row = {
   status: OperatorStatus;
   token_hash: string | null;
   created_at: number;
+  removed_at: number | null;
 };
 
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
@@ -101,13 +105,18 @@ export class OperatorRegistry {
             .prepare("INSERT INTO operators (id, name, seller_address, identity_prefix, status, token_hash, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)")
             .run(op.id, op.name, resolved ?? null, op.seller, tokenHash, this.now());
         } else {
-          this.db.sql.prepare("UPDATE operators SET name = ?, token_hash = ? WHERE id = ?").run(op.name, tokenHash, op.id);
+          this.db.sql.prepare("UPDATE operators SET name = ?, token_hash = ?, removed_at = NULL WHERE id = ?").run(op.name, tokenHash, op.id);
         }
         this.apply(op, check, row);
       }
+      // An operator no longer configured is removed: its token is revoked; its jobs in flight still finish.
+      const configured = new Set(operators.map((o) => o.id));
+      for (const row of this.rows()) {
+        if (configured.has(row.id)) continue;
+        this.db.sql.prepare("UPDATE operators SET token_hash = NULL, removed_at = COALESCE(removed_at, ?) WHERE id = ?").run(this.now(), row.id);
+        this.unusable.set(row.id, { reason: "removed from the configuration", unchecked: false });
+      }
     });
-    const configured = new Set(operators.map((o) => o.id));
-    for (const row of this.rows()) if (!configured.has(row.id)) this.unusable.set(row.id, { reason: "not in the configuration", unchecked: false });
   }
 
   /** The configured operators whose checks could not be read yet (the sweep checks them again). */
@@ -206,6 +215,7 @@ export class OperatorRegistry {
       status: r.status,
       createdAt: Number(r.created_at),
       hasToken: r.token_hash !== null,
+      ...(r.removed_at !== null && r.removed_at !== undefined ? { removedAt: Number(r.removed_at) } : {}),
       usable: problem === undefined,
       ...(problem ? { unusableReason: problem.reason } : {}),
       ...(problem?.unchecked ? { unchecked: true as const } : {}),
