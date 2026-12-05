@@ -601,3 +601,30 @@ Every contract of the card stack is owned by an OZ `TimelockController` (delay 1
 Every command that reads a proposal first checks it against itself (the action's calldata is its signature and arguments; the operation id is the timelock's hash of that action; the schedule, execute and cancel calls are exactly the timelock calls for that operation, to the timelock, with no value; the execute nonce follows the schedule's) and against the stack record (chain id, Council, timelock), decodes the action against the target contract's own ABI (`CARD_STACK_ABIS`: the Council, the timelock, the three signer sets, HoldAttestor, VerdictRegistry, SettlementVault, StakeVaultV2; a target outside the stack, a selector the ABI does not have, or a stated signature other than the ABI's is refused, so a 4-byte selector collision cannot show one function while another runs), and prints what will actually execute (target with its stack name, the ABI's function and argument names with their values, value, delay, predecessor, operation id, each call's nonce and deadline) before it signs or sends. `propose` applies the same check, so it cannot write such a file. A send whose receipt was lost is recognised by the Council's `Executed` event for its nonce. The local quorum check counts only canonical signatures (65 bytes, `v` 27 or 28, low `s`); a sent call is recorded in the file only once it succeeded; `propose` never overwrites an existing file (unless `--force true`). Common options: `--stack FILE` (default `deployments/testnet/card-stack.json`), `--env-file FILE`. Errors print the message only (a viem error's details may carry the RPC URL).
 
 Limits: calls run in nonce order, so a proposal's `execute` call is valid only if no other Council call ran after its `schedule` (otherwise propose again); a proposal is one call through the timelock (no batches); the CLI has not been run against the deployed stack.
+
+## 16. Financing-only mode
+
+The card stack can be deployed without verdicts: the SettlementVault's and StakeVaultV2's `VERDICTS()` are the zero address (the stack record's `parameters.verdictsRequired` is false, with `lockBufferBps` and `withdrawHold`). The service detects this at start (`VERDICTS()` zero on both vaults; one zero and one not refuses to start), logs it, and runs as a financing layer that does not judge the agent's work:
+
+- **No evaluation.** No evaluator or arbiter is asked anything; `CARD_EVALUATOR_URLS` and `CARD_ARBITER_URLS` are optional (the config reads `parameters.verdictsRequired` from the record) and unused. An external operator's delivery needs no `deliverySignature` (one sent is still checked). A delivery makes the job `passed` at once (history `delivered`, `evaluatedPass`; no `evaluation` or `verdict` is recorded).
+- **The customer decides.** `POST /jobs/:id/accept` captures and settles as before. `POST /jobs/:id/reject` (customer token, body `{}`) on a `passed` job fails it with `CUSTOMER_REJECTED` (engine event `customerRejected`, `passed -> failed`), records `rejected { at }` (in the customer and audit views), and takes the failure path: the hold is cancelled, the attestors void it, and the vault covers the lenders from the operator's stake. Any other state is `409 BAD_STATE`; in the verdict mode the route is `404 VERDICTS_ON`. Silence until `acceptBy` is acceptance, with no verdict to wait for. `POST /jobs/:id/dispute` is `404 VERDICTS_OFF`. The agent ledger and the reconciliation treat a rejected job as a failed one.
+- **Lenders are backed by stake.** A job is refused at creation (`409 OPERATOR_UNDER_STAKED`), and the guarantor does not sign, unless the operator's free stake, after its withdrawal request and what its other funded-but-unlocked jobs will lock, is at least the price x 80% (the largest advance the credit decision grants, `MAX_ADVANCE_BPS` of the engine) x (1 + `LOCK_BUFFER_BPS`). The vault locks `min(free stake, funded x (1 + buffer))`.
+- **The captured shield.** When a settlement is refused for the float (`FLOAT_TOO_LOW`, `ABOVE_SETTLE_CAP`, `ABOVE_OUTSTANDING_CAP`), the same attested Capture is noted on the SettlementVault once (`noteCapture`, read `capturedAt` first; history and audit `capture_noted`, `captureNoted` on the job), so a cover afterwards leaves the operator's stake alone (the customer paid); the settlement is retried as before.
+- `GET /audit/stack` adds `verdictsRequired: false`, `lockBufferBps` and `withdrawHoldSec`.
+
+**What the layer guarantees lenders:** an advance is made only on an attested card hold, against an operator whose free stake backs the largest advance plus a buffer; the lock follows the funding in the operator's turn; a rejected or failed job is covered from that stake (then the capped reserve); a settled job repays them from the captured card dollars.
+
+**What it leaves to the customer and the operator:** the quality of the work. The customer accepts or rejects; the operator bears the cost of a rejection (its stake pays the lenders, the customer is not charged).
+
+**Loopholes closed:**
+- the chargeback tail: a withdrawal is held for `WITHDRAW_HOLD` after the operator's last released job (`WITHDRAW_HELD(until)`), so stake cannot leave before a late chargeback can be recorded;
+- a short float: the captured shield keeps a paid job from being covered from the operator's stake;
+- the lenders' fee: the lock buffer covers what the lenders are owed above the advance;
+- under-staked advances: the creation and guarantor checks above.
+
+**Open:**
+- a customer may reject good work for free; that is the operator's commercial risk (its stake pays the lenders, it earns nothing);
+- attestor independence: the attestors are still the only check that the hold, the capture and the void are real;
+- the funding-to-lock race: the lock is still a separate transaction after the funding (section 11's known limits).
+
+Not verified: the contracts' financing-only changes were being made in parallel; the service codes against them through a local ABI fragment (`noteCapture`, `capturedAt`, `LOCK_BUFFER_BPS`, `WITHDRAW_HOLD`, in `governed/settlement.ts`) and has run only against fakes.
