@@ -1,18 +1,18 @@
 {
   "addresses": {
-    "arbiterSet": "0xc5b12967Ff468897f090e51311D084ac38f40Ad7",
-    "attestorSet": "0xee17EF95A5959F00A73d59Da3D99a62F26CDD82C",
-    "council": "0xD5d977E6703f76AC8387f8Ea863797CFf8F2f7e9",
-    "evaluatorSet": "0x44C4d6718EcE3D1cC888e6Eb0020BCc6fd247C59",
-    "holdAttestor": "0xfb172aE6537caec7558414c8edfba03ee6936224",
+    "arbiterSet": "0xDCFb0Ac9994136a2CcABaF820aa7b2a9d04A1E2C",
+    "attestorSet": "0x43F0D9Ad4Df58212B8a17CeE3BbcAb74De5894DB",
+    "council": "0x8D813d9199E8311dd4f1848ABF31cc5E04030598",
+    "evaluatorSet": "0xeED2eADE0e1609dC32f83cCc24A82d5c736d2f94",
+    "holdAttestor": "0x99f9B42c0451c350781F901bd8877b8EDfD97486",
     "repaymentRouter": "0x7baA95E5342d6A0f9Be04b6fF177D05e8e071c34",
-    "settlementVault": "0xb86Ca7Be3B9d16229f46bf24B693Ec9A251977d8",
-    "stakeVaultV2": "0xB308a3dEC6AEb21453dCCA5956d912dFD6564EB4",
-    "timelock": "0xEc0B4735267D97EbB09B08EFbc0F1dD2205E59F9",
-    "verdictRegistry": "0xe11Ba28e6c81Cd53aea1bC701307a07F0Aea9f6b"
+    "settlementVault": "0x127A4ACeCeF5760E9768a9ce3D261c84CD78E734",
+    "stakeVaultV2": "0x0C17a6E314E2998cB516a9ae28D71b3D183B5D79",
+    "timelock": "0x5004C9679eF08D84D120030f0d35819A16d37371",
+    "verdictRegistry": "0x59fB27189aBb213379462057dB5Dd22440755ecD"
   },
   "chainId": 296,
-  "deployedBlock": 43970397,
+  "deployedBlock": 43974674,
   "deployer": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
   "parameters": {
     "disputeBond": 1000000,
@@ -24,6 +24,7 @@
     "holdMaxPerCard": 200000000,
     "holdMaxPerDay": 1000000000,
     "holdMaxPerJob": 20000000,
+    "lockBufferBps": 500,
     "maxDebtPerOperator": 20000000,
     "maxOutstanding": 1000000000,
     "maxPerSettle": 50000000,
@@ -34,7 +35,9 @@
     "rulingTimeout": 3600,
     "settlementCapLimit": 10000000000,
     "timelockDelay": 120,
-    "withdrawDelay": 86400
+    "verdictsRequired": false,
+    "withdrawDelay": 86400,
+    "withdrawHold": 600
   },
   "roles": {
     "arbiterThreshold": 2,

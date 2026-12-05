@@ -21,7 +21,8 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 | Multiple operators, one worker per agent | Built and reviewed; three isolation findings fixed |
 | Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
 | Governed mode in the service | Built and run live; two review rounds, all Critical and Important findings fixed; last fix being re-checked |
-| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Built (730 service tests); review running; not yet run live |
+| Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Built and reviewed twice (764 service tests); ledger and reserves report verified live |
+| Financing-only redesign (no work verification, four loopholes closed) | Built, contract change reviewed, redeployed to testnet; live run pending lender liquidity |
 | Frontend: who checked the job, dispute button, public audit page | Built and reviewed (424 frontend tests, production build clean) |
 | Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
 | Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
@@ -149,6 +150,41 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - **Governance CLI (`pnpm card:gov`):** propose, sign, send and execute owner changes through the council and the time lock; shows members, threshold and pending operations. *Why:* without it the council that owns the contracts could not practically change a cap or a fee.
 - **How:** built test-first on fakes and an in-memory chain; the council message format is pinned against values computed independently. None of this has run against the live stack yet.
 
+## 2i. Financing-only redesign (2026-12-06): the layer funds agents, it does not judge their work
+
+The owner's direction: this project is agent financing, not work evaluation. The stack was changed so that no third party judges a delivery.
+
+- **What the layer needs to know:** only two facts, both confirmed on chain by the attestors who read Stripe: the card was captured (lenders are repaid from the card money) or the hold is gone without a capture (lenders are repaid from the operator's unspent advance and stake, then the reserve).
+- **Flow:** customer pays by card hold, attestors confirm it, lenders fund the agent, the agent delivers. The customer accepts (or stays silent until the deadline) and the card is captured, or rejects (`POST /jobs/:id/reject`) and the hold is released. Works for any kind of agent with no new code.
+- **Lenders are backed by stake, not by quality:** a job is refused at creation unless the operator's free stake covers the largest possible advance plus a fee buffer.
+- **Loopholes closed in the contracts:**
+
+| Loophole | Fix |
+|---|---|
+| Chargebacks arrive weeks later, after an operator could withdraw its stake | Withdrawals are held for a period after the operator's last settled job (`WITHDRAW_HOLD`; 10 minutes on testnet for the demo, about 120 days in production) |
+| A short float could leave a paid job unsettled, go overdue, and get an honest operator's stake cut | An attested capture can be noted on chain without moving money (`noteCapture`); the vault then leaves the operator's stake alone for 7 days while the float is refilled |
+| Lenders' fee was not covered by the lock, so failed jobs bled the reserve | The lock is the advance plus a buffer (`LOCK_BUFFER_BPS`, 5%) |
+| An advance could exceed the operator's stake | Under-staked jobs are refused at creation and again before the guarantor signs |
+
+- **Left open, by design or for later:** a customer can reject good work for free (the operator's commercial risk); all three attestor keys are run by us today; a small race remains between funding and the stake lock (closing it needs the lock inside the funding transaction).
+- **Verdict mode** (evaluators, arbiters, disputes) stays in the code as an option; this deployment has it off.
+- **How:** contracts, service and docs built in parallel by separate agents against an interface fixed up front; the contract change was reviewed before the redeploy and two findings fixed (a noted capture must respect a verdict when verdicts are on; the shield is limited to 7 days). 598 contract tests, 764 service tests.
+- **Deployed (chain 296, block 43974674), record `deployments/testnet/card-stack.json`** (the first stack's record is kept as `card-stack-v1-verdicts.json`):
+
+| Contract | Address |
+|---|---|
+| Council | `0x8D813d9199E8311dd4f1848ABF31cc5E04030598` |
+| Timelock | `0x5004C9679eF08D84D120030f0d35819A16d37371` |
+| Attestor set | `0x43F0D9Ad4Df58212B8a17CeE3BbcAb74De5894DB` |
+| HoldAttestor | `0x99f9B42c0451c350781F901bd8877b8EDfD97486` |
+| SettlementVault | `0x127A4ACeCeF5760E9768a9ce3D261c84CD78E734` |
+| StakeVaultV2 | `0x0C17a6E314E2998cB516a9ae28D71b3D183B5D79` |
+| VerdictRegistry (deployed, not wired) | `0x59fB27189aBb213379462057dB5Dd22440755ecD` |
+
+- **Funds left in the first stack:** 2.739151 USDC of seller stake (withdrawable after its one-day delay), 5.2 USDC reserve and 8.55 USDC float (recoverable by the council through the time lock with `pnpm card:gov`).
+- **Lender liquidity:** `pnpm card:liquidity` ships one extra credit strategy for a lender with a larger per-buyer cap, without touching existing strategies; this is the workaround for the per-buyer exposure limit in the live credit contracts.
+- **Frontend:** owned by Pankaj from here; `frontend-notes.md` at the repo root describes the screens and the API for him.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -198,3 +234,4 @@ Run with nine real signer processes (three attestors, three evaluators, three ar
 - 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
 - 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
 - 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
+- 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
