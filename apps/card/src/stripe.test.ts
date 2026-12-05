@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { describe, expect, it, vi } from "vitest";
-import { liveStripe, toCardEvent } from "./stripe.js";
+import { HoldNotCapturable, liveStripe, toCardEvent } from "./stripe.js";
 
 const evt = (type: string, object: unknown, id = "evt_1") => ({ id, type, data: { object } }) as unknown as Stripe.Event;
 
@@ -105,6 +105,33 @@ describe("liveStripe", () => {
     await expect(stripe.getHold("pi_1")).rejects.toThrow(/card/);
     client.paymentIntents.retrieve.mockResolvedValue(intent({ latest_charge: { payment_method_details: { card: { fingerprint: "fp" } } } }));
     await expect(stripe.getHold("pi_1")).rejects.toThrow(/card/);
+  });
+
+  it("throws HoldNotCapturable carrying the status for an intent that is not requires_capture", async () => {
+    const { client, stripe } = stubClient();
+    client.paymentIntents.retrieve.mockResolvedValue(intent({ status: "canceled" }));
+    const err = await stripe.getHold("pi_1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HoldNotCapturable);
+    expect(err).toMatchObject({ paymentIntentId: "pi_1", status: "canceled" });
+    client.paymentIntents.retrieve.mockResolvedValue(intent({ latest_charge: "ch_1" }));
+    expect(await stripe.getHold("pi_1").catch((e: unknown) => e)).not.toBeInstanceOf(HoldNotCapturable);
+  });
+
+  it("adopts a capture that already succeeded when the capture call fails (an expired idempotency key)", async () => {
+    const { client, stripe } = stubClient();
+    client.paymentIntents.capture.mockRejectedValue(new Error("This PaymentIntent has already been captured"));
+    client.paymentIntents.retrieve.mockResolvedValue({ id: "pi_1", status: "succeeded", amount_received: 640 });
+    expect(await stripe.capture("pi_1", 650, "cap:job_1")).toEqual({ capturedCents: 640 });
+    expect(client.paymentIntents.retrieve).toHaveBeenCalledWith("pi_1");
+  });
+
+  it("rethrows a capture failure when the intent has not succeeded, or cannot be read", async () => {
+    const { client, stripe } = stubClient();
+    client.paymentIntents.capture.mockRejectedValue(new Error("card_declined"));
+    client.paymentIntents.retrieve.mockResolvedValue({ id: "pi_1", status: "requires_capture", amount_received: 0 });
+    await expect(stripe.capture("pi_1", 650, "k")).rejects.toThrow("card_declined");
+    client.paymentIntents.retrieve.mockRejectedValue(new Error("stripe down"));
+    await expect(stripe.capture("pi_1", 650, "k")).rejects.toThrow("card_declined");
   });
 
   it("captures a partial amount with the idempotency key", async () => {

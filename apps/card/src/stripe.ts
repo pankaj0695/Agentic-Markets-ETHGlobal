@@ -9,6 +9,17 @@ export type HoldDetails = {
   jobId?: string;
 };
 
+/** The payment intent is no longer a hold that can be captured (for example it was cancelled or already captured). */
+export class HoldNotCapturable extends Error {
+  constructor(
+    readonly paymentIntentId: string,
+    readonly status: string,
+  ) {
+    super(`payment intent ${paymentIntentId} is ${status}, not requires_capture`);
+    this.name = "HoldNotCapturable";
+  }
+}
+
 export type CardEvent =
   | { id: string; type: "hold_placed"; paymentIntentId: string; jobId?: string }
   | { id: string; type: "hold_canceled"; paymentIntentId: string; jobId?: string }
@@ -23,7 +34,9 @@ export interface StripePort {
     successUrl: string;
     cancelUrl: string;
   }): Promise<{ sessionId: string; url: string }>;
+  /** Throws `HoldNotCapturable` for a payment intent that is not `requires_capture`. */
   getHold(paymentIntentId: string): Promise<HoldDetails>;
+  /** A capture that already succeeded (its idempotency key may have expired after 24 h) returns the amount it captured. */
   capture(paymentIntentId: string, amountCents: number, idempotencyKey: string): Promise<{ capturedCents: number }>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   /** Throws on a bad signature. */
@@ -78,7 +91,7 @@ export function liveStripe(o: { secretKey: string; webhookSecret: string; client
 
     async getHold(paymentIntentId) {
       const pi = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
-      if (pi.status !== "requires_capture") throw new Error(`payment intent ${paymentIntentId} is ${pi.status}, not requires_capture`);
+      if (pi.status !== "requires_capture") throw new HoldNotCapturable(paymentIntentId, pi.status);
       const charge = typeof pi.latest_charge === "object" ? pi.latest_charge : null;
       const card = charge?.payment_method_details?.card;
       if (!card?.capture_before || !card.fingerprint) {
@@ -95,8 +108,14 @@ export function liveStripe(o: { secretKey: string; webhookSecret: string; client
     },
 
     async capture(paymentIntentId, amountCents, idempotencyKey) {
-      const pi = await stripe.paymentIntents.capture(paymentIntentId, { amount_to_capture: amountCents }, { idempotencyKey });
-      return { capturedCents: pi.amount_received };
+      try {
+        const pi = await stripe.paymentIntents.capture(paymentIntentId, { amount_to_capture: amountCents }, { idempotencyKey });
+        return { capturedCents: pi.amount_received };
+      } catch (err) {
+        const pi = await stripe.paymentIntents.retrieve(paymentIntentId).catch(() => undefined);
+        if (pi?.status === "succeeded") return { capturedCents: pi.amount_received };
+        throw err;
+      }
     },
 
     async cancel(paymentIntentId, idempotencyKey) {

@@ -6,7 +6,7 @@ import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credi
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
 import type { Job } from "../store.js";
-import type { CardEvent, HoldDetails, StripePort } from "../stripe.js";
+import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
 
 export type FakeHold = {
   paymentIntentId: string;
@@ -40,7 +40,7 @@ export class FakeStripe implements StripePort {
   async getHold(paymentIntentId: string): Promise<HoldDetails> {
     const h = this.holds.get(paymentIntentId);
     if (!h) throw new Error(`no such payment intent ${paymentIntentId}`);
-    if (h.status !== "requires_capture") throw new Error(`payment intent ${paymentIntentId} is ${h.status}, not requires_capture`);
+    if (h.status !== "requires_capture") throw new HoldNotCapturable(paymentIntentId, h.status);
     return {
       paymentIntentId,
       amountCapturableCents: h.amountCents,
