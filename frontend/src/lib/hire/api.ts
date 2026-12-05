@@ -35,6 +35,10 @@ export type PublicJob = {
   history: { event: string; at: number }[];
   /** Present only from `passed` onwards, once there is work to show. */
   deliverable?: { text: string };
+  /** StakeVault mode: the operator stake locked for the job (USDC base units as a string) and its transaction hash. */
+  stakeLock?: { amountUsdc: string; tx?: string };
+  /** StakeVault mode, once `covered`: how the lenders were paid (USDC base units as strings) and the paying transaction. */
+  cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; tx?: string };
 };
 
 export type CreatedJob = { jobId: string; token: string; checkoutUrl: string };
