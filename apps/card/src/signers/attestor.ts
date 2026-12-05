@@ -5,7 +5,8 @@
  * and amount it claims, which are checked). It signs:
  * - `Hold` (HoldAttestor): a live manual-capture USD hold that covers the amount and lasts at least an hour more;
  * - `VoidHold` (HoldAttestor): a cancelled intent that received nothing;
- * - `Capture` (SettlementVault): a captured intent, priced at the receivable's amount, the rest of it being the tip;
+ * - `Capture` (SettlementVault): a captured intent whose charge kept all its money (no refund, no open or lost
+ *   dispute), priced at the receivable's amount, the rest of it being the tip, stamped with the attestor's own clock;
  * - `ChargebackNotice` (StakeVaultV2): the charge's dispute and its status.
  * Every refusal is `422 { error, message }` (`409 NO_DISPUTE` for a charge without a dispute), with nothing signed.
  * One log line per decision names the receivable id, the hold hash and the code, never the payment intent id.
@@ -66,6 +67,10 @@ const usdcAmount = z
 
 const HoldBody = z.object({ paymentIntentId, operator: address, amountUsdc: usdcAmount, issuedAt: unixSeconds.optional() });
 const IntentBody = z.object({ paymentIntentId, issuedAt: unixSeconds.optional() });
+/** A capture is stamped with the attestor's own clock only (the vault refuses a Capture older than 6 hours). */
+const CaptureBody = z.strictObject({ paymentIntentId });
+/** `capturedAt` granularity: the attestor's clock rounded down to the minute, so attestors asked together agree. */
+export const CAPTURED_AT_STEP_SEC = 60;
 
 /** A struct as JSON: bigints as decimal strings. */
 const json = (message: object): Record<string, unknown> => Object.fromEntries(Object.entries(message).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v]));
@@ -152,10 +157,15 @@ export function createAttestorApp(d: AttestorDeps): express.Express {
     return cardTypedData("VoidHold", holdAttestorDomain(d.stack.holdAttestor, d.stack.chainId), { id, holdHash, issuedAt: BigInt(issuedAt) });
   });
 
-  const capture = route("capture", "capture", IntentBody, async (b, { id, holdHash }) => {
-    const capturedAt = issuedAtOf(b.issuedAt, unixNow(now));
+  const capture = route("capture", "capture", CaptureBody, async (b, { id, holdHash }) => {
+    const nowSec = unixNow(now);
+    const capturedAt = nowSec - (nowSec % CAPTURED_AT_STEP_SEC);
     const pi = await intent(b.paymentIntentId);
     if (pi.status !== "succeeded") throw new Refusal("NOT_CAPTURED", `the payment intent is ${pi.status}, not succeeded`);
+    if (!pi.latestChargeId) throw new Refusal("NO_CHARGE", "the payment intent has no charge to read");
+    // amount_received never goes down: the money that went back to the card is on the charge.
+    if ((pi.amountRefundedCents ?? 0) > 0 || pi.chargeRefunded) throw new Refusal("CHARGE_REFUNDED", "the charge was refunded, in full or in part");
+    if (pi.dispute && chargebackStatus(pi.dispute.status) !== 2) throw new Refusal("CHARGE_DISPUTED", "the charge has an open or lost dispute");
     const r = await receivable(id);
     if (r.state === RECEIVABLE_NONE) throw new Refusal("NO_RECEIVABLE", "no receivable exists for this hold");
     const received = BigInt(pi.amountReceivedCents) * CENT_USDC;

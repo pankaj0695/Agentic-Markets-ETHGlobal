@@ -18,6 +18,10 @@ export type PaymentIntentFacts = {
   captureBefore?: number;
   cardFingerprint?: string;
   latestChargeId?: string;
+  /** The latest charge's refunded amount (`amount_refunded`; `amount_received` never goes down after a refund). */
+  amountRefundedCents?: number;
+  /** The latest charge's `refunded` flag (fully refunded). */
+  chargeRefunded?: boolean;
   /** The latest charge's dispute, if any (the newest when there are several). */
   dispute?: DisputeFacts;
 };
@@ -55,7 +59,7 @@ export function liveStripeReader(o: { key: string; client?: Stripe }): StripeRea
         amountReceivedCents: pi.amount_received,
         ...(card?.capture_before ? { captureBefore: card.capture_before } : {}),
         ...(card?.fingerprint ? { cardFingerprint: card.fingerprint } : {}),
-        ...(charge ? { latestChargeId: charge.id } : {}),
+        ...(charge ? { latestChargeId: charge.id, amountRefundedCents: charge.amount_refunded, chargeRefunded: charge.refunded } : {}),
       };
       if (charge?.disputed) {
         const list = await stripe.disputes.list({ payment_intent: pi.id, limit: 10 });

@@ -12,7 +12,7 @@ const intent = (over: Record<string, unknown> = {}) => ({
   amount: 2_600,
   amount_capturable: 2_600,
   amount_received: 0,
-  latest_charge: { id: "ch_1", disputed: false, payment_method_details: { card: { capture_before: 1_800_600_000, fingerprint: "fp_1" } } },
+  latest_charge: { id: "ch_1", disputed: false, refunded: false, amount_refunded: 0, payment_method_details: { card: { capture_before: 1_800_600_000, fingerprint: "fp_1" } } },
   ...over,
 });
 
@@ -36,9 +36,17 @@ describe("liveStripeReader", () => {
       captureBefore: 1_800_600_000,
       cardFingerprint: "fp_1",
       latestChargeId: "ch_1",
+      amountRefundedCents: 0,
+      chargeRefunded: false,
     });
     expect(client.paymentIntents.retrieve).toHaveBeenCalledWith("pi_1", { expand: ["latest_charge"] });
     expect(client.disputes.list).not.toHaveBeenCalled();
+  });
+
+  it("reads the charge's refunds", async () => {
+    const { client, reader } = stub();
+    client.paymentIntents.retrieve.mockResolvedValue(intent({ status: "succeeded", latest_charge: { id: "ch_1", disputed: false, refunded: true, amount_refunded: 2_600, payment_method_details: { card: {} } } }));
+    expect(await reader.paymentIntent("pi_1")).toMatchObject({ amountRefundedCents: 2_600, chargeRefunded: true });
   });
 
   it("takes the newest dispute of a disputed charge", async () => {

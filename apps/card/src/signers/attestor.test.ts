@@ -236,6 +236,38 @@ describe("POST /attest/capture", () => {
     expect(td.domain).toEqual(settlementDomain(stack.settlementVault));
   });
 
+  it("refuses a charge with any refund, full or partial (CHARGE_REFUNDED), signing nothing", async () => {
+    const h = setup();
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    for (const over of [{ chargeRefunded: true, amountRefundedCents: 2_300 }, { amountRefundedCents: 100 }, { chargeRefunded: true, amountRefundedCents: 0 }]) {
+      h.stripe.intents.set(PI, held({ status: "succeeded", amountCapturableCents: 0, amountReceivedCents: 2_300, ...over }));
+      const res = await h.post("/attest/capture", { paymentIntentId: PI });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toBe("CHARGE_REFUNDED");
+      expect(res.body).not.toHaveProperty("signature");
+    }
+  });
+
+  it("refuses a charge with an open or lost dispute (CHARGE_DISPUTED); a won dispute leaves the money in place", async () => {
+    const h = setup();
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    for (const status of ["needs_response", "warning_under_review", "lost"]) {
+      h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300, dispute: { id: "dp_1", status, amountCents: 2_300 } }));
+      expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.error).toBe("CHARGE_DISPUTED");
+    }
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300, dispute: { id: "dp_1", status: "won", amountCents: 2_300 } }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).status).toBe(200);
+  });
+
+  it("stamps capturedAt from the attestor's own clock (to the minute), never from the caller", async () => {
+    const h = setup();
+    h.chain.receivables.set(ID.toLowerCase() as Hex, receivable);
+    h.stripe.intents.set(PI, held({ status: "succeeded", amountReceivedCents: 2_300 }));
+    expect((await h.post("/attest/capture", { paymentIntentId: PI, issuedAt: T0 - 200 })).status).toBe(400);
+    h.advance(119);
+    expect((await h.post("/attest/capture", { paymentIntentId: PI })).body.capture.capturedAt).toBe(String(T0 + 60));
+  });
+
   it("refuses an intent not captured, a missing receivable, and less received than the price", async () => {
     const h = setup();
     h.stripe.intents.set(PI, held());
