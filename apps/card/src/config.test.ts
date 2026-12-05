@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadCardConfig } from "./config.js";
 
@@ -52,6 +55,16 @@ describe("loadCardConfig", () => {
     expect(loadCardConfig({}).hcsTopicId).toBeUndefined();
     expect(loadCardConfig({ CARD_HCS_TOPIC_ID: " 0.0.12345 " }).hcsTopicId).toBe("0.0.12345");
     expect(() => loadCardConfig({ CARD_HCS_TOPIC_ID: "topic" })).toThrow(/CARD_HCS_TOPIC_ID/);
+  });
+
+  it("a stack record that runs without verdicts (parameters.verdictsRequired false) makes the evaluator and arbiter lists optional", () => {
+    const dir = mkdtempSync(join(tmpdir(), "card-cfg-"));
+    const file = join(dir, "card-stack.json");
+    writeFileSync(file, JSON.stringify({ parameters: { verdictsRequired: false } }));
+    const env = { CARD_STACK_FILE: file, CARD_STAKE_CONTROLLER: "COSIGNER", CARD_ATTESTOR_URLS: `http://127.0.0.1:4061|${"a".repeat(24)}` };
+    expect(loadCardConfig(env).governed?.signers).toEqual({ attestors: [{ url: "http://127.0.0.1:4061", token: "a".repeat(24) }], evaluators: [], arbiters: [] });
+    writeFileSync(file, JSON.stringify({ parameters: { verdictsRequired: true } }));
+    expect(() => loadCardConfig(env)).toThrow(/CARD_EVALUATOR_URLS: is required/);
   });
 
   it("refuses short create keys, a short admin token and non-positive limits, naming the variable without the secret", () => {

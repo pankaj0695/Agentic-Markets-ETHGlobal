@@ -155,6 +155,10 @@ export type Job = {
     resolveTx?: Hex;
     expireTx?: Hex;
   };
+  /** Financing-only mode: the customer rejected the delivered work (the job then failed `CUSTOMER_REJECTED`). */
+  rejected?: { at: number };
+  /** Financing-only mode: the attested capture noted on the SettlementVault while the float could not settle it (shields the stake). */
+  captureNoted?: { tx?: Hex };
   /** The SettlementVault settlement of the captured charge and its `Settled` split (USDC base units), or `covered` when a cover had paid the lenders first. */
   settlement?: { tx?: Hex; split?: Record<"priceUsdc" | "tipUsdc" | "toLenders" | "feeKept" | "lenderTip" | "reserveIn", string>; covered?: boolean };
   /** Write-ahead: the signed settle transaction, stored before it is broadcast. */

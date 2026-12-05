@@ -11,7 +11,7 @@
  * - the attestors' `VoidHold` of a cancelled card hold on the failure path, so the vault may cover at once.
  * Every state change goes through the host (`JobService`), which persists and audits it.
  */
-import { centsToUsdc, type JobEvent } from "@casheth/engine";
+import { MAX_ADVANCE_BPS, centsToUsdc, type JobEvent } from "@casheth/engine";
 import {
   cardTypedData,
   computeReceivableId,
@@ -31,7 +31,7 @@ import { encodeFunctionData, keccak256, recoverTypedDataAddress, toHex, type Add
 import { z } from "zod";
 import { holdRef, jobCommitment } from "../commitment.js";
 import { JobError } from "../errors.js";
-import { promisedRefusal, type ChargebackRecord, type StakePort } from "../stake.js";
+import { promisedRefusal, requiredStake, type ChargebackRecord, type StakePort, type StakeRefusal } from "../stake.js";
 import { chargebackStatus } from "../signers/attestor.js";
 import type { Job } from "../store.js";
 import { QuorumError } from "../signers/client.js";
@@ -92,6 +92,11 @@ export type GovernedDeps = {
   quorums: QuorumPort;
   /** The service's own worker path: the operator seller signs the delivery. External operators send their own. */
   delivery?: DeliverySigner;
+  /**
+   * Financing-only mode (`SettlementVault.VERDICTS()` is zero): nobody judges the work; the customer accepts or
+   * rejects. The vault's lock buffer (`LOCK_BUFFER_BPS`) and withdrawal hold (`WITHDRAW_HOLD`, seconds).
+   */
+  financingOnly?: { lockBufferBps: bigint; withdrawHoldSec: number };
   /** The stack's addresses (the first four are used; all are published by `GET /audit/stack`). */
   stack: {
     chainId: number;
@@ -269,8 +274,29 @@ export class GovernedFlow {
     const price = centsToUsdc(BigInt(job.priceCents));
     this.requireHold(await this.g.holds.holdOf(this.idOf(job)), job, holdRef(job.paymentIntentId!), price);
     await this.requireOpen();
-    const refusal = promisedRefusal(await this.h.stake.position(job.seller), this.h.stake.minLock, { ...this.h.promised(job), advance: price });
+    const refusal = promisedRefusal(await this.h.stake.position(job.seller), this.h.stake.minLock, { ...this.h.promised(job), advance: price, ...this.stakeNeed(price) });
     if (refusal) throw new Error(`the operator's stake could not be locked after funding (${refusal}): not financing now`);
+  }
+
+  /** Financing-only mode: the free stake a job of this price needs (the largest advance plus the lock buffer). */
+  private stakeNeed(priceUsdc: bigint): { requiredFree?: bigint } {
+    const f = this.g.financingOnly;
+    return f ? { requiredFree: requiredStake(priceUsdc, BigInt(MAX_ADVANCE_BPS), f.lockBufferBps) } : {};
+  }
+
+  /** Financing-only mode, at creation: `OPERATOR_UNDER_STAKED` when the seller's free stake, after what its other jobs need, cannot back this price. */
+  async underStaked(seller: Address, priceUsdc: bigint): Promise<StakeRefusal | undefined> {
+    if (!this.g.financingOnly) return undefined;
+    const refusal = promisedRefusal(await this.h.stake.position(seller), this.h.stake.minLock, { ...this.h.promised({ id: "", seller } as Job), advance: priceUsdc, ...this.stakeNeed(priceUsdc) });
+    return refusal === "OPERATOR_UNDER_STAKED" ? refusal : undefined;
+  }
+
+  get financingOnly(): boolean {
+    return this.g.financingOnly !== undefined;
+  }
+
+  private verdictsOff(): never {
+    throw new JobError("VERDICTS_OFF", 404, "financing-only mode: there are no verdicts to dispute; accept or reject the job");
   }
 
   /** Throws `STACK_PAUSED` (503) while HoldAttestor or StakeVaultV2 is paused: no new business is taken. */
@@ -286,8 +312,10 @@ export class GovernedFlow {
   }
 
   /** The seller's `Delivery` signature: checked when the operator sent one, else made by the service's own signer. */
-  async deliverySignature(job: Job, text: string, given: Hex | undefined, external: boolean): Promise<Hex> {
+  async deliverySignature(job: Job, text: string, given: Hex | undefined, external: boolean): Promise<Hex | undefined> {
     const hash = keccak256(toHex(text));
+    // Financing-only mode: nobody judges the work, so no seller signature is required (one sent is still checked).
+    if (given === undefined && external && this.g.financingOnly) return undefined;
     if (given === undefined) {
       if (external) throw new JobError("DELIVERY_NOT_SIGNED", 422, "governed mode: a delivery needs deliverySignature, the seller's Delivery(id, deliverableHash) signature");
       if (!this.g.delivery) throw new JobError("DELIVERY_NOT_SIGNED", 422, "this service has no delivery signer for the job's operator");
@@ -312,6 +340,8 @@ export class GovernedFlow {
    * `EVALUATION_UNAVAILABLE`. Errors are recorded, never thrown (the sweep retries).
    */
   async evaluate(job: Job): Promise<void> {
+    // Financing-only mode: the delivery makes the job passed at once; the customer accepts or rejects it.
+    if (this.g.financingOnly) return this.h.advance(job, "evaluatedPass");
     const id = job.receivableId!;
     try {
       if (!job.verdict) {
@@ -443,6 +473,7 @@ export class GovernedFlow {
 
   /** A passed job's sweep step: drives its dispute; an overturned Pass fails the job (`DISPUTE_UPHELD`). True while a dispute is open. */
   async passedDispute(job: Job): Promise<boolean> {
+    if (this.g.financingOnly) return false;
     const s = await this.disputes(job);
     if (job.dispute?.status === "open") return true;
     if (job.dispute && s.outcome === FAIL && job.state === "passed") {
@@ -454,6 +485,7 @@ export class GovernedFlow {
 
   /** The customer disputes a passed job's Pending verdict: the relayer posts the bond. One dispute per job. */
   async disputeAsCustomer(job: Job): Promise<void> {
+    if (this.g.financingOnly) this.verdictsOff();
     if (job.state !== "passed" || !job.receivableId) throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
     if (job.dispute) throw new JobError("ALREADY_DISPUTED", 409, "this job's verdict was already disputed");
     const id = job.receivableId;
@@ -480,6 +512,7 @@ export class GovernedFlow {
 
   /** What an operator must send itself to dispute its job's Pending Fail verdict (the service does not pay its bond). */
   async operatorDisputeCall(job: Job): Promise<{ to: Address; data: Hex; bondUsdc: string; approveSpender: Address; usdc: Address }> {
+    if (this.g.financingOnly) this.verdictsOff();
     if (job.state !== "delivered" || job.verdict?.outcome !== FAIL || !job.receivableId) throw new JobError("BAD_STATE", 409, "only a delivered job with a Fail verdict can be disputed by its operator");
     const s = await this.g.verdicts.status(job.receivableId);
     if (s.disputedAt !== 0) throw new JobError("ALREADY_DISPUTED", 409, "this job's verdict was already disputed");
@@ -491,6 +524,7 @@ export class GovernedFlow {
 
   /** `accept` (and the automatic accept) needs the on-chain outcome Pass and no open dispute. */
   async requireAcceptable(job: Job): Promise<void> {
+    if (this.g.financingOnly) return;
     const s = await this.disputes(job, { drive: false });
     if (s.status === "disputed" || job.dispute?.status === "open") throw new JobError("DISPUTE_OPEN", 409, "a dispute on this job's verdict is open");
     if (s.outcome !== PASS) throw new JobError("NOT_PASSED", 409, "the job's verdict on chain is not Pass");
@@ -503,6 +537,7 @@ export class GovernedFlow {
    * reported as `cut`.
    */
   async autoAcceptable(job: Job): Promise<{ ok: boolean; cut?: boolean }> {
+    if (this.g.financingOnly) return { ok: true };
     const s = await this.disputes(job, { drive: false });
     if (s.status === "disputed" || job.dispute?.status === "open" || s.outcome !== PASS) return { ok: false };
     if (s.status === "final") return { ok: true };
@@ -564,6 +599,7 @@ export class GovernedFlow {
         this.note(job, "settle_after_cover", { receivableId: id }, "a cover had already paid the lenders");
         return true;
       }
+      if (name && SETTLE_BLOCKED.has(name)) await this.noteCapture(job, q.struct, q.signatures);
       if (name && SETTLE_BLOCKED.has(name) && !job.settleBlockedAudited) {
         job.settleBlockedAudited = true;
         this.h.put(job);
@@ -578,6 +614,23 @@ export class GovernedFlow {
       throw err;
     }
     return this.recordSettlement(job, out.txHash ?? job.settlePending?.txHash, out.split);
+  }
+
+  /**
+   * Financing-only mode, a settlement the float cannot pay yet: the same attested Capture is noted on the vault once
+   * (`noteCapture`, read first), so a cover leaves the operator's stake alone (the customer paid). A failure is logged;
+   * the settlement is retried as before.
+   */
+  private async noteCapture(job: Job, capture: Capture, sigs: readonly Hex[]): Promise<void> {
+    const port = this.g.settlement;
+    if (!this.g.financingOnly || job.captureNoted || !port.noteCapture) return;
+    try {
+      const { txHash } = await port.noteCapture(capture, sigs);
+      job.captureNoted = txHash ? { tx: txHash } : {};
+      this.note(job, "capture_noted", { receivableId: job.receivableId, ...(txHash ? { txHash } : {}) }, txHash ? undefined : "found on chain");
+    } catch (err) {
+      this.h.log("card job: noting the capture on the SettlementVault failed; tried again with the next settlement attempt", { jobId: job.id, error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   private recordSettlement(job: Job, txHash: Hex | undefined, split: SettledSplit | undefined): boolean {
@@ -788,6 +841,7 @@ export class GovernedFlow {
 
   /** The verdict blocks the failure path while it is Pending or Disputed (a dispute may still make the job pass); a dispute is driven meanwhile. */
   async verdictPending(job: Job): Promise<boolean> {
+    if (this.g.financingOnly) return false;
     if (!job.receivableId) return false;
     const s = await this.g.verdicts.status(job.receivableId);
     if (s.status === "disputed" || (job.dispute?.status === "open" && s.status !== "none")) {

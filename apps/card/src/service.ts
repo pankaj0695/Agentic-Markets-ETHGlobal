@@ -102,6 +102,8 @@ export type GovernedView = {
   settlement?: { tx?: Hex; split?: Record<string, string>; covered?: boolean };
   /** The attestors' void of the cancelled card hold. */
   holdVoided?: { tx?: Hex };
+  /** Financing-only mode: the customer rejected the delivered work. */
+  rejected?: { at: number };
   /** A card chargeback as recorded on StakeVaultV2 (USDC base units). */
   chargeback?: NonNullable<Job["chargeback"]>;
 };
@@ -207,6 +209,7 @@ function governedView(j: Job): GovernedView {
   if (j.settlement) out.settlement = { ...(j.settlement.tx ? { tx: j.settlement.tx } : {}), ...(j.settlement.split ? { split: { ...j.settlement.split } } : {}), ...(j.settlement.covered ? { covered: true } : {}) };
   if (j.holdVoided) out.holdVoided = { ...(j.holdVoided.tx ? { tx: j.holdVoided.tx } : {}) };
   if (j.chargeback) out.chargeback = { ...j.chargeback };
+  if (j.rejected) out.rejected = { ...j.rejected };
   return out;
 }
 
@@ -374,6 +377,16 @@ export class JobService {
         throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
       }
       if (refusal) throw new JobError(refusal, 409, `the agent's operator cannot take a job now: ${refusal}`);
+    }
+    if (this.gov?.financingOnly) {
+      let under: StakeRefusal | undefined;
+      try {
+        under = await this.gov.underStaked(seller, centsToUsdc(BigInt(agent.priceCents)));
+      } catch (err) {
+        this.d.log?.("card job: stake position read failed", { agentId: agent.id, error: errorMessage(err) });
+        throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
+      }
+      if (under) throw new JobError(under, 409, "the agent's operator has too little free stake to back this job's advance");
     }
     if (this.gov) {
       try {
@@ -692,9 +705,26 @@ export class JobService {
   }
 
   /** Governed mode: the card stack's contract addresses (`GET /audit/stack`); `NOT_GOVERNED` otherwise. */
-  auditStack(): NonNullable<GovernedDeps["stack"]> {
+  auditStack(): NonNullable<GovernedDeps["stack"]> & { verdictsRequired?: false; lockBufferBps?: string; withdrawHoldSec?: number } {
     if (!this.d.governed) throw new JobError("NOT_GOVERNED", 404, "the card stack exists in governed mode only");
-    return { ...this.d.governed.stack };
+    const f = this.d.governed.financingOnly;
+    return { ...this.d.governed.stack, ...(f ? { verdictsRequired: false as const, lockBufferBps: f.lockBufferBps.toString(), withdrawHoldSec: f.withdrawHoldSec } : {}) };
+  }
+
+  /**
+   * Financing-only mode, `POST /jobs/:id/reject`: the customer rejects a `passed` job instead of accepting it. It fails
+   * `CUSTOMER_REJECTED` (engine event `customerRejected`) and takes the failure path: the hold is cancelled and voided,
+   * and the vault covers the lenders from the operator's stake. `VERDICTS_ON` in the other modes.
+   */
+  async reject(jobId: string): Promise<PublicJob> {
+    if (!this.gov?.financingOnly) throw new JobError("VERDICTS_ON", 404, "rejection exists in financing-only mode only; this stack judges deliveries");
+    await this.serial(jobId, async () => {
+      const job = this.load(jobId);
+      if (job.state !== "passed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not passed`);
+      this.advance(job, "customerRejected", { failure: "CUSTOMER_REJECTED", rejected: { at: this.d.now() } });
+      await this.failurePath(job);
+    });
+    return this.view(jobId);
   }
 
   // --- admin operations (the HTTP layer gates them behind CARD_ADMIN_TOKEN) ---
@@ -1411,7 +1441,8 @@ export class JobService {
         const amount = captureAmount({
           priceCents: BigInt(job.priceCents),
           maxTipCents: BigInt(job.maxTipCents),
-          verdict: job.evaluation!.verdict,
+          // Financing-only mode records no evaluation: the customer's accept is the acceptance.
+          verdict: job.evaluation?.verdict ?? "pass",
           rating: job.rating ?? null,
         });
         let captured: { capturedCents: number };

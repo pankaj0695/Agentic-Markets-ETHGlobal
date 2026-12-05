@@ -6,7 +6,8 @@
  */
 import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
 import { ACCEPT_WINDOW_SEC } from "@casheth/engine";
-import type { Address, PublicClient } from "viem";
+import { zeroAddress, type Address, type PublicClient } from "viem";
+import { FINANCING_ABI } from "./settlement.js";
 import type { SignerEndpoint } from "../signers/client.js";
 import { loadCardStack, type CardStack } from "../signers/stack.js";
 import { SIGNER_ROLES, readSignerSet, signerHealth, type SignerRole, type SignerSetView } from "./signers.js";
@@ -29,6 +30,11 @@ export type GovernedWiring = {
   disputeWindow: number;
   /** Which of the pausable contracts the guardian has paused now. */
   paused: { holdAttestor: boolean; settlementVault: boolean; stakeVaultV2: boolean };
+  /**
+   * Financing-only mode, when both vaults' `VERDICTS()` is zero: StakeVaultV2's lock buffer (`LOCK_BUFFER_BPS`) and
+   * withdrawal hold (`WITHDRAW_HOLD`, seconds). Absent: the verdict mode.
+   */
+  financing?: { lockBufferBps: bigint; withdrawHoldSec: number };
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -45,6 +51,12 @@ export async function checkGovernedWiring(
 ): Promise<GovernedWiring> {
   const r = <T,>(address: Address, abi: unknown, functionName: string): Promise<T> => client.readContract({ address, abi, functionName } as never) as Promise<T>;
   const { holdAttestor: H, verdictRegistry: V, settlementVault: S, stakeVaultV2: K } = stack;
+  const [sVerdicts, kVerdicts] = await Promise.all([r<Address>(S, SettlementVaultAbi, "VERDICTS"), r<Address>(K, StakeVaultV2Abi, "VERDICTS")]);
+  if (same(sVerdicts, zeroAddress) !== same(kVerdicts, zeroAddress)) {
+    const [zero, other] = same(sVerdicts, zeroAddress) ? ["SettlementVault", "StakeVaultV2"] : ["StakeVaultV2", "SettlementVault"];
+    throw new Error(`the card stack in CARD_STACK_FILE is not wired as governed mode needs: ${zero} VERDICTS() is zero but ${other} VERDICTS() is not; both or neither must run without verdicts`);
+  }
+  if (same(sVerdicts, zeroAddress)) return checkFinancingWiring(r, stack, expected, client);
   const [routerUsdc, routerRegistry] = await Promise.all([r<Address>(expected.router, RepaymentRouterAbi, "USDC"), r<Address>(expected.router, RepaymentRouterAbi, "REGISTRY")]);
   const reads = await Promise.all([
     r<Address>(H, HoldAttestorAbi, "ATTESTORS"),
@@ -107,6 +119,70 @@ export async function checkGovernedWiring(
     if (sets[role].threshold < 1 || sets[role].threshold > sets[role].members.length) throw new Error(`the ${role} SignerSet has threshold ${sets[role].threshold} for ${sets[role].members.length} members`);
   }
   return { sets, minLock, disputeBond, usdc: routerUsdc, disputeWindow, paused };
+}
+
+/**
+ * Financing-only mode's wiring (no VerdictRegistry, no evaluator or arbiter set): the same cross-references without
+ * the verdicts, the attestor set, and StakeVaultV2's lock buffer and withdrawal hold.
+ */
+async function checkFinancingWiring(
+  r: <T>(address: Address, abi: unknown, functionName: string) => Promise<T>,
+  stack: GovernedStack,
+  expected: { router: Address; usdc: Address; relayer: Address },
+  client: Pick<PublicClient, "readContract">,
+): Promise<GovernedWiring> {
+  const { holdAttestor: H, settlementVault: S, stakeVaultV2: K } = stack;
+  const [routerUsdc, routerRegistry] = await Promise.all([r<Address>(expected.router, RepaymentRouterAbi, "USDC"), r<Address>(expected.router, RepaymentRouterAbi, "REGISTRY")]);
+  const reads = await Promise.all([
+    r<Address>(H, HoldAttestorAbi, "ATTESTORS"),
+    r<Address>(H, HoldAttestorAbi, "REGISTRY"),
+    r<Address>(S, SettlementVaultAbi, "ROUTER"),
+    r<Address>(S, SettlementVaultAbi, "ATTESTORS"),
+    r<Address>(S, SettlementVaultAbi, "stakeVault"),
+    r<Address>(K, StakeVaultV2Abi, "ROUTER"),
+    r<Address>(K, StakeVaultV2Abi, "HOLDS"),
+    r<Address>(K, StakeVaultV2Abi, "ATTESTORS"),
+    r<Address>(K, StakeVaultV2Abi, "SETTLEMENT"),
+    r<Address>(K, StakeVaultV2Abi, "USDC"),
+    r<Address>(K, StakeVaultV2Abi, "controller"),
+    r<bigint>(K, StakeVaultV2Abi, "MIN_LOCK"),
+    r<boolean>(H, HoldAttestorAbi, "paused"),
+    r<boolean>(S, SettlementVaultAbi, "paused"),
+    r<boolean>(K, StakeVaultV2Abi, "paused"),
+    r<bigint>(K, FINANCING_ABI, "LOCK_BUFFER_BPS"),
+    r<bigint>(K, FINANCING_ABI, "WITHDRAW_HOLD"),
+  ]);
+  const [hAtt, hReg, sRouter, sAtt, sStake, kRouter, kHolds, kAtt, kSet, kUsdc, kController] = reads as Address[];
+  const minLock = reads[11] as bigint;
+  const checks: [string, string, string][] = [
+    ["RepaymentRouter USDC()", routerUsdc, expected.usdc],
+    ["HoldAttestor ATTESTORS()", hAtt!, stack.attestors],
+    ["HoldAttestor REGISTRY()", hReg!, routerRegistry],
+    ["SettlementVault ROUTER()", sRouter!, expected.router],
+    ["SettlementVault ATTESTORS()", sAtt!, stack.attestors],
+    ["SettlementVault stakeVault()", sStake!, K],
+    ["StakeVaultV2 ROUTER()", kRouter!, expected.router],
+    ["StakeVaultV2 HOLDS()", kHolds!, H],
+    ["StakeVaultV2 ATTESTORS()", kAtt!, stack.attestors],
+    ["StakeVaultV2 SETTLEMENT()", kSet!, S],
+    ["StakeVaultV2 USDC()", kUsdc!, routerUsdc],
+    ["StakeVaultV2 controller() (the relayer, CARD_STAKE_CONTROLLER)", kController!, expected.relayer],
+  ];
+  const wrong = checks.filter(([, got, want]) => !same(got, want)).map(([name, got, want]) => `${name} is ${got}, expected ${want}`);
+  if (minLock === 0n) wrong.push("StakeVaultV2 MIN_LOCK() is 0");
+  if (wrong.length > 0) throw new Error(`the card stack in CARD_STACK_FILE is not wired as financing-only mode needs: ${wrong.join("; ")}`);
+  const attestors = await readSignerSet(client, stack.attestors);
+  if (attestors.threshold < 1 || attestors.threshold > attestors.members.length) throw new Error(`the attestors SignerSet has threshold ${attestors.threshold} for ${attestors.members.length} members`);
+  const none: SignerSetView = { members: [], threshold: 0 };
+  return {
+    sets: { attestors, evaluators: none, arbiters: none },
+    minLock,
+    disputeBond: 0n,
+    usdc: routerUsdc,
+    disputeWindow: 0,
+    paused: { holdAttestor: reads[12] as boolean, settlementVault: reads[13] as boolean, stakeVaultV2: reads[14] as boolean },
+    financing: { lockBufferBps: reads[15] as bigint, withdrawHoldSec: Number(reads[16] as bigint) },
+  };
 }
 
 /** The customer's accept window after the deadline (`ACCEPT_WINDOW_SEC` of the engine). */

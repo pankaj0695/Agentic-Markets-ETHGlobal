@@ -40,6 +40,8 @@ export class FakeGoverned {
   readonly holdRows = new Map<string, HoldRecord>();
   readonly verdictRows = new Map<string, VerdictRow>();
   readonly settledRows = new Map<string, { txHash: Hex; split: SettledSplit }>();
+  /** Financing-only SettlementVault: captures noted without moving money (`noteCapture`), by receivable. */
+  readonly notedRows = new Map<string, number>();
   readonly claimableOf = new Map<string, bigint>();
   /** Every write sent, in order: `contract.fn`. */
   readonly writes: string[] = [];
@@ -243,6 +245,13 @@ export class FakeGoverned {
       return { txHash, split };
     },
     settledIn: async (txHash) => [...this.settledRows.values()].find((r) => r.txHash === txHash)?.split,
+    noteCapture: async (c: Capture) => {
+      if (this.notedRows.has(c.id.toLowerCase())) return {};
+      this.gate("SettlementVault.noteCapture");
+      this.notedRows.set(c.id.toLowerCase(), Number(c.capturedAt));
+      return { txHash: this.tx() };
+    },
+    capturedAt: async (id: Hex) => this.notedRows.get(id.toLowerCase()) ?? 0,
     summary: async () => ({ available: 100_000_000n, outstanding: 0n, revenue: 0n, feeBps: 200n, maxPerSettle: 50_000_000n, maxOutstanding: 1_000_000_000n }),
   };
 
@@ -335,7 +344,18 @@ export class FakeGoverned {
     },
   };
 
+  /** Financing-only mode (`VERDICTS()` zero): no evaluator or arbiter, the lock buffer and withdrawal hold of the vault. */
+  financingOnly: { lockBufferBps: bigint; withdrawHoldSec: number } | undefined;
+
   deps(): GovernedDeps {
-    return { holds: this.holds, verdicts: this.verdicts, settlement: this.settlement, quorums: this.quorums, delivery: this.delivery, stack: STACK };
+    return {
+      holds: this.holds,
+      verdicts: this.verdicts,
+      settlement: this.settlement,
+      quorums: this.quorums,
+      delivery: this.delivery,
+      stack: STACK,
+      ...(this.financingOnly ? { financingOnly: this.financingOnly } : {}),
+    };
   }
 }

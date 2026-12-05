@@ -460,6 +460,10 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
     const chainId = await relayerClients.public.getChainId();
     if (chainId !== stack.chainId) throw new Error(`CARD_STACK_FILE is for chain ${stack.chainId}, but HEDERA_JSON_RPC_URL serves chain ${chainId}`);
     const wiring = await checkGovernedWiring(relayerClients.public, stack, { router: repaymentRouter, usdc, relayer });
+    if (!wiring.financing && (cfg.governed.signers.evaluators.length === 0 || cfg.governed.signers.arbiters.length === 0)) {
+      throw new Error("the card stack judges deliveries (VERDICTS() is set): CARD_EVALUATOR_URLS and CARD_ARBITER_URLS are required");
+    }
+    if (wiring.financing) log(`governed mode is financing-only: VERDICTS() is zero on both vaults, nobody judges deliveries (the customer accepts or rejects), lock buffer ${wiring.financing.lockBufferBps} bps, withdrawal hold ${wiring.financing.withdrawHoldSec} s`);
     const { warnings } = await checkSigners(cfg.governed.signers, wiring.sets);
     for (const w of [...wiringWarnings(wiring), ...warnings]) log(`governed mode: ${w}`);
     const chain = { public: relayerClients.public, wallet: relayerClients.wallet!, mirror: <T,>(path: string) => mirrorGet<T>(env, path) };
@@ -475,6 +479,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
         initial: wiring.sets,
       }),
       stack: { ...stack },
+      ...(wiring.financing ? { financingOnly: wiring.financing } : {}),
     };
     for (const warning of vaultModeWarnings(cfg)) log(warning);
     const sets = (["attestors", "evaluators", "arbiters"] as const).map((r) => `${r} ${wiring.sets[r].threshold} of ${wiring.sets[r].members.length}`).join(", ");

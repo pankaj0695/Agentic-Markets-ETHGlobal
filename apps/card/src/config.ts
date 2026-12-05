@@ -1,4 +1,5 @@
 /** Card service settings from the environment. Secrets are passed on, never logged. */
+import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Address } from "viem";
 import { z } from "zod";
@@ -200,8 +201,9 @@ function corsOrigins(raw: string): string[] {
 }
 
 /** `url|token,url|token`: each signer's base URL and its own bearer token (at least 24 characters, never echoed). */
-function signerList(env: Source, name: string): { url: string; token: string }[] {
+function signerList(env: Source, name: string, required = true): { url: string; token: string }[] {
   const raw = opt(env, name);
+  if (!raw && !required) return [];
   if (!raw) return fail(name, "is required when CARD_STACK_FILE is set (a comma-separated list of url|token pairs)");
   const out = raw
     .split(",")
@@ -237,6 +239,16 @@ function createKeys(raw: string | undefined): string[] | undefined {
   return keys.length > 0 ? keys : undefined;
 }
 
+/** Whether the card stack record says it was deployed without verdicts (`parameters.verdictsRequired` false); an unreadable record says no. */
+function stackRunsWithoutVerdicts(file: string): boolean {
+  try {
+    const record = JSON.parse(readFileSync(resolve(file), "utf8")) as { parameters?: { verdictsRequired?: unknown } };
+    return record.parameters?.verdictsRequired === false;
+  } catch {
+    return false;
+  }
+}
+
 export function loadCardConfig(env: Source): CardConfig {
   const port = Number(opt(env, "CARD_PORT") ?? 4050);
   if (!Number.isInteger(port) || port <= 0 || port > 65_535) fail("CARD_PORT", "must be a port number");
@@ -257,8 +269,10 @@ export function loadCardConfig(env: Source): CardConfig {
   const stackFile = opt(env, "CARD_STACK_FILE");
   if (stackFile && stakeVaultAddress) fail("CARD_STACK_FILE", "and STAKE_VAULT_ADDRESS are both set: governed mode uses the stack's StakeVaultV2; unset STAKE_VAULT_ADDRESS");
   if (stackFile && !opt(env, "CARD_STAKE_CONTROLLER")) fail("CARD_STAKE_CONTROLLER", "is required when CARD_STACK_FILE is set (the relayer account that signs every governed-mode transaction)");
+  // A stack record deployed without verdicts needs no evaluators or arbiters (start-up confirms it on chain).
+  const judged = stackFile ? !stackRunsWithoutVerdicts(stackFile) : true;
   const governed = stackFile
-    ? { stackFile, signers: { attestors: signerList(env, "CARD_ATTESTOR_URLS"), evaluators: signerList(env, "CARD_EVALUATOR_URLS"), arbiters: signerList(env, "CARD_ARBITER_URLS") } }
+    ? { stackFile, signers: { attestors: signerList(env, "CARD_ATTESTOR_URLS"), evaluators: signerList(env, "CARD_EVALUATOR_URLS", judged), arbiters: signerList(env, "CARD_ARBITER_URLS", judged) } }
     : undefined;
   const keys = createKeys(opt(env, "CARD_CREATE_KEYS"));
   const adminToken = opt(env, "CARD_ADMIN_TOKEN");

@@ -34,6 +34,8 @@ export type JobEvent =
   | "evaluatedPass"
   | "evaluatedFail"
   | "verdictOverturned"
+  /** Financing-only mode: the customer rejects the delivered work instead of accepting it. */
+  | "customerRejected"
   | "accepted"
   | "captured"
   | "repaid"
@@ -58,7 +60,7 @@ const TRANSITIONS: Readonly<Partial<Record<JobState, Partial<Record<JobEvent, Jo
   financed: { delivered: "delivered", deadlinePassed: "failed", holdLost: "failed" },
   delivered: { evaluatedPass: "passed", evaluatedFail: "failed", holdLost: "failed" },
   // Governed mode: a customer's dispute overturned the Pass verdict to Fail.
-  passed: { accepted: "accepted", holdLost: "failed", verdictOverturned: "failed" },
+  passed: { accepted: "accepted", holdLost: "failed", verdictOverturned: "failed", customerRejected: "failed" },
   // A capture that finds the hold cancelled or expired: the lenders are covered like any other lost hold.
   accepted: { captured: "captured", holdLost: "failed" },
   captured: { repaid: "settled" },

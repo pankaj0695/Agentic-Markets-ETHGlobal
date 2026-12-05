@@ -127,7 +127,7 @@ export type CoverOptions = {
   since?: number;
 };
 
-export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED";
+export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED" | "OPERATOR_UNDER_STAKED";
 
 /**
  * Why the vault would refuse this operator a new lock (debt, free stake below `minLock`, the lock limit), or undefined.
@@ -150,7 +150,11 @@ export function stakeRefusal(p: StakePosition, minLock: bigint, allowanceNeeded?
  * `min(free, funded)`); those locks count against the lock limit; the allowance must cover the operator's open
  * advances (`openAdvances`, every funded job not yet settled or covered) plus this one (`advance`).
  */
-export function promisedRefusal(p: StakePosition, minLock: bigint, o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint; pendingFreezes?: bigint[] }): StakeRefusal | undefined {
+export function promisedRefusal(
+  p: StakePosition,
+  minLock: bigint,
+  o: { pendingLocks: bigint[]; openAdvances: bigint; advance: bigint; pendingFreezes?: bigint[]; requiredFree?: bigint },
+): StakeRefusal | undefined {
   let free = p.free;
   const take = (x: bigint) => {
     free = free > x ? free - x : 0n;
@@ -159,7 +163,16 @@ export function promisedRefusal(p: StakePosition, minLock: bigint, o: { pendingL
   // A chargeback recorded but not yet opened on chain will freeze up to its claim.
   for (const claim of o.pendingFreezes ?? []) take(claim);
   for (const funded of o.pendingLocks) take(funded < free ? funded : free);
-  return stakeRefusal({ ...p, free, locks: p.locks + o.pendingLocks.length }, minLock, o.openAdvances + o.advance);
+  const refusal = stakeRefusal({ ...p, free, locks: p.locks + o.pendingLocks.length }, minLock, o.openAdvances + o.advance);
+  if (refusal === "OPERATOR_HAS_DEBT" || refusal === "OPERATOR_RECAPTURE_NOT_APPROVED") return refusal;
+  // Financing-only mode: the operator's free stake must back the largest advance plus the vault's lock buffer.
+  if (o.requiredFree !== undefined && free < o.requiredFree) return "OPERATOR_UNDER_STAKED";
+  return refusal;
+}
+
+/** Financing-only mode: the free stake a job needs: its price x the largest advance (`maxAdvanceBps`) x (1 + the lock buffer). */
+export function requiredStake(priceUsdc: bigint, maxAdvanceBps: bigint, lockBufferBps: bigint): bigint {
+  return (priceUsdc * maxAdvanceBps * (10_000n + lockBufferBps)) / 100_000_000n;
 }
 
 /** The operator cannot take a new lock (read from the vault before sending anything). */

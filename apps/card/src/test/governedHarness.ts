@@ -33,7 +33,7 @@ export const agent: AgentOffer = {
 export const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
 export const BRIEF = "Summarise USDC payments on Hedera";
 
-export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint; sellerWaitMs?: number } = {}) {
+export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint; sellerWaitMs?: number; financingOnly?: boolean } = {}) {
   let t = T0;
   const clock = { now: () => t, advance: (s: number) => void (t += s) };
   const config: CardConfig = {
@@ -60,6 +60,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint;
   stake.reserve = o.reserve ?? 50_000_000n;
   stake.allowances.set(seller.toLowerCase(), o.allowance ?? 20_000_000n);
   const gov = new FakeGoverned({ now: clock.now, credit, stake, stripe });
+  if (o.financingOnly) gov.financingOnly = { lockBufferBps: 1_000n, withdrawHoldSec: 7 * DAY };
   const worker = new FakeWorker();
   const payout = new FakePayout();
   const hcs = new FakeHcs();

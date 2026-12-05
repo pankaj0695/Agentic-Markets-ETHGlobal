@@ -6,6 +6,7 @@ import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, 
 import { createPublicClient, getAddress, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { rpcNode, testChain } from "../test/rpcNode.js";
+import { FINANCING_ABI } from "./settlement.js";
 import { checkGovernedWiring, checkSigners, loadGovernedStack, wiringWarnings } from "./startup.js";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -124,5 +125,46 @@ describe("checkSigners", () => {
     await expect(checkSigners({ attestors: [ep("http://a1")], evaluators: [ep("http://e1")], arbiters: [ep("http://r1")] }, sets, health({ "http://a1": A(55), "http://e1": members[1]!, "http://r1": members[2]! }))).rejects.toThrow(
       /attestors signer http:\/\/a1 signs as 0x0+37, which is not a member/,
     );
+  });
+});
+
+describe("checkGovernedWiring in financing-only mode (VERDICTS() zero on both vaults)", () => {
+  const expected = { router: ROUTER, usdc: USDC, relayer: RELAYER };
+  const ZERO = A(0);
+  function financingNode(o: { sVer?: Address; kVer?: Address } = {}) {
+    const { node, transport } = rpcNode();
+    node.add(ROUTER, { abi: RepaymentRouterAbi, view: { USDC: () => USDC, REGISTRY: () => REGISTRY } });
+    node.add(stack.holdAttestor, { abi: HoldAttestorAbi, view: { ATTESTORS: () => stack.attestors, REGISTRY: () => REGISTRY, paused: () => false } });
+    node.add(stack.settlementVault, { abi: SettlementVaultAbi, view: { ROUTER: () => ROUTER, ATTESTORS: () => stack.attestors, VERDICTS: () => o.sVer ?? ZERO, stakeVault: () => stack.stakeVaultV2, paused: () => false } });
+    node.add(stack.stakeVaultV2, {
+      abi: [...StakeVaultV2Abi, ...FINANCING_ABI.filter((x) => x.type === "function")] as never,
+      view: {
+        ROUTER: () => ROUTER,
+        HOLDS: () => stack.holdAttestor,
+        ATTESTORS: () => stack.attestors,
+        VERDICTS: () => o.kVer ?? ZERO,
+        SETTLEMENT: () => stack.settlementVault,
+        USDC: () => USDC,
+        controller: () => RELAYER,
+        MIN_LOCK: () => 1_000_000n,
+        paused: () => false,
+        LOCK_BUFFER_BPS: () => 1_000n,
+        WITHDRAW_HOLD: () => 604_800n,
+      },
+    });
+    node.add(stack.attestors, { abi: SignerSetAbi, view: { signers: () => members, threshold: () => 2 } });
+    return createPublicClient({ chain: testChain, transport });
+  }
+
+  it("reads no VerdictRegistry and no evaluator or arbiter set, and returns the lock buffer and the withdrawal hold", async () => {
+    const out = await checkGovernedWiring(financingNode(), stack, expected);
+    expect(out.financing).toEqual({ lockBufferBps: 1_000n, withdrawHoldSec: 604_800 });
+    expect(out.sets.attestors).toEqual({ members, threshold: 2 });
+    expect(out.sets.evaluators).toEqual({ members: [], threshold: 0 });
+    expect(wiringWarnings(out)).toEqual([]);
+  });
+
+  it("refuses vaults that disagree (one zero, one not)", async () => {
+    await expect(checkGovernedWiring(financingNode({ kVer: stack.verdictRegistry }), stack, expected)).rejects.toThrow(/SettlementVault VERDICTS\(\) is zero but StakeVaultV2 VERDICTS\(\) is not/);
   });
 });

@@ -300,6 +300,15 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // Financing-only mode: the customer rejects a passed job (the hold is cancelled and the operator's stake covers).
+  app.post(
+    "/jobs/:id/reject",
+    customer,
+    wrap(async (req, res) => {
+      res.json(await d.service.reject(String(req.params.id)));
+    }),
+  );
+
   // The job's operator token, or its agent's legacy token; an unknown job costs the same comparisons.
   const operator: RequestHandler = (req, _res, next) => {
     if (!d.service.checkOperatorToken(String(req.params.id), bearer(req))) throw new Unauthorized();

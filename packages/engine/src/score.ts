@@ -31,8 +31,11 @@ const MIN_SELLER_LEVEL = 2;
 const SELLER_CAP_L3 = 10_000_000_000n; // 10,000 USDC
 const SELLER_CAP = 1_000_000_000n; // 1,000 USDC
 
+/** The largest advance the credit decision grants, in basis points of the receivable (score 700 and above). */
+export const MAX_ADVANCE_BPS = 8000;
+
 function advanceFor(score: number): number {
-  if (score >= 700) return 8000;
+  if (score >= 700) return MAX_ADVANCE_BPS;
   if (score >= 600) return 7500;
   if (score >= 500) return 6000;
   return 0;

@@ -12,7 +12,7 @@ export type { AuditEvent, AuditEventInput, AuditType } from "./events.js";
 export { IdempotencyLedger } from "./idempotency.js";
 export { aprBpsFor, creditScore, MIN_FINANCEABLE_SCORE, slabOf } from "./pricing.js";
 export type { Reputation, Slab } from "./pricing.js";
-export { scoreReceivable } from "./score.js";
+export { MAX_ADVANCE_BPS, scoreReceivable } from "./score.js";
 export type { Decision, ScoreInput } from "./score.js";
 export { isoDate, verifyInvoiceFields } from "./invoice.js";
 export type { FieldMismatch, InvoiceFields, InvoiceVerification, SubmittedTerms, VerifyOptions } from "./invoice.js";
