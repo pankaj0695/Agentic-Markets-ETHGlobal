@@ -42,6 +42,17 @@ export class DecisionStore {
     return Number(r.changes) === 1;
   }
 
+  /** Replaces a decision only while it still has `oldTerms` (a stale, never-used decision giving way); false otherwise. */
+  replace(key: string, oldTerms: string, terms: string, response: Record<string, unknown>, at: number): boolean {
+    const r = this.db.prepare("UPDATE decisions SET terms = ?, response = ?, at = ? WHERE key = ? AND terms = ?").run(terms, JSON.stringify(response), at, key, oldTerms);
+    return Number(r.changes) === 1;
+  }
+
+  /** How many decisions the record holds (logged at start). */
+  count(): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM decisions").get() as { n: number }).n);
+  }
+
   close(): void {
     this.db.close();
   }

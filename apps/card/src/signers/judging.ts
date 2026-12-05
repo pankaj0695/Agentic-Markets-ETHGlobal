@@ -88,28 +88,40 @@ export const outcomeOf = (e: Evaluation): 1 | 2 => (e.verdict === "pass" ? 1 : 2
 
 export type JudgedAnswer = { outcome: number; body: Record<string, unknown>; code: "SIGNED" | "REPEATED" };
 
+/** A stored decision: its outcome and the answer first sent for it. */
+export type StoredAnswer = { outcome: number; body: Record<string, unknown> };
+
 /**
- * One decision per question (`key`): a stored decision with the same `terms` is answered again as it was signed
- * (`REPEATED`; its `issuedAt` is the first request's), one with other terms is `ALREADY_DECIDED`; with none, `decide`
- * runs and its answer is stored. Refusals are not stored, so a corrected request is decided afresh.
+ * One decision per question (`key`): a stored decision with the same `terms` is answered again (`REPEATED`), through `resign` when given (the
+ * evaluator re-signs the stored outcome for the requested `issuedAt`), else as it was first sent; one with other terms
+ * is `ALREADY_DECIDED`; with none, `decide` runs and its outcome and answer are stored. Refusals are not stored, so a
+ * corrected request is decided afresh.
  */
-export async function decideOnce(
+export function decideOnce(
   store: DecisionStore,
   key: string,
   terms: string,
   at: number,
-  decide: () => Promise<{ outcome: number; body: Record<string, unknown> }>,
+  decide: () => Promise<StoredAnswer>,
+  resign?: (stored: StoredAnswer) => Promise<StoredAnswer>,
 ): Promise<JudgedAnswer> {
-  const already = () => new Refusal("ALREADY_DECIDED", "this signer already decided this question on another deliverable or spec");
-  const answerOf = (r: Record<string, unknown>) => r as { outcome: number; body: Record<string, unknown> };
-  const stored = store.get(key);
-  if (stored) {
-    if (stored.terms !== terms) throw already();
-    return { ...answerOf(stored.response), code: "REPEATED" };
-  }
-  const fresh = await decide();
-  const kept = store.putIfAbsent(key, terms, fresh, at);
-  if (kept.terms !== terms) throw already();
-  const answer = answerOf(kept.response);
-  return { ...answer, code: JSON.stringify(answer) === JSON.stringify(fresh) ? "SIGNED" : "REPEATED" };
+  return (async () => {
+    const already = () => new Refusal("ALREADY_DECIDED", "this signer already decided this question on another deliverable or spec");
+    const answerOf = (r: Record<string, unknown>) => r as StoredAnswer;
+    const stored = store.get(key);
+    if (stored) {
+      if (stored.terms !== terms) throw already();
+      const answer = answerOf(stored.response);
+      return { ...(resign ? await resign(answer) : answer), code: "REPEATED" as const };
+    }
+    const fresh = await decide();
+    const kept = store.putIfAbsent(key, terms, fresh, at);
+    if (kept.terms !== terms) throw already();
+    const answer = answerOf(kept.response);
+    return { ...answer, code: JSON.stringify(answer) === JSON.stringify(fresh) ? ("SIGNED" as const) : ("REPEATED" as const) };
+  })();
 }
+
+/** A decision's key, scoped to the chain and verifying contract it was signed for (a redeployed stack starts afresh). */
+export const decisionKey = (domain: { chainId: number; verifyingContract: string }, question: string): string =>
+  `${domain.chainId}:${domain.verifyingContract.toLowerCase()}:${question}`;

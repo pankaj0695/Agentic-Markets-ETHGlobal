@@ -135,21 +135,31 @@ describe("POST /evaluate", () => {
     expect((await h.post("/evaluate", body())).body.error).toBe("CHAIN_UNAVAILABLE");
   });
 
-  it("decides once per receivable: the same question gets the same signed answer (issuedAt from the first), another deliverable ALREADY_DECIDED", async () => {
+  it("decides once per receivable: an identical request re-signs the stored outcome for its own issuedAt, another deliverable is ALREADY_DECIDED", async () => {
     const judge = new FakeJudge();
     const h = setup("evaluator", judge);
     const first = await h.post("/evaluate", body());
+    expect((await h.post("/evaluate", body())).body).toEqual(first.body); // same issuedAt: the same signed answer
     h.advance(3_600);
+    judge.result = { pass: false, score: 1, reason: "would fail now" };
     const again = await h.post("/evaluate", body({ issuedAt: T0 + 3_600 }));
     expect(again.status).toBe(200);
-    expect(again.body).toEqual(first.body);
-    expect(again.body.verdict.issuedAt).toBe(String(T0));
+    expect(again.body.verdict).toEqual({ ...first.body.verdict, issuedAt: String(T0 + 3_600) }); // the stored outcome, never re-judged
+    expect(again.body.checks).toEqual(first.body.checks);
     expect(judge.calls).toBe(1);
-    expect(h.logs.at(-1)?.fields).toMatchObject({ code: "REPEATED" });
+    expect(h.logs.at(-1)?.fields).toMatchObject({ code: "REPEATED", outcome: 1 });
     const other = await h.post("/evaluate", body({ deliverable: BAD, deliverySignature: SIG_BAD, issuedAt: T0 + 3_600 }));
     expect(other.status).toBe(422);
     expect(other.body.error).toBe("ALREADY_DECIDED");
     expect(other.body).not.toHaveProperty("signature");
+  });
+
+  it("a late evaluator joins its peers' quorum: a repeat within the skew is re-signed, one outside it is still CLOCK_SKEW", async () => {
+    const h = setup("evaluator");
+    await h.post("/evaluate", body());
+    h.advance(400);
+    expect((await h.post("/evaluate", body())).body.error).toBe("CLOCK_SKEW");
+    expect((await h.post("/evaluate", body({ issuedAt: T0 + 400 }))).body.verdict).toMatchObject({ outcome: 1, issuedAt: String(T0 + 400) });
   });
 
   it("keeps its decisions across a restart (the same data file)", async () => {

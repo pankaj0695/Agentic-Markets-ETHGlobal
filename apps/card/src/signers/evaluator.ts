@@ -4,8 +4,9 @@
  * checks the spec against the receivable's commitment on chain and the signature against the receivable's seller,
  * refuses an empty deliverable, evaluates the deliverable itself (deterministic checks, then its own judge when
  * `ANTHROPIC_API_KEY` is set) and signs `Verdict` (outcome 1 Pass / 2 Fail, reason 1 when failed). It decides once
- * per receivable: the same question gets the same signed answer back, another deliverable `ALREADY_DECIDED`. The
- * first accepted request's `issuedAt` is signed (within 300 s of its own clock), so every evaluator signs one struct.
+ * per receivable and keeps the outcome: an identical request gets that outcome re-signed for its own `issuedAt`
+ * (within 300 s of the evaluator's clock), so a late evaluator can still join its peers on one struct; another
+ * deliverable is `ALREADY_DECIDED`.
  */
 import { cardTypedData, verdictsDomain } from "@casheth/shared";
 import type express from "express";
@@ -15,7 +16,7 @@ import type { JudgePort } from "../evaluate.js";
 import type { ReceivableReader } from "./chain.js";
 import type { DecisionStore } from "./decisions.js";
 import { Refusal, Unavailable, createSignerApp, hex32, issuedAtOf, parseBody, signCard, unixNow, unixSeconds, wrap, type SignerLog } from "./http.js";
-import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, decideOnce, deliverableHash, evaluateOwn, outcomeOf, type JudgedAnswer } from "./judging.js";
+import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, decideOnce, decisionKey, deliverableHash, evaluateOwn, outcomeOf, type JudgedAnswer } from "./judging.js";
 import type { CardStack } from "./stack.js";
 
 export type JudgeSignerDeps = {
@@ -67,21 +68,31 @@ export function createEvaluatorApp(d: JudgeSignerDeps): express.Express {
             await checkDelivery(d.stack, receivableId, b.deliverable, b.deliverySignature, seller);
             const delivered = deliverableHash(b.deliverable);
             const at = unixNow(now);
-            return decideOnce(d.decisions, `verdict:${receivableId}`, JSON.stringify({ specHash, deliverableHash: delivered }), at, async () => {
-              const issuedAt = issuedAtOf(b.issuedAt, at);
-              const evaluation = await evaluateOwn(b.spec, b.deliverable, d.judge);
-              const outcome = outcomeOf(evaluation);
-              const td = cardTypedData("Verdict", verdictsDomain(d.stack.verdictRegistry, d.stack.chainId), {
-                id: receivableId,
-                specHash,
-                deliverableHash: delivered,
-                outcome,
-                reason: outcome === 2 ? 1 : 0,
-                issuedAt: BigInt(issuedAt),
-              });
+            const domain = verdictsDomain(d.stack.verdictRegistry, d.stack.chainId);
+            const sign = async (outcome: number, issuedAt: number, extra: Record<string, unknown>) => {
+              const td = cardTypedData("Verdict", domain, { id: receivableId, specHash, deliverableHash: delivered, outcome, reason: outcome === 2 ? 1 : 0, issuedAt: BigInt(issuedAt) });
               const signed = await signCard(d.account, td);
-              return { outcome, body: { verdict: signed.typedData.message, ...signed, checks: evaluation.checks, ...(evaluation.judge ? { judge: evaluation.judge } : {}) } };
-            });
+              return { outcome, body: { verdict: signed.typedData.message, ...signed, ...extra } };
+            };
+            return decideOnce(
+              d.decisions,
+              decisionKey(domain, `verdict:${receivableId}`),
+              JSON.stringify({ specHash, deliverableHash: delivered }),
+              at,
+              async () => {
+                const issuedAt = issuedAtOf(b.issuedAt, at);
+                const evaluation = await evaluateOwn(b.spec, b.deliverable, d.judge);
+                return sign(outcomeOf(evaluation), issuedAt, { checks: evaluation.checks, ...(evaluation.judge ? { judge: evaluation.judge } : {}) });
+              },
+              // The decision is the outcome: an identical request gets it re-signed for its own issuedAt, never re-judged.
+              async (stored) => {
+                const issuedAt = issuedAtOf(b.issuedAt, at);
+                const prev = stored.body.verdict as { issuedAt?: string } | undefined;
+                if (prev?.issuedAt === String(issuedAt)) return stored;
+                const { verdict: _v, signature: _s, signer: _r, typedData: _t, ...extra } = stored.body;
+                return sign(stored.outcome, issuedAt, extra);
+              },
+            );
           });
           res.json(answer.body);
         }),

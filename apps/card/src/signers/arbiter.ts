@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { VerdictReader } from "./chain.js";
 import { decisionLog, type JudgeSignerDeps } from "./evaluator.js";
 import { Refusal, Unavailable, createSignerApp, hex32, parseBody, signCard, unixNow, wrap } from "./http.js";
-import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, decideOnce, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
+import { DeliverableSchema, DeliverySignatureSchema, SpecSchema, checkDelivery, checkSpec, decideOnce, decisionKey, deliverableHash, evaluateOwn, outcomeOf } from "./judging.js";
 
 export type ArbiterDeps = JudgeSignerDeps & { verdicts: VerdictReader };
 
@@ -45,7 +45,7 @@ export function createArbiterApp(d: ArbiterDeps): express.Express {
             if (verdict.deliverableHash.toLowerCase() !== deliverableHash(b.deliverable)) {
               throw new Refusal("DELIVERABLE_MISMATCH", "the deliverable is not the one the verdict was given on");
             }
-            const key = `ruling:${receivableId}:${verdict.disputedAt}`;
+            const key = decisionKey(verdictsDomain(d.stack.verdictRegistry, d.stack.chainId), `ruling:${receivableId}:${verdict.disputedAt}`);
             return decideOnce(d.decisions, key, JSON.stringify({ specHash, deliverableHash: deliverableHash(b.deliverable) }), unixNow(now), async () => {
               const evaluation = await evaluateOwn(b.spec, b.deliverable, d.judge);
               const outcome = outcomeOf(evaluation);

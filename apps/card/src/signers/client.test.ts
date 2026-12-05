@@ -148,14 +148,17 @@ describe("collect", () => {
   });
 
   it("never mixes signatures over different digests, even when the agree key is narrower than the struct", async () => {
-    const urls = [await evaluator(keys[0]!), await evaluator(keys[1]!)];
-    const other = { ...body, issuedAt: T0 - 1 };
-    // the two signers are asked different issuedAt values through two calls: one group per digest
-    const a = await collect<Verdict>(ep([urls[0]!]), "/evaluate", body, 1, (v) => String(v.outcome), O);
-    const b = await collect<Verdict>(ep([urls[1]!]), "/evaluate", other, 1, (v) => String(v.outcome), O);
-    expect(a.struct.issuedAt).not.toBe(b.struct.issuedAt);
+    const shifted = express();
+    shifted.post("/evaluate", async (_req, res) => {
+      // a member that signs the same outcome for another issuedAt
+      const td = cardTypedData("Verdict", verdictsDomain(VERDICTS), { id: ID, specHash: jobCommitment(spec), deliverableHash: keccak256(toHex(GOOD)), outcome: 1, reason: 0, issuedAt: BigInt(T0 - 1) });
+      const a = privateKeyToAccount(keys[1]!);
+      res.json({ signature: await a.signTypedData(td as Parameters<typeof a.signTypedData>[0]), signer: a.address, typedData: cardTypedDataToJson(td) });
+    });
+    const urls = [await evaluator(keys[0]!), await listen(shifted)];
     const err = (await collect(ep(urls), "/evaluate", body, 2, (v: Verdict) => String(v.outcome), O).catch((e: unknown) => e)) as QuorumError;
-    expect(err).toBeInstanceOf(QuorumError); // the second evaluator answers its stored (other) issuedAt
+    expect(err).toBeInstanceOf(QuorumError);
+    expect(err.agreeing).toBe(1);
   });
 
   it("bounds what a signer can send: an oversized answer and an odd refusal code do not count as given", async () => {
