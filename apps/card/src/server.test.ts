@@ -43,11 +43,12 @@ function setup() {
   const reserve = new ReserveLedger(undefined, { reserveUsdc: 50_000_000n, stakes: { [seller]: 3_000_000n } }, { now: () => T0 });
   let seq = 0;
   const worker = new FakeWorker();
+  const credit = new FakeCredit();
   const service = new JobService({
     config,
     store,
     stripe,
-    credit: new FakeCredit(),
+    credit,
     reserve,
     worker,
     payout: new FakePayout(),
@@ -55,7 +56,7 @@ function setup() {
     randomBytes: (n) => Buffer.alloc(n, ++seq),
   });
   const app = createCardApp({ service, stripe, config, log: () => {} });
-  return { app, service, stripe, worker, config };
+  return { app, service, stripe, worker, config, credit };
 }
 type H = ReturnType<typeof setup>;
 
@@ -77,6 +78,7 @@ async function financed(h: H) {
   const c = await create(h);
   const event = h.stripe.placeHold(c.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp_1" });
   expect((await webhook(h, event)).status).toBe(200);
+  await h.service.idle(); // financing runs after the webhook answered
   return { ...c, event };
 }
 
@@ -230,6 +232,25 @@ describe("POST /webhooks/stripe", () => {
     expect(h.worker.started).toHaveLength(1);
   });
 
+  it("answers the hold event once the job is stored as held, before financing finishes", async () => {
+    const h = setup();
+    const c = await create(h);
+    const event = h.stripe.placeHold(c.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp_1" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const real = h.credit.finance.bind(h.credit);
+    h.credit.finance = async (i) => {
+      await gate;
+      return real(i);
+    };
+    const res = await webhook(h, event);
+    expect(res.status).toBe(200);
+    expect(h.service.view(c.jobId).state).toBe("held");
+    release();
+    await h.service.idle();
+    expect(h.service.view(c.jobId).state).toBe("financed");
+  });
+
   it("answers 200 { received: true }", async () => {
     const h = setup();
     const res = await webhook(h, { id: "evt_x", type: "ignored" });
@@ -268,6 +289,7 @@ describe("POST /webhooks/stripe", () => {
     expect(first.body).toEqual({ error: "INTERNAL" });
     expect(h.service.view(c.jobId).state).toBe("requested");
     expect((await webhook(h, event)).status).toBe(200);
+    await h.service.idle();
     expect(h.service.view(c.jobId).state).toBe("financed");
   });
 });
@@ -296,6 +318,7 @@ describe("webhook handler JobError", () => {
     expect(first.status).toBe(500);
     expect(first.body).toEqual({ error: "INTERNAL" });
     expect((await webhook(h, event)).status).toBe(200);
+    await h.service.idle();
     expect(h.service.view(c.jobId).state).toBe("financed");
   });
 });

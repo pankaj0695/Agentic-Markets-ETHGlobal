@@ -130,6 +130,8 @@ export class JobService {
   private readonly bootedAt: number;
   /** Jobs whose worker this process started: at most once per process. */
   private readonly startedHere = new Set<string>();
+  /** Work started outside a request, such as financing a job after its webhook answered: `idle` waits for it. */
+  private readonly background = new Set<Promise<void>>();
 
   constructor(private readonly d: JobServiceDeps) {
     this.bootedAt = d.now();
@@ -184,7 +186,11 @@ export class JobService {
     return { jobId: id, token, checkoutUrl: checkout.url };
   }
 
-  /** Handles a verified webhook event once: the event is marked seen only after its handling succeeded. */
+  /**
+   * Handles a verified webhook event once: the event is marked seen only after its handling succeeded. A confirmed hold
+   * is stored as `held` and financed afterwards on the job's queue (`financeLater`), so the webhook answers without
+   * waiting for the chain.
+   */
   async onCardEvent(event: CardEvent): Promise<void> {
     if (event.type === "ignored") return;
     await this.serial(`event:${event.id}`, async () => {
@@ -192,7 +198,11 @@ export class JobService {
       await this.handle(event);
       this.d.store.markEvent(event.id);
     });
-    if (event.type === "hold_placed" && event.jobId) await this.startWorker(event.jobId);
+  }
+
+  /** Resolves once no background work (financing after a webhook, and the worker start that follows) is pending. */
+  async idle(): Promise<void> {
+    while (this.background.size > 0) await Promise.allSettled([...this.background]);
   }
 
   /** The agent's delivery: stored, evaluated, then passed or failed (an evaluator error propagates; sweep retries). */
@@ -341,7 +351,23 @@ export class JobService {
       deadline,
       acceptBy: Number(window.acceptBy),
     });
-    return this.finance(job);
+    this.financeLater(job.id);
+  }
+
+  /**
+   * Queues the financing of a `held` job behind the work already on its queue (the webhook handling that stored it),
+   * then starts its worker. Not awaited by the webhook. A crash before it runs leaves the job `held`, and the sweep
+   * finances it.
+   */
+  private financeLater(jobId: string): void {
+    const work = this.serial(jobId, async () => {
+      const job = this.d.store.get(jobId);
+      if (job?.state === "held" && this.d.now() <= job.deadline!) await this.retryFinance(job);
+    }).then(() => this.startWorker(jobId));
+    const tracked: Promise<void> = work
+      .catch((err: unknown) => this.d.log?.("card job: financing after the webhook failed; the sweep retries", { jobId, error: errorMessage(err) }))
+      .finally(() => this.background.delete(tracked));
+    this.background.add(tracked);
   }
 
   /** Frees the customer's funds first: if the cancel fails the job stays requested and the redelivered event retries. */

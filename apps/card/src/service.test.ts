@@ -104,6 +104,7 @@ async function hire(
   });
   if (event.type !== "hold_placed") throw new Error("expected a hold_placed event");
   await h.service.onCardEvent(event);
+  await h.service.idle(); // financing runs after the webhook, on the job's queue
   return { ...created, event, pi: event.paymentIntentId };
 }
 
@@ -227,6 +228,42 @@ describe("hold_placed", () => {
     expect(j.financeTx).toBe(r.txHash);
     expect(h.worker.started.map((s) => [s.id, s.state, s.receivableId])).toEqual([[jobId, "financed", r.receivableId]]);
     expect(h.stripe.holds.get(pi)!.status).toBe("requires_capture");
+  });
+
+  it("the webhook returns once the job is stored as held; financing then runs on the job's queue and starts the worker", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const placed = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const realFinance = h.credit.finance.bind(h.credit);
+    const finance = vi.spyOn(h.credit, "finance").mockImplementationOnce(async (i) => {
+      await gate;
+      return realFinance(i);
+    });
+    await h.service.onCardEvent(placed);
+    expect(job(h, created.jobId).state).toBe("held");
+    expect(h.store.seenEvent(placed.id)).toBe(true);
+    await vi.waitFor(() => expect(finance).toHaveBeenCalledTimes(1));
+    expect(job(h, created.jobId)).toMatchObject({ state: "held", financeUnconfirmed: true });
+    release();
+    await h.service.idle();
+    expect(job(h, created.jobId).state).toBe("financed");
+    expect(events(h, created.jobId)).toEqual(["created", "holdConfirmed", "financed"]);
+    expect(h.worker.started.map((j) => j.id)).toEqual([created.jobId]);
+  });
+
+  it("a crash after the webhook stored the job held (before financing) is recovered by the sweep", async () => {
+    const h = setup();
+    const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
+    const placed = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
+    vi.spyOn(h.credit, "finance").mockImplementationOnce(() => new Promise<never>(() => {})); // the process dies
+    await h.service.onCardEvent(placed);
+    expect(job(h, created.jobId).state).toBe("held");
+    const after = h.restart();
+    await after.sweep();
+    expect(job(h, created.jobId).state).toBe("financed");
+    expect(h.worker.started.map((j) => j.id)).toEqual([created.jobId]);
   });
 
   it("ignores an unknown job and a job that is no longer requested", async () => {
@@ -744,6 +781,7 @@ describe("onCardEvent", () => {
     const getHold = vi.spyOn(h.stripe, "getHold");
     await Promise.all([h.service.onCardEvent(event), h.service.onCardEvent(event)]);
     await h.service.onCardEvent(event);
+    await h.service.idle();
     expect(getHold).toHaveBeenCalledTimes(1);
     expect(h.credit.calls.filter((c) => c.method === "finance")).toHaveLength(1);
     expect(h.store.seenEvent(event.id)).toBe(true);
@@ -758,6 +796,7 @@ describe("onCardEvent", () => {
     expect(h.store.seenEvent(event.id)).toBe(false);
     expect(job(h, created.jobId).state).toBe("requested");
     await h.service.onCardEvent(event);
+    await h.service.idle();
     expect(h.store.seenEvent(event.id)).toBe(true);
     expect(job(h, created.jobId).state).toBe("financed");
   });
@@ -1070,13 +1109,14 @@ describe("hold lost, sweep and view", () => {
     const second = h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: placed.paymentIntentId, jobId: created.jobId });
     release();
     await Promise.all([first, second]);
+    await h.service.idle();
     expect(events(h, created.jobId)).toEqual(["created", "holdConfirmed", "financed", "holdLost", "released", "covered"]);
     expect(job(h, created.jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST", fundedUsdc: "8000000", cover: { owedUsdc: "8000000" } });
     expect(h.worker.started).toEqual([]);
     expect(job(h, created.jobId).workerStartedAt).toBeUndefined();
   });
 
-  it("a hold_canceled that arrives while the hold is being read is applied once the hold_placed handling finishes", async () => {
+  it("a hold_canceled that arrives while the hold is being read is applied before financing: released, no loan taken", async () => {
     const h = setup();
     const created = await h.service.createJob({ agentId: "research-bot", brief: BRIEF, maxTipCents: 600 });
     const placed = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp" });
@@ -1095,7 +1135,11 @@ describe("hold lost, sweep and view", () => {
     const second = h.service.onCardEvent({ id: "evt_lost", type: "hold_canceled", paymentIntentId: placed.paymentIntentId, jobId: created.jobId });
     release();
     await Promise.all([first, second]);
-    expect(job(h, created.jobId)).toMatchObject({ state: "covered", failure: "HOLD_LOST" });
+    await h.service.idle();
+    expect(job(h, created.jobId)).toMatchObject({ state: "released", failure: "HOLD_LOST" });
+    expect(events(h, created.jobId)).toEqual(["created", "holdConfirmed", "holdLost", "released"]);
+    expect(h.credit.calls).toEqual([]);
+    expect(h.worker.started).toEqual([]);
   });
 
   it("hold_canceled is ignored for a job that is not holding funds, or for another payment intent", async () => {
