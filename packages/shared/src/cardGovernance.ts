@@ -1,0 +1,247 @@
+/**
+ * Governance of the card stack (`contracts/src/card/Council.sol` and OZ `TimelockController`): every owner change is
+ * a timelock operation, scheduled and later executed through the Council, an M-of-N executor whose members sign an
+ * EIP-712 `Call(address target,uint256 value,bytes32 dataHash,uint256 nonce,uint64 deadline)` under the domain
+ * `CardCouncil` / `1` (verifying contract the Council). Calls run in nonce order, each once. These are the pure
+ * builders `scripts/card-governance.ts` uses; nothing here reads or sends anything.
+ *
+ * A proposal carries two Council calls to the timelock: `schedule` at the Council's next nonce, and `execute` at the
+ * one after (to send once the timelock's delay has passed). Members sign both at once.
+ */
+import {
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAddress,
+  hashTypedData,
+  isAddress,
+  isHex,
+  keccak256,
+  parseAbiItem,
+  recoverAddress,
+  toHex,
+  type AbiFunction,
+  type Address,
+  type Hex,
+  type LocalAccount,
+} from "viem";
+import { TimelockControllerAbi as TimelockAbi } from "./abis/index.js";
+
+export const COUNCIL_DOMAIN_NAME = "CardCouncil";
+export const CALL_TYPEHASH = keccak256(toHex("Call(address target,uint256 value,bytes32 dataHash,uint256 nonce,uint64 deadline)"));
+const ZERO32: Hex = `0x${"00".repeat(32)}`;
+
+export const COUNCIL_CALL_TYPES = {
+  Call: [
+    { name: "target", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "dataHash", type: "bytes32" },
+    { name: "nonce", type: "uint256" },
+    { name: "deadline", type: "uint64" },
+  ],
+} as const;
+
+export type CouncilCall = { target: Address; value: bigint; data: Hex; nonce: bigint; deadline: number };
+
+/** The typed data members sign for `Council.execute(target, value, data, nonce, deadline, sigs)`. */
+export function councilCallTypedData(council: Address, chainId: number, c: CouncilCall) {
+  return {
+    domain: { name: COUNCIL_DOMAIN_NAME, version: "1", chainId, verifyingContract: getAddress(council) },
+    types: COUNCIL_CALL_TYPES,
+    primaryType: "Call" as const,
+    message: { target: getAddress(c.target), value: c.value, dataHash: keccak256(c.data), nonce: c.nonce, deadline: BigInt(c.deadline) },
+  };
+}
+
+/** `Council.hashCall(...)`: the EIP-712 digest of the call. */
+export function councilCallDigest(council: Address, chainId: number, c: CouncilCall): Hex {
+  return hashTypedData(councilCallTypedData(council, chainId, c));
+}
+
+export type TimelockOp = { target: Address; value: bigint; data: Hex; predecessor: Hex; salt: Hex };
+
+/** `TimelockController.hashOperation(target, value, data, predecessor, salt)`. */
+export function timelockOperationId(op: TimelockOp): Hex {
+  return keccak256(
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bytes" }, { type: "bytes32" }, { type: "bytes32" }], [op.target, op.value, op.data, op.predecessor, op.salt]),
+  );
+}
+
+export function timelockScheduleData(op: TimelockOp & { delay: bigint }): Hex {
+  return encodeFunctionData({ abi: TimelockAbi, functionName: "schedule", args: [op.target, op.value, op.data, op.predecessor, op.salt, op.delay] });
+}
+
+export function timelockExecuteData(op: TimelockOp): Hex {
+  return encodeFunctionData({ abi: TimelockAbi, functionName: "execute", args: [op.target, op.value, op.data, op.predecessor, op.salt] });
+}
+
+/**
+ * One command-line value as its ABI type: unsigned and signed integers (decimal; 48 bits or fewer as numbers, wider
+ * as bigints), `bool` (`true` / `false`), `address` (checksummed), `bytesN` / `bytes` (hex), `string`, and arrays as
+ * JSON (`["0x..", "0x.."]`). Anything malformed throws, naming the type.
+ */
+export function parseArg(type: string, raw: string): unknown {
+  const array = /^(.*)\[\d*\]$/.exec(type);
+  if (array) {
+    let items: unknown;
+    try {
+      items = JSON.parse(raw);
+    } catch {
+      throw new Error(`${type}: not a JSON array: ${raw}`);
+    }
+    if (!Array.isArray(items)) throw new Error(`${type}: not a JSON array: ${raw}`);
+    return items.map((v) => parseArg(array[1]!, typeof v === "string" ? v : JSON.stringify(v)));
+  }
+  const int = /^(u?)int(\d*)$/.exec(type);
+  if (int) {
+    const unsigned = int[1] === "u";
+    const bits = Number(int[2] || 256);
+    if (!(unsigned ? /^\d+$/ : /^-?\d+$/).test(raw)) throw new Error(`${type}: not ${unsigned ? "an unsigned" : "an"} integer: ${raw}`);
+    const n = BigInt(raw);
+    const max = unsigned ? 1n << BigInt(bits) : 1n << BigInt(bits - 1);
+    if (n >= max || (!unsigned && n < -max)) throw new Error(`${type}: out of range: ${raw}`);
+    return bits <= 48 ? Number(n) : n;
+  }
+  if (type === "bool") {
+    if (raw !== "true" && raw !== "false") throw new Error(`bool: must be true or false: ${raw}`);
+    return raw === "true";
+  }
+  if (type === "address") {
+    if (!isAddress(raw, { strict: false })) throw new Error(`address: not an address: ${raw}`);
+    return getAddress(raw);
+  }
+  const bytesN = /^bytes(\d+)$/.exec(type);
+  if (bytesN) {
+    if (!isHex(raw) || raw.length !== 2 + 2 * Number(bytesN[1])) throw new Error(`${type}: not ${bytesN[1]} bytes of hex: ${raw}`);
+    return raw.toLowerCase();
+  }
+  if (type === "bytes") {
+    if (!isHex(raw) || raw.length % 2 !== 0) throw new Error(`bytes: not hex: ${raw}`);
+    return raw.toLowerCase();
+  }
+  if (type === "string") return raw;
+  throw new Error(`unsupported argument type ${type}`);
+}
+
+/** The calldata of `signature` (such as `setFeeBps(uint256)`) with `args` parsed from their text. */
+export function encodeAction(signature: string, args: string[]): Hex {
+  const fn = parseAbiItem(`function ${signature}`) as AbiFunction;
+  if (fn.inputs.length !== args.length) throw new Error(`${signature} takes ${fn.inputs.length} argument${fn.inputs.length === 1 ? "" : "s"}, got ${args.length}`);
+  return encodeFunctionData({ abi: [fn], functionName: fn.name, args: fn.inputs.map((input, i) => parseArg(input.type, args[i]!)) });
+}
+
+export type SignedCall = {
+  target: Address;
+  value: string;
+  data: Hex;
+  nonce: string;
+  deadline: number;
+  digest: Hex;
+  signatures: { signer: Address; signature: Hex }[];
+  /** The Council.execute transaction once sent. */
+  tx?: Hex;
+};
+
+export type Proposal = {
+  version: 1;
+  chainId: number;
+  council: Address;
+  timelock: Address;
+  /** What the timelock will call. */
+  action: { target: Address; signature: string; args: string[]; data: Hex };
+  operation: { id: Hex; predecessor: Hex; salt: Hex; delay: string };
+  /** Council call to `timelock.schedule(...)`. */
+  schedule: SignedCall;
+  /** Council call to `timelock.execute(...)`, at the next nonce, sent once the delay has passed. */
+  execute: SignedCall;
+};
+
+const signedCall = (council: Address, chainId: number, c: CouncilCall): SignedCall => ({
+  target: getAddress(c.target),
+  value: c.value.toString(),
+  data: c.data,
+  nonce: c.nonce.toString(),
+  deadline: c.deadline,
+  digest: councilCallDigest(council, chainId, c),
+  signatures: [],
+});
+
+/** The Council call a signed call describes. */
+export const callOf = (s: SignedCall): CouncilCall => ({ target: s.target, value: BigInt(s.value), data: s.data, nonce: BigInt(s.nonce), deadline: s.deadline });
+
+/**
+ * A proposal: the action, its timelock operation (no predecessor, `salt`, `delay`), and the two Council calls. The
+ * schedule call expires `ttlSec` after `now`; the execute call `delay + 2 x ttlSec` after it.
+ */
+export function buildProposal(o: {
+  chainId: number;
+  council: Address;
+  timelock: Address;
+  target: Address;
+  signature: string;
+  args: string[];
+  nonce: bigint;
+  delay: bigint;
+  salt: Hex;
+  now: number;
+  ttlSec: number;
+}): Proposal {
+  const target = getAddress(o.target);
+  const data = encodeAction(o.signature, o.args);
+  const op: TimelockOp = { target, value: 0n, data, predecessor: ZERO32, salt: o.salt };
+  const timelock = getAddress(o.timelock);
+  return {
+    version: 1,
+    chainId: o.chainId,
+    council: getAddress(o.council),
+    timelock,
+    action: { target, signature: o.signature, args: [...o.args], data },
+    operation: { id: timelockOperationId(op), predecessor: ZERO32, salt: o.salt, delay: o.delay.toString() },
+    schedule: signedCall(o.council, o.chainId, { target: timelock, value: 0n, data: timelockScheduleData({ ...op, delay: o.delay }), nonce: o.nonce, deadline: o.now + o.ttlSec }),
+    execute: signedCall(o.council, o.chainId, { target: timelock, value: 0n, data: timelockExecuteData(op), nonce: o.nonce + 1n, deadline: o.now + Number(o.delay) + 2 * o.ttlSec }),
+  };
+}
+
+/** Checks a proposal read back from a file: both digests must be the ones its calls produce. */
+export function proposalFromJson(json: unknown): Proposal {
+  const p = json as Proposal;
+  if (!p || p.version !== 1 || !p.schedule || !p.execute) throw new Error("not a card governance proposal (version 1)");
+  for (const stage of ["schedule", "execute"] as const) {
+    if (councilCallDigest(p.council, p.chainId, callOf(p[stage])) !== p[stage].digest) throw new Error(`the ${stage} call's digest does not match its fields: the file was changed`);
+  }
+  return p;
+}
+
+/** Adds `account`'s signature over both calls (a member that signed already is replaced, never doubled). */
+export async function signProposal(p: Proposal, account: LocalAccount): Promise<Proposal> {
+  const out = structuredClone(p);
+  for (const stage of ["schedule", "execute"] as const) {
+    const call = out[stage];
+    const signature = await account.signTypedData(councilCallTypedData(out.council, out.chainId, callOf(call)));
+    call.signatures = [...call.signatures.filter((s) => s.signer.toLowerCase() !== account.address.toLowerCase()), { signer: account.address, signature }];
+  }
+  return out;
+}
+
+/**
+ * The signatures `Council.execute` takes for `digest`: those that recover to the signer they name and to a member,
+ * one per member, the lowest `threshold` addresses in ascending order (the contract's duplicate check). Fewer than
+ * `threshold` throws, saying how many were valid.
+ */
+export async function quorumSignatures(digest: Hex, sigs: { signer: Address; signature: Hex }[], members: readonly Address[], threshold: number): Promise<{ signers: Address[]; signatures: Hex[] }> {
+  const isMember = new Set(members.map((m) => m.toLowerCase()));
+  const valid = new Map<string, { signer: Address; signature: Hex }>();
+  for (const s of sigs) {
+    let recovered: Address;
+    try {
+      recovered = await recoverAddress({ hash: digest, signature: s.signature });
+    } catch {
+      continue;
+    }
+    const key = recovered.toLowerCase();
+    if (key !== s.signer.toLowerCase() || !isMember.has(key) || valid.has(key)) continue;
+    valid.set(key, { signer: getAddress(recovered), signature: s.signature });
+  }
+  if (valid.size < threshold) throw new Error(`only ${valid.size} of the ${threshold} member signatures needed are valid for ${digest}`);
+  const chosen = [...valid.values()].sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1)).slice(0, threshold);
+  return { signers: chosen.map((c) => c.signer), signatures: chosen.map((c) => c.signature) };
+}

@@ -77,3 +77,21 @@ export type {
   Verdict,
   VoidHold,
 } from "./cardTypedData.js";
+export {
+  CALL_TYPEHASH,
+  COUNCIL_CALL_TYPES,
+  COUNCIL_DOMAIN_NAME,
+  buildProposal,
+  callOf,
+  councilCallDigest,
+  councilCallTypedData,
+  encodeAction,
+  parseArg,
+  proposalFromJson,
+  quorumSignatures,
+  signProposal,
+  timelockExecuteData,
+  timelockOperationId,
+  timelockScheduleData,
+} from "./cardGovernance.js";
+export type { CouncilCall, Proposal, SignedCall, TimelockOp } from "./cardGovernance.js";

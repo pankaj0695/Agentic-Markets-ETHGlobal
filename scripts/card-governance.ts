@@ -1,0 +1,233 @@
+/**
+ * `pnpm card:gov`: owner changes of the card stack go through the Council and the Timelock. This CLI builds, signs
+ * and sends them; the pure builders live in `packages/shared/src/cardGovernance.ts` (unit-tested, no network).
+ *
+ *   pnpm card:gov propose <target> <signature> <args...> [--out FILE] [--salt HEX] [--nonce N] [--delay S] [--ttl S]
+ *       <target>: an address or a name in the stack record (holdAttestor, settlementVault, stakeVaultV2, ...).
+ *       Prints the timelock `schedule` call wrapped in a Council `Call` (nonce, deadline), its EIP-712 digest, and the
+ *       later `execute` call (the next nonce); writes both to FILE (default card-gov-<nonce>.json).
+ *   pnpm card:gov sign <file> --key-env NAME     adds one member's signature over both calls (the key is read from
+ *                                                the environment variable NAME and never printed)
+ *   pnpm card:gov send <file> --key-env NAME     checks the quorum locally, sends Council.execute(schedule); NAME is
+ *                                                the submitting account (anyone; it pays the gas)
+ *   pnpm card:gov execute <file> --key-env NAME  once the timelock's delay has passed, the same for its execute call
+ *   pnpm card:gov status                         members, threshold, nonce, timelock delay, pending operations
+ *
+ * Common: --stack FILE (default deployments/testnet/card-stack.json), --env-file FILE (extra env file to load),
+ * --gas N (send/execute; default 3,000,000: Hedera's estimate is unreliable). Reads go to HEDERA_JSON_RPC_URL and,
+ * for pending operations, the mirror node.
+ */
+import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { mirrorContractLogs } from "@casheth/aqua";
+import { evmClients } from "@casheth/hedera";
+import {
+  CouncilAbi,
+  TimelockControllerAbi,
+  buildProposal,
+  callOf,
+  hashscan,
+  loadEnv,
+  proposalFromJson,
+  quorumSignatures,
+  signProposal,
+  type Env,
+  type Proposal,
+} from "@casheth/shared";
+import { decodeEventLog, encodeEventTopics, getAddress, isAddress, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const DEFAULT_STACK = "deployments/testnet/card-stack.json";
+const DEFAULT_GAS = 3_000_000n;
+const DEFAULT_TTL = 86_400;
+const OPERATION_STATES = ["Unset", "Waiting", "Ready", "Done"] as const;
+
+type Flags = Record<string, string>;
+
+function parseCommandLine(argv: string[]): { positional: string[]; flags: Flags } {
+  const positional: string[] = [];
+  const flags: Flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith("--")) {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
+      flags[a.slice(2)] = v;
+      i++;
+    } else positional.push(a);
+  }
+  return { positional, flags };
+}
+
+function stackOf(flags: Flags): { chainId: number; addresses: Record<string, Address> } {
+  const raw = JSON.parse(readFileSync(resolve(flags.stack ?? DEFAULT_STACK), "utf8")) as { chainId?: number; addresses?: Record<string, string> };
+  if (!raw.addresses?.council || !raw.addresses.timelock || !raw.chainId) throw new Error(`${flags.stack ?? DEFAULT_STACK} is not a card stack record (chainId, addresses.council, addresses.timelock)`);
+  return { chainId: raw.chainId, addresses: Object.fromEntries(Object.entries(raw.addresses).map(([k, v]) => [k, getAddress(v)])) };
+}
+
+function env(flags: Flags): Env {
+  if (flags["env-file"]) process.loadEnvFile(resolve(flags["env-file"]));
+  return loadEnv();
+}
+
+/** A private key from the named environment variable; the value is never printed. */
+function keyFrom(flags: Flags): Hex {
+  const name = flags["key-env"];
+  if (!name) throw new Error("--key-env NAME is required (the environment variable that holds the key)");
+  const raw = process.env[name]?.trim();
+  if (!raw) throw new Error(`the environment variable ${name} is not set`);
+  const key = (raw.startsWith("0x") ? raw : `0x${raw}`) as Hex;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error(`the environment variable ${name} does not hold a 32-byte hex key`);
+  return key;
+}
+
+const readProposal = (file: string): Proposal => proposalFromJson(JSON.parse(readFileSync(resolve(file), "utf8")));
+const writeProposal = (file: string, p: Proposal) => writeFileSync(resolve(file), `${JSON.stringify(p, null, 2)}\n`);
+
+async function councilState(e: Env, council: Address) {
+  const pc = evmClients(e).public;
+  const read = <T,>(functionName: string) => pc.readContract({ address: council, abi: CouncilAbi, functionName } as never) as Promise<T>;
+  const [members, threshold, nonce] = await Promise.all([read<Address[]>("members"), read<number>("threshold"), read<bigint>("nonce")]);
+  return { members, threshold: Number(threshold), nonce };
+}
+
+async function propose(positional: string[], flags: Flags): Promise<void> {
+  const [targetName, signature, ...args] = positional;
+  if (!targetName || !signature) throw new Error("usage: propose <target> <signature> <args...>");
+  const stack = stackOf(flags);
+  const target = isAddress(targetName, { strict: false }) ? getAddress(targetName) : stack.addresses[targetName];
+  if (!target) throw new Error(`unknown target ${targetName}: give an address or one of ${Object.keys(stack.addresses).join(", ")}`);
+  const e = env(flags);
+  const pc = evmClients(e).public;
+  const nonce = flags.nonce !== undefined ? BigInt(flags.nonce) : (await councilState(e, stack.addresses.council!)).nonce;
+  const delay = flags.delay !== undefined ? BigInt(flags.delay) : await pc.readContract({ address: stack.addresses.timelock!, abi: TimelockControllerAbi, functionName: "getMinDelay" });
+  const salt = (flags.salt ?? `0x${randomBytes(32).toString("hex")}`) as Hex;
+  const p = buildProposal({
+    chainId: stack.chainId,
+    council: stack.addresses.council!,
+    timelock: stack.addresses.timelock!,
+    target,
+    signature,
+    args,
+    nonce,
+    delay,
+    salt,
+    now: Math.floor(Date.now() / 1000),
+    ttlSec: flags.ttl !== undefined ? Number(flags.ttl) : DEFAULT_TTL,
+  });
+  const file = flags.out ?? `card-gov-${nonce}.json`;
+  writeProposal(file, p);
+  console.log(`action      ${target}.${signature}(${args.join(", ")})`);
+  console.log(`operation   ${p.operation.id} (delay ${p.operation.delay} s, salt ${p.operation.salt})`);
+  console.log(`schedule    Council nonce ${p.schedule.nonce}, deadline ${p.schedule.deadline}, digest ${p.schedule.digest}`);
+  console.log(`execute     Council nonce ${p.execute.nonce}, deadline ${p.execute.deadline}, digest ${p.execute.digest}`);
+  console.log(`written to  ${file}; members sign it with: pnpm card:gov sign ${file} --key-env <NAME>`);
+}
+
+async function sign(positional: string[], flags: Flags): Promise<void> {
+  const file = positional[0];
+  if (!file) throw new Error("usage: sign <file> --key-env NAME");
+  if (flags["env-file"]) process.loadEnvFile(resolve(flags["env-file"]));
+  try {
+    loadEnv(); // loads .env and .env.accounts into process.env; a validation failure does not matter here
+  } catch {
+    // only the key variable is needed
+  }
+  const account = privateKeyToAccount(keyFrom(flags));
+  const signed = await signProposal(readProposal(file), account);
+  writeProposal(file, signed);
+  console.log(`${account.address} signed both calls of ${file} (schedule: ${signed.schedule.signatures.length} signatures, execute: ${signed.execute.signatures.length})`);
+}
+
+async function send(positional: string[], flags: Flags, stage: "schedule" | "execute"): Promise<void> {
+  const file = positional[0];
+  if (!file) throw new Error(`usage: ${stage === "schedule" ? "send" : "execute"} <file> --key-env NAME`);
+  const p = readProposal(file);
+  const e = env(flags);
+  const key = keyFrom(flags);
+  const { public: pc, wallet } = evmClients(e, key);
+  const chainId = await pc.getChainId();
+  if (chainId !== p.chainId) throw new Error(`the proposal is for chain ${p.chainId}, the RPC serves ${chainId}`);
+  const call = p[stage];
+  if (call.tx) throw new Error(`the ${stage} call was already sent: ${call.tx}`);
+  const { members, threshold, nonce } = await councilState(e, p.council);
+  if (BigInt(call.nonce) !== nonce) throw new Error(`the ${stage} call carries Council nonce ${call.nonce}, the Council is at ${nonce}: another call ran in between, propose again`);
+  if (Math.floor(Date.now() / 1000) > call.deadline) throw new Error(`the ${stage} call expired at ${call.deadline}: propose again`);
+  if (stage === "execute") {
+    const state = Number(await pc.readContract({ address: p.timelock, abi: TimelockControllerAbi, functionName: "getOperationState", args: [p.operation.id] }));
+    if (state !== 2) throw new Error(`timelock operation ${p.operation.id} is ${OPERATION_STATES[state] ?? state}, not Ready${state === 1 ? " (its delay has not passed)" : ""}`);
+  }
+  const q = await quorumSignatures(call.digest, call.signatures, members, threshold);
+  const c = callOf(call);
+  const args = [c.target, c.value, c.data, c.nonce, BigInt(c.deadline), q.signatures] as const;
+  const gas = flags.gas !== undefined ? BigInt(flags.gas) : DEFAULT_GAS;
+  await pc.simulateContract({ account: wallet!.account!, address: p.council, abi: CouncilAbi, functionName: "execute", args, gas });
+  const hash = await wallet!.writeContract({ account: wallet!.account!, chain: wallet!.chain, address: p.council, abi: CouncilAbi, functionName: "execute", args, gas });
+  call.tx = hash;
+  writeProposal(file, p);
+  const receipt = await pc.waitForTransactionReceipt({ hash });
+  console.log(`Council.execute (${stage}) ${receipt.status}: ${hashscan.tx(hash)} (signers ${q.signers.join(", ")})`);
+  if (receipt.status !== "success") process.exitCode = 1;
+  else if (stage === "schedule") console.log(`after ${p.operation.delay} s: pnpm card:gov execute ${file} --key-env <NAME>`);
+}
+
+async function status(flags: Flags): Promise<void> {
+  const stack = stackOf(flags);
+  const e = env(flags);
+  const pc = evmClients(e).public;
+  const council = stack.addresses.council!;
+  const timelock = stack.addresses.timelock!;
+  const { members, threshold, nonce } = await councilState(e, council);
+  const delay = await pc.readContract({ address: timelock, abi: TimelockControllerAbi, functionName: "getMinDelay" });
+  console.log(`council   ${council}: ${threshold} of ${members.length} (${members.join(", ")}), next nonce ${nonce}`);
+  console.log(`timelock  ${timelock}: delay ${delay} s`);
+  const topic = encodeEventTopics({ abi: TimelockControllerAbi, eventName: "CallScheduled" })[0]!.toLowerCase();
+  const mirrorGet = async <T,>(path: string): Promise<T> => {
+    const base = e.HEDERA_MIRROR_NODE_URL.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
+    const res = await fetch(path.startsWith("http") ? path : `${base}${path.startsWith("/api/v1") ? "" : "/api/v1"}${path}`, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`mirror node ${res.status}`);
+    return (await res.json()) as T;
+  };
+  const { logs } = await mirrorContractLogs(mirrorGet, timelock, { keep: (l) => l.topics[0]?.toLowerCase() === topic });
+  const ids = new Map<Hex, { target: Address; data: Hex }>();
+  for (const log of logs) {
+    const { args } = decodeEventLog({ abi: TimelockControllerAbi, eventName: "CallScheduled", data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+    ids.set(args.id, { target: args.target, data: args.data });
+  }
+  let pending = 0;
+  for (const [id, op] of ids) {
+    const state = Number(await pc.readContract({ address: timelock, abi: TimelockControllerAbi, functionName: "getOperationState", args: [id] }));
+    if (state !== 1 && state !== 2) continue;
+    pending++;
+    const readyAt = await pc.readContract({ address: timelock, abi: TimelockControllerAbi, functionName: "getTimestamp", args: [id] });
+    console.log(`pending   ${id} ${OPERATION_STATES[state]} (ready at ${readyAt}): ${op.target} ${op.data.slice(0, 10)}`);
+  }
+  if (pending === 0) console.log("pending   none");
+}
+
+async function main(): Promise<void> {
+  const [command, ...rest] = process.argv.slice(2);
+  const { positional, flags } = parseCommandLine(rest);
+  switch (command) {
+    case "propose":
+      return propose(positional, flags);
+    case "sign":
+      return sign(positional, flags);
+    case "send":
+      return send(positional, flags, "schedule");
+    case "execute":
+      return send(positional, flags, "execute");
+    case "status":
+      return status(flags);
+    default:
+      throw new Error("usage: pnpm card:gov <propose|sign|send|execute|status> ... (see the header of scripts/card-governance.ts)");
+  }
+}
+
+main().catch((err: unknown) => {
+  // The message only: a viem error's details can carry the RPC URL.
+  const shortMessage = (err as { shortMessage?: string }).shortMessage;
+  console.error(`card:gov: ${shortMessage ?? (err instanceof Error ? err.message : String(err))}`);
+  process.exit(1);
+});
