@@ -61,7 +61,8 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
 
 const issueCount = (r: ReservesReport) => r.mismatches.length + r.capturedThenFailed.length + r.coveredThenCaptured.length + r.errors.length;
 
-type View = { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; report: ReservesReport };
+/** `nowSec` is when the report was read, for "written 3 h ago". */
+type View = { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; report: ReservesReport; nowSec: number };
 
 export function ReservesView({ deps = defaultDeps }: { deps?: ReservesDeps }) {
   const [view, setView] = useState<View>({ kind: "loading" });
@@ -72,15 +73,15 @@ export function ReservesView({ deps = defaultDeps }: { deps?: ReservesDeps }) {
     let live = true;
     deps
       .getReserves()
-      .then((report) => live && setView(report ? { kind: "ok", report } : { kind: "none" }))
+      .then((report) => live && setView(report ? { kind: "ok", report, nowSec: Math.floor((deps.now ? deps.now() : Date.now()) / 1000) } : { kind: "none" }))
       .catch(() => live && setView({ kind: "error" }));
     return () => {
       live = false;
     };
   }, [deps, attempt]);
 
-  const nowSec = Math.floor((deps.now ? deps.now() : Date.now()) / 1000);
   const r = view.kind === "ok" ? view.report : undefined;
+  const nowSec = view.kind === "ok" ? view.nowSec : 0;
 
   return (
     <HireChrome wide>
