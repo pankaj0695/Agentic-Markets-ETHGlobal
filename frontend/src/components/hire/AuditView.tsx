@@ -68,6 +68,8 @@ const FAILURES: Record<string, string> = {
 };
 
 /** What each contract of the stack enforces, in the order they are listed. */
+const VERDICT_KEYS = new Set(["verdictRegistry", "evaluators", "arbiters"]);
+
 const CONTRACTS: { key: string; label: string; does: string }[] = [
   { key: "holdAttestor", label: "Hold attestor", does: "Accepts a card hold only when a quorum of attestors signed it and the customer limits allow it." },
   { key: "verdictRegistry", label: "Verdict registry", does: "Records one evaluator-quorum verdict per job, keeps its dispute window and takes disputes and the arbiters' rulings." },
@@ -190,8 +192,9 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
         <section className={styles.panel} aria-label="Contracts">
           <h2 className={styles.panelTitle}>Contracts</h2>
           <p className={styles.muted}>The contracts that enforce these checks on Hedera testnet. Each address opens on HashScan.</p>
+          {stack.verdictsRequired === false && <p className={styles.muted}>This deployment is financing-only: the customer accepts or rejects the work; no third party judges it.</p>}
           <ul className={styles.contracts}>
-            {CONTRACTS.filter((c) => typeof stack[c.key] === "string").map((c) => (
+            {CONTRACTS.filter((c) => typeof stack[c.key] === "string" && !(stack.verdictsRequired === false && VERDICT_KEYS.has(c.key))).map((c) => (
               <li key={c.key}>
                 <strong>{c.label}</strong>
                 <br />

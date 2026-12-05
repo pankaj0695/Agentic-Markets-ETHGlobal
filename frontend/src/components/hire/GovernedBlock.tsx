@@ -10,7 +10,7 @@ import type { AuditJob } from "@/lib/hire/api";
 import { dollars, hashscanTx, timeLeft, usdc } from "@/lib/hire/format";
 import styles from "./Hire.module.css";
 
-type GovernedJob = Pick<AuditJob, "state" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover" | "tipSplit" | "txs">;
+type GovernedJob = Pick<AuditJob, "state" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover" | "tipSplit" | "txs" | "rejected" | "failure" | "evaluation">;
 
 /** Unix seconds, ticking once a second until `until` has passed (and not at all without one). */
 export function useNowSec(until?: number): number {
@@ -67,11 +67,15 @@ export function GovernedBlock({ job, viewer = "public" }: { job: GovernedJob; vi
   const left = verdict && finalAt !== undefined ? timeLeft(finalAt, now) : null;
   const covered = job.state === "covered" || !!settlement?.covered;
   const split = settlement?.split;
+  const financingOnly = !verdict && !dispute && !job.evaluation;
+  const rejected = !!job.rejected || job.failure === "CUSTOMER_REJECTED";
   const coverTx = cover?.tx ?? job.txs?.cover;
 
+  const heading = financingOnly ? "How this job was financed and settled" : "Who checked this";
+
   return (
-    <section className={styles.panel} aria-label="Who checked this">
-      <h2 className={styles.panelTitle}>Who checked this</h2>
+    <section className={styles.panel} aria-label={heading}>
+      <h2 className={styles.panelTitle}>{heading}</h2>
       <ol className={styles.govList}>
         {attestation && (
           <li>
@@ -101,9 +105,12 @@ export function GovernedBlock({ job, viewer = "public" }: { job: GovernedJob; vi
             <Tx hash={dispute.txs.expire} label="View expiry transaction" />
           </li>
         )}
+        {financingOnly && rejected && (
+          <li>{viewer === "customer" ? "You rejected this result. Your card was not charged." : "The customer rejected this result. The card was not charged."}</li>
+        )}
         {holdVoided && (
           <li>
-            Card hold voided: nothing was charged.
+            {financingOnly ? "Card hold released: nothing was charged." : "Card hold voided: nothing was charged."}
             <Tx hash={holdVoided.tx} label="View hold void transaction" />
           </li>
         )}
@@ -115,6 +122,7 @@ export function GovernedBlock({ job, viewer = "public" }: { job: GovernedJob; vi
         )}
         {settlement && !settlement.covered && (
           <li>
+            {financingOnly && "Card captured and lenders repaid. "}
             {settledParts(split)}
             {job.tipSplit && job.tipSplit.operator + job.tipSplit.lenders + job.tipSplit.reserve > 0 && (
               <> Tip split: operator {dollars(job.tipSplit.operator)}, lenders {dollars(job.tipSplit.lenders)}, reserve {dollars(job.tipSplit.reserve)}.</>

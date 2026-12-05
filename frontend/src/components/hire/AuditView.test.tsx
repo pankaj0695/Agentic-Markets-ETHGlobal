@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CardApiError } from "@/lib/hire/api";
 import { AuditView, type AuditDeps } from "./AuditView";
-import { auditSettled, stack } from "./governedFixtures";
+import { auditFoRejected, auditFoSettled, auditSettled, stack } from "./governedFixtures";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
@@ -89,5 +89,39 @@ describe("AuditView", () => {
     expect(getAudit).toHaveBeenCalledTimes(3);
     await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
     expect(getAudit).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("AuditView, financing-only mode", () => {
+  it("lists no verdict, evaluator or arbiter contracts when verdicts are off, and says why", async () => {
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => auditFoSettled), getStack: vi.fn(async () => ({ ...stack, verdictsRequired: false })) })} />);
+    const contracts = await screen.findByRole("region", { name: /contracts/i });
+    expect(within(contracts).queryByText(/verdict registry/i)).not.toBeInTheDocument();
+    expect(within(contracts).queryByText("Evaluators")).not.toBeInTheDocument();
+    expect(within(contracts).queryByText("Arbiters")).not.toBeInTheDocument();
+    expect(within(contracts).getAllByRole("listitem")).toHaveLength(6);
+    expect(contracts).toHaveTextContent("This deployment is financing-only: the customer accepts or rejects the work; no third party judges it.");
+  });
+
+  it("keeps every contract when verdictsRequired is true or absent", async () => {
+    render(<AuditView jobId="job_1" deps={deps({ getStack: vi.fn(async () => ({ ...stack, verdictsRequired: true })) })} />);
+    const contracts = await screen.findByRole("region", { name: /contracts/i });
+    expect(within(contracts).getAllByRole("listitem")).toHaveLength(9);
+    expect(contracts).not.toHaveTextContent(/financing-only/i);
+  });
+
+  it("words a rejected job for the public and shows the financing block", async () => {
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => auditFoRejected) })} />);
+    const block = await screen.findByRole("region", { name: /how this job was financed and settled/i });
+    expect(block).toHaveTextContent("The customer rejected this result. The card was not charged.");
+    expect(block).not.toHaveTextContent(/you rejected/i);
+    expect(block).toHaveTextContent(/hold released/i);
+    expect(block).toHaveTextContent(/lenders were covered from the operator's stake/i);
+  });
+
+  it("describes an accepted job's capture and repayment", async () => {
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => auditFoSettled) })} />);
+    const block = await screen.findByRole("region", { name: /how this job was financed and settled/i });
+    expect(block).toHaveTextContent(/card captured and lenders repaid/i);
   });
 });

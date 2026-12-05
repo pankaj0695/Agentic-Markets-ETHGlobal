@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DisputeError, type PublicJob } from "@/lib/hire/api";
+import { DisputeError, RejectError, type PublicJob } from "@/lib/hire/api";
+import * as fixtures from "./governedFixtures";
 import { coveredJob, disputedJob, pendingJob, settledJob } from "./governedFixtures";
 import { JobStatus, type JobStatusDeps } from "./JobStatus";
 
@@ -14,6 +15,7 @@ function deps(job: PublicJob, over: Partial<JobStatusDeps> = {}): JobStatusDeps 
     get: vi.fn(async () => job),
     accept: vi.fn(async () => ({ ...job, state: "accepted" as const })),
     dispute: vi.fn(async () => disputedJob),
+    reject: vi.fn(async () => fixtures.foRejectedJob),
     intervalMs: 3000,
     ...over,
   };
@@ -145,5 +147,78 @@ describe("JobStatus, governed mode", () => {
       await user.click(screen.getByRole("button", { name: /yes, dispute/i }));
       expect(await screen.findByRole("alert")).toHaveTextContent(/dispute window has closed/i);
     });
+  });
+});
+
+describe("JobStatus, financing-only mode", () => {
+  const rejectedAfter = { ...fixtures.foRejectedJob };
+
+  it("shows Accept and Reject, the explanation and the automatic acceptance time, and no Dispute or verdict", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob)} />);
+    expect(await screen.findByRole("button", { name: /accept and pay/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reject and release my card" })).toBeInTheDocument();
+    expect(screen.getByText(/your card will not be charged\. the operator's stake repays its lenders\./i)).toBeInTheDocument();
+    expect(screen.getByTestId("auto-accept")).toHaveTextContent(/if you do nothing, the job is accepted automatically at/i);
+    expect(screen.queryByRole("button", { name: /dispute/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/verdict/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /how this job was financed and settled/i })).toBeInTheDocument();
+  });
+
+  it("omits the automatic acceptance line without a deadline", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...fixtures.foPendingJob, acceptBy: undefined })} />);
+    await screen.findByRole("button", { name: /accept and pay/i });
+    expect(screen.queryByTestId("auto-accept")).not.toBeInTheDocument();
+  });
+
+  it("does not offer Reject for a job with a verdict, or one that is not awaiting the decision", async () => {
+    windowOpen();
+    const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={deps(pendingJob)} />);
+    await screen.findByRole("button", { name: /accept and pay/i });
+    expect(screen.queryByRole("button", { name: /reject/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /dispute this result/i })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /who checked this/i })).toBeInTheDocument();
+    unmount();
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foSettledJob)} />);
+    await screen.findByText("Paid");
+    expect(screen.queryByRole("button", { name: /reject/i })).not.toBeInTheDocument();
+  });
+
+  it("asks once to confirm, then rejects and shows the returned job", async () => {
+    const reject = vi.fn(async () => rejectedAfter);
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob, { reject })} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reject and release my card" }));
+    expect(reject).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /yes, reject/i }));
+    expect(reject).toHaveBeenCalledWith("job_1", "tok");
+    expect(await screen.findByText(/you rejected this result\. your card was not charged\./i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /reject/i })).not.toBeInTheDocument();
+  });
+
+  it("can back out of the confirmation", async () => {
+    const reject = vi.fn(async () => rejectedAfter);
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob, { reject })} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reject and release my card" }));
+    await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    expect(screen.getByRole("button", { name: "Reject and release my card" })).toBeInTheDocument();
+    expect(reject).not.toHaveBeenCalled();
+  });
+
+  it("shows plain wording when the reject is refused", async () => {
+    const reject = vi.fn(async () => {
+      throw new RejectError("bad_state", "BAD_STATE", "This job is no longer waiting for your decision, so it cannot be rejected now.", 409);
+    });
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob, { reject })} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reject and release my card" }));
+    await userEvent.click(screen.getByRole("button", { name: /yes, reject/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/no longer waiting for your decision/i);
+  });
+
+  it("describes an accepted job in the block", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foSettledJob)} />);
+    const block = await screen.findByRole("region", { name: /how this job was financed and settled/i });
+    expect(block).toHaveTextContent(/card hold attested/i);
+    expect(block).toHaveTextContent(/card captured and lenders repaid/i);
+    expect(block).toHaveTextContent(/lenders repaid \$4\.023671/i);
+    expect(block).not.toHaveTextContent(/verdict/i);
   });
 });

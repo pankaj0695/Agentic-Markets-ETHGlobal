@@ -95,3 +95,29 @@ export const stack: CardStack = {
 };
 
 export const auditSettled: AuditJob = { ...settledJob, txs: { finance: "0x42077d", repay: S } };
+
+/** Financing-only mode: no verdict, no dispute. Delivered and awaiting the customer's decision. */
+export const foPendingJob: PublicJob = {
+  ...pendingJob,
+  evaluation: undefined,
+  verdict: undefined,
+  history: settledJob.history.slice(0, 5).filter((h) => h.event !== "evaluatedPass"),
+};
+
+export const foSettledJob: PublicJob = { ...settledJob, evaluation: undefined, verdict: undefined, history: fo(settledJob.history) };
+
+export const foRejectedJob: PublicJob = {
+  ...coveredJob,
+  evaluation: undefined,
+  verdict: undefined,
+  failure: "CUSTOMER_REJECTED",
+  rejected: { at: 1796491990 },
+  history: fo(coveredJob.history),
+};
+
+function fo(h: { event: string; at: number }[]) {
+  return h.filter((x) => !x.event.startsWith("evaluated"));
+}
+
+export const auditFoRejected: AuditJob = { ...foRejectedJob, txs: {} };
+export const auditFoSettled: AuditJob = { ...foSettledJob, txs: {} };

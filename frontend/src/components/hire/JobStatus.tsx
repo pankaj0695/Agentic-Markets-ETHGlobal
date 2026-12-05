@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, type PublicJob } from "@/lib/hire/api";
+import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, rejectJob, type PublicJob } from "@/lib/hire/api";
 import { chargeFor, dollars, isTerminal, stateLabel } from "@/lib/hire/format";
 import { GovernedBlock, isGoverned, useNowSec } from "./GovernedBlock";
 import { HireChrome, PromiseBanner } from "./HireApp";
@@ -17,6 +17,7 @@ export type JobStatusDeps = {
   get: (id: string, token: string) => Promise<PublicJob>;
   accept: (id: string, token: string, rating: number | null) => Promise<PublicJob>;
   dispute: (id: string, token: string) => Promise<PublicJob>;
+  reject: (id: string, token: string) => Promise<PublicJob>;
   intervalMs?: number;
 };
 
@@ -24,6 +25,7 @@ const defaultDeps: JobStatusDeps = {
   get: (id, token) => getJob(id, token),
   accept: (id, token, rating) => acceptJob(id, token, rating),
   dispute: (id, token) => disputeJob(id, token),
+  reject: (id, token) => rejectJob(id, token),
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -61,6 +63,9 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const [confirmingDispute, setConfirmingDispute] = useState(false);
   const [disputing, setDisputing] = useState(false);
   const [disputeError, setDisputeError] = useState<string | undefined>();
+  const [confirmingReject, setConfirmingReject] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectError, setRejectError] = useState<string | undefined>();
   const nowSec = useNowSec(job?.verdict?.finalAt);
   // Bumped when an accept resolves, so a poll that began earlier cannot overwrite the newer job.
   const generation = useRef(0);
@@ -166,6 +171,23 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
     }
   }
 
+  async function reject() {
+    if (!token || rejecting) return;
+    setRejecting(true);
+    setRejectError(undefined);
+    try {
+      const updated = await deps.reject(jobId, token);
+      generation.current += 1;
+      setJob(updated);
+      setConfirmingReject(false);
+    } catch (e) {
+      setRejectError(message(e));
+      setConfirmingReject(false);
+    } finally {
+      setRejecting(false);
+    }
+  }
+
   if (!token) {
     return (
       <HireChrome>
@@ -187,6 +209,9 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const charge = job ? chargeFor(job.priceCents, job.maxTipCents, rating) : undefined;
   const disputeOpen = job?.dispute?.status === "open";
   const canDispute = !!job && job.state === "passed" && !!job.verdict && !job.dispute && nowSec < job.verdict.finalAt;
+  // Financing-only mode: nobody judges the work, so the job carries neither a verdict nor a dispute.
+  const financingOnly = !!job && !job.verdict && !job.dispute && !job.evaluation;
+  const canReject = financingOnly && job.state === "passed";
   const tip = job && job.capturedCents !== undefined ? Math.max(0, job.capturedCents - job.priceCents) : 0;
 
   return (
@@ -259,7 +284,12 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
       {job?.state === "passed" && (
         <section className={styles.panel} aria-label="Accept">
           <h2 className={styles.panelTitle}>Happy with it?</h2>
-          {job.acceptBy !== undefined && (
+          {job.acceptBy !== undefined && financingOnly && (
+            <p className={styles.muted} data-testid="auto-accept">
+              If you do nothing, the job is accepted automatically at {new Date(job.acceptBy * 1000).toLocaleString()}.
+            </p>
+          )}
+          {job.acceptBy !== undefined && !financingOnly && (
             <p className={styles.muted} data-testid="auto-accept">
               If you do nothing by {new Date(job.acceptBy * 1000).toLocaleString()}, the work is accepted automatically and the price ({dollars(job.priceCents)}) is charged with no tip.
             </p>
@@ -311,6 +341,33 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
                 </>
               )}
             </div>
+          )}
+          {canReject && (
+            <div className={styles.disputeBox}>
+              <p className={styles.muted}>Your card will not be charged. The operator&apos;s stake repays its lenders.</p>
+              {!confirmingReject ? (
+                <button type="button" className={styles.secondary} onClick={() => setConfirmingReject(true)} disabled={accepting}>
+                  Reject and release my card
+                </button>
+              ) : (
+                <>
+                  <p>Reject this result? This cannot be undone.</p>
+                  <div className={styles.buttonRow}>
+                    <button type="button" className={styles.secondary} onClick={() => void reject()} disabled={rejecting}>
+                      {rejecting ? "Rejecting…" : "Yes, reject and release my card"}
+                    </button>
+                    <button type="button" className={styles.secondary} onClick={() => setConfirmingReject(false)} disabled={rejecting}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {rejectError && (
+            <p role="alert" className={styles.error}>
+              {rejectError}
+            </p>
           )}
           {disputeError && (
             <p role="alert" className={styles.error}>

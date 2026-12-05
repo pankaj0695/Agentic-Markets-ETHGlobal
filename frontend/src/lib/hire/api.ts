@@ -51,19 +51,21 @@ export type PublicJob = {
   dispute?: { by: "customer" | "operator"; status: "open" | "resolved" | "expired"; outcome?: "pass" | "fail"; overturned?: boolean; txs: { dispute?: string; approve?: string; resolve?: string; expire?: string } };
   /** Governed mode: the SettlementVault settlement and its split (USDC base units as strings). */
   settlement?: { tx?: string; split?: Record<string, string>; covered?: boolean };
+  /** Financing-only mode: the customer rejected the delivered work (unix seconds). The failure code is then `CUSTOMER_REJECTED`. */
+  rejected?: { at: number };
   /** Governed mode: the attestors' void of the cancelled card hold. */
   holdVoided?: { tx?: string };
 };
 
 /** `GET /audit/jobs/:id`: the public view, with no brief, deliverable or token. Governed fields are as in `PublicJob`. */
-export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover"> & {
+export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover" | "rejected"> & {
   txs?: Record<string, string>;
   /** The audit view publishes each check's name and result only. */
   evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean; detail?: string }[] };
 };
 
 /** `GET /audit/stack`: the governed card stack's contract addresses. */
-export type CardStack = { chainId: number } & Record<string, string | number>;
+export type CardStack = { chainId: number; /** `false` in financing-only mode: no verdicts, evaluators or arbiters. */ verdictsRequired?: boolean } & Record<string, string | number | boolean | undefined>;
 
 export type CreatedJob = { jobId: string; token: string; checkoutUrl: string };
 
@@ -141,6 +143,37 @@ export async function disputeJob(id: string, token: string): Promise<PublicJob> 
     if (!(e instanceof CardApiError) || e instanceof DisputeError) throw e;
     const words = DISPUTE_WORDS[e.code];
     throw new DisputeError(words?.[0] ?? "other", e.code, words?.[1] ?? e.message, e.status);
+  }
+}
+
+export type RejectErrorKind = "bad_state" | "not_found" | "other";
+
+/** A failed `POST /jobs/:id/reject`: `kind` says why, `message` is worded for the customer. */
+export class RejectError extends CardApiError {
+  constructor(
+    readonly kind: RejectErrorKind,
+    code: string,
+    message: string,
+    status: number,
+  ) {
+    super(code, message, status);
+    this.name = "RejectError";
+  }
+}
+
+const REJECT_WORDS: Record<string, [RejectErrorKind, string]> = {
+  BAD_STATE: ["bad_state", "This job is no longer waiting for your decision, so it cannot be rejected now."],
+  NOT_FOUND: ["not_found", "This job could not be found."],
+};
+
+/** Rejects a delivered job (financing-only mode): the hold is released and the customer pays nothing. */
+export async function rejectJob(id: string, token: string): Promise<PublicJob> {
+  try {
+    return await call<PublicJob>(`/jobs/${encodeURIComponent(id)}/reject`, { method: "POST", headers: { ...jsonHeaders, ...auth(token) }, body: "{}" });
+  } catch (e) {
+    if (!(e instanceof CardApiError) || e instanceof RejectError) throw e;
+    const words = REJECT_WORDS[e.code];
+    throw new RejectError(words?.[0] ?? "other", e.code, words?.[1] ?? e.message, e.status);
   }
 }
 

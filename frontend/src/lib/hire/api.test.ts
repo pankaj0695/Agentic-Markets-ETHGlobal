@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { acceptJob, CardApiError, CARD_URL, createJob, disputeJob, getAudit, getJob, getStack, listAgents } from "./api";
+import { acceptJob, CardApiError, CARD_URL, createJob, disputeJob, getAudit, getJob, getStack, listAgents, rejectJob } from "./api";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -96,6 +96,32 @@ describe("governed endpoints", () => {
   it("keeps the server's message for any other dispute failure", async () => {
     stub(json(401, { error: "UNAUTHORIZED", message: "bad token" }));
     await expect(disputeJob("job_1", "tok")).rejects.toMatchObject({ kind: "other", message: "bad token", status: 401 });
+  });
+
+  it("rejects with the bearer token, POST and an empty body", async () => {
+    const f = stub(json(200, { id: "job_1", state: "released" }));
+    expect((await rejectJob("job_1", "tok")).state).toBe("released");
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${CARD_URL}/jobs/job_1/reject`);
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe("{}");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer tok");
+  });
+
+  it.each([
+    [409, "BAD_STATE", "bad_state", /no longer waiting for your decision/i],
+    [404, "NOT_FOUND", "not_found", /could not be found/i],
+  ])("maps %s %s to a typed reject error", async (status, code, kind, words) => {
+    stub(json(status, { error: code, message: "server text" }));
+    const err = await rejectJob("job_1", "tok").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CardApiError);
+    expect(err).toMatchObject({ kind, code, status });
+    expect((err as Error).message).toMatch(words);
+  });
+
+  it("keeps the server's message for any other reject failure", async () => {
+    stub(json(401, { error: "UNAUTHORIZED", message: "bad token" }));
+    await expect(rejectJob("job_1", "tok")).rejects.toMatchObject({ kind: "other", message: "bad token", status: 401 });
   });
 
   it("reads the public audit view without a token", async () => {
