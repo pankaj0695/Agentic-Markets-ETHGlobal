@@ -39,14 +39,14 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 }
 
 function bearer(req: Request): string {
-  const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+  const m = /^bearer (.+)$/i.exec(req.headers.authorization ?? "");
   return m ? m[1]! : "";
 }
 
 function cors(origins: string[]): RequestHandler {
   return (req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && (origins.includes("*") || origins.includes(origin))) {
+    if (origin && origins.includes(origin)) {
       res.set("Access-Control-Allow-Origin", origin);
       res.set("Vary", "Origin");
       res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -89,7 +89,14 @@ export function createCardApp(d: CardAppDeps): express.Express {
         res.status(400).json({ error: "BAD_SIGNATURE", message: "invalid webhook signature" });
         return;
       }
-      await d.service.onCardEvent(event);
+      try {
+        await d.service.onCardEvent(event);
+      } catch (err) {
+        // Any handler failure, a 4xx JobError included, must make Stripe retry.
+        log("card api: webhook handler failed", { error: err instanceof Error ? err.name : "unknown" });
+        res.status(500).json({ error: "INTERNAL" });
+        return;
+      }
       res.json({ received: true });
     }),
   );

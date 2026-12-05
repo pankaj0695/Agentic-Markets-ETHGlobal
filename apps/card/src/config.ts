@@ -81,6 +81,14 @@ function parseAgents(raw: string | undefined): AgentOffer[] {
   return parsed.data as AgentOffer[];
 }
 
+function corsOrigins(raw: string): string[] {
+  const origins = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const o of origins) {
+    if (!/^https?:\/\/[^/\s?#]+$/.test(o)) fail("CARD_CORS_ORIGINS", `"${o}" is not an http(s) origin without a path (no wildcards)`);
+  }
+  return origins;
+}
+
 export function loadCardConfig(env: Source): CardConfig {
   const port = Number(opt(env, "CARD_PORT") ?? 4050);
   if (!Number.isInteger(port) || port <= 0 || port > 65_535) fail("CARD_PORT", "must be a port number");
@@ -95,7 +103,7 @@ export function loadCardConfig(env: Source): CardConfig {
     port,
     dataFile: opt(env, "CARD_DATA_FILE") ?? "data/card.json",
     publicUrl: opt(env, "CARD_PUBLIC_URL") ?? "http://localhost:3000",
-    corsOrigins: (opt(env, "CARD_CORS_ORIGINS") ?? "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean),
+    corsOrigins: corsOrigins(opt(env, "CARD_CORS_ORIGINS") ?? "http://localhost:3000"),
     ...(stripeSecretKey ? { stripeSecretKey } : {}),
     ...(stripeWebhookSecret ? { stripeWebhookSecret } : {}),
     reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",

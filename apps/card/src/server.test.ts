@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { ReserveLedger } from "./reserve.js";
 import { createCardApp } from "./server.js";
-import { JobService } from "./service.js";
+import { JobError, JobService } from "./service.js";
 import { JobStore } from "./store.js";
 import { FakeCredit, FakePayout, FakeStripe, FakeWorker } from "./test/fakes.js";
 
@@ -271,7 +271,43 @@ describe("POST /webhooks/stripe", () => {
   });
 });
 
+describe("bearer scheme", () => {
+  it("is case-insensitive", async () => {
+    const h = setup();
+    const c = await create(h);
+    const res = await request(h.app).get(`/jobs/${c.jobId}`).set("Authorization", `bearer ${c.token}`);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("webhook handler JobError", () => {
+  it("returns 500 even for a 4xx JobError and processes the redelivery", async () => {
+    const h = setup();
+    const c = await create(h);
+    const event = h.stripe.placeHold(c.jobId, { amountCents: 2_600, captureBefore: T0 + 7 * DAY, fingerprint: "fp_1" });
+    const real = h.stripe.getHold.bind(h.stripe);
+    let failures = 1;
+    h.stripe.getHold = async (id) => {
+      if (failures-- > 0) throw new JobError("BAD_STATE", 409, "conflict");
+      return real(id);
+    };
+    const first = await webhook(h, event);
+    expect(first.status).toBe(500);
+    expect(first.body).toEqual({ error: "INTERNAL" });
+    expect((await webhook(h, event)).status).toBe(200);
+    expect(h.service.view(c.jobId).state).toBe("financed");
+  });
+});
+
 describe("CORS", () => {
+  it("never reflects an arbitrary origin, even for a wildcard entry", async () => {
+    const h = setup();
+    const config = { ...h.config, corsOrigins: ["*"] };
+    const app = createCardApp({ service: h.service, stripe: h.stripe, config, log: () => {} });
+    const res = await request(app).get("/health").set("Origin", "https://evil.test");
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
   it("allows a configured origin and answers preflight", async () => {
     const h = setup();
     const res = await request(h.app).get("/health").set("Origin", ORIGIN);

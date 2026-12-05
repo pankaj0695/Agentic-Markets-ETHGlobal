@@ -28,6 +28,16 @@ describe("loadCardConfig", () => {
     });
   });
 
+  it("rejects a wildcard or malformed CORS origin and accepts a plain one", () => {
+    for (const bad of ["*", "https://a.example,*", "a.example", "ftp://a.example", "https://a.example/path", "https://a.example/"]) {
+      expect(() => loadCardConfig({ CARD_CORS_ORIGINS: bad })).toThrow(/CARD_CORS_ORIGINS/);
+    }
+    expect(loadCardConfig({ CARD_CORS_ORIGINS: "http://localhost:3000,https://a.example:8443" }).corsOrigins).toEqual([
+      "http://localhost:3000",
+      "https://a.example:8443",
+    ]);
+  });
+
   it("reads overrides", () => {
     const c = loadCardConfig({
       CARD_PORT: "5000",
