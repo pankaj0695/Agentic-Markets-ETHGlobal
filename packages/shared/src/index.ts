@@ -8,13 +8,20 @@ export {
   CashEthOrderBuilderAbi,
   CashEthSwapVMRouterAbi,
   CashEthTakerAbi,
+  CouncilAbi,
   CreditFacilityAbi,
+  HoldAttestorAbi,
   KYARegistryAbi,
   ReceivableCreditNoteAbi,
   ReceivableRegistryAbi,
   RepaymentRouterAbi,
+  SettlementVaultAbi,
+  SignerSetAbi,
   StakeVaultAbi,
+  StakeVaultV2Abi,
   TestStablecoinAbi,
+  TimelockControllerAbi,
+  VerdictRegistryAbi,
 } from "./abis/index.js";
 export { ADDRESSES_PATH, AddressesSchema, loadAddresses } from "./addresses.js";
 export type { Addresses } from "./addresses.js";
