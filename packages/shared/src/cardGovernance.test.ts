@@ -4,11 +4,17 @@
  * local quorum check. Nothing here touches a network.
  */
 import { concat, encodeAbiParameters, getAddress, keccak256, toHex, type Hex } from "viem";
+import { encodeAction as encode } from "./cardGovernance.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import {
   CALL_TYPEHASH,
+  buildCancel,
   buildProposal,
+  callOf,
+  checkAgainstStack,
+  describeProposal,
+  timelockCancelData,
   councilCallDigest,
   encodeAction,
   parseArg,
@@ -116,5 +122,74 @@ describe("proposals: build, sign, check the quorum", () => {
     await expect(quorumSignatures(p.schedule.digest, p.schedule.signatures, members, 2)).rejects.toThrow(/1 of the 2/);
     await expect(quorumSignatures(p.schedule.digest, p.schedule.signatures, [members[1]!], 1)).rejects.toThrow(/0 of the 1/);
     await expect(quorumSignatures(p.execute.digest, p.schedule.signatures, members, 1)).rejects.toThrow(/0 of the 1/);
+  });
+});
+
+describe("a proposal file is bound to what it describes (S3 review I-3)", () => {
+  const keys: Hex[] = [`0x${"a1".repeat(32)}`, `0x${"b2".repeat(32)}`];
+  const proposal = () =>
+    buildProposal({ chainId: 296, council: COUNCIL, timelock: TIMELOCK, target: TARGET, signature: "setFeeBps(uint256)", args: ["150"], nonce: 4n, delay: 120n, salt: SALT, now: 1_800_000_000, ttlSec: 86_400 });
+  /** Rewrites a call's data and re-signs nothing, but recomputes its digest so only the content check can catch it. */
+  const retarget = (p: ReturnType<typeof proposal>, stage: "schedule" | "execute", data: Hex) => {
+    const out = structuredClone(p);
+    out[stage].data = data;
+    out[stage].digest = councilCallDigest(out.council, out.chainId, callOf(out[stage]));
+    return out;
+  };
+
+  it("refuses a schedule call that schedules anything but the stated action", () => {
+    const hidden = timelockScheduleData({ target: getAddress("0x00000000000000000000000000000000000000ee"), value: 0n, data: encode("setController(address)", [TARGET]), predecessor: ZERO32, salt: SALT, delay: 120n });
+    expect(() => proposalFromJson(retarget(proposal(), "schedule", hidden))).toThrow(/schedule call does not schedule the stated action/);
+  });
+
+  it("refuses an action whose calldata is not its signature and arguments, an execute call out of step, and another operation id", () => {
+    const p = proposal();
+    expect(() => proposalFromJson({ ...structuredClone(p), action: { ...p.action, args: ["999"] } })).toThrow(/action's calldata is not/);
+    const q = structuredClone(p);
+    q.execute.nonce = "9";
+    q.execute.digest = councilCallDigest(q.council, q.chainId, callOf(q.execute));
+    expect(() => proposalFromJson(q)).toThrow(/execute call's nonce/);
+    expect(() => proposalFromJson({ ...structuredClone(p), operation: { ...p.operation, id: ZERO32 } })).toThrow(/operation id/);
+  });
+
+  it("checks the council, timelock and chain id against the stack record", () => {
+    const p = proposal();
+    expect(() => checkAgainstStack(p, { chainId: 296, council: COUNCIL, timelock: TIMELOCK })).not.toThrow();
+    expect(() => checkAgainstStack(p, { chainId: 295, council: COUNCIL, timelock: TIMELOCK })).toThrow(/chain/);
+    expect(() => checkAgainstStack(p, { chainId: 296, council: TARGET, timelock: TIMELOCK })).toThrow(/council/);
+    expect(() => checkAgainstStack(p, { chainId: 296, council: COUNCIL, timelock: TARGET })).toThrow(/timelock/);
+  });
+
+  it("describes what will actually execute, decoded from the calldata", () => {
+    const lines = describeProposal(proposal(), { [TARGET]: "settlementVault" }).join("\n");
+    expect(lines).toMatch(/settlementVault \(0xb86c000000000000000000000000000000000001\)\.setFeeBps\(150\)/i);
+    expect(lines).toMatch(/value 0/);
+    expect(lines).toMatch(/delay 120 s/);
+    expect(lines).toMatch(/operation 0x0829cdbff858572e7bf846934c73916beedcc3e234f0b1908931ce589fd5f085/);
+    expect(lines).toMatch(/schedule: Council nonce 4/);
+    expect(lines).toMatch(/execute: Council nonce 5/);
+  });
+
+  it("a cancel call cancels the proposal's own operation through the Council; members sign it with the rest", async () => {
+    let p = buildCancel(proposal(), { nonce: 5n, now: 1_800_000_100, ttlSec: 3_600 });
+    expect(p.cancel).toMatchObject({ target: TIMELOCK, nonce: "5", deadline: 1_800_003_700, data: timelockCancelData(p.operation.id) });
+    expect(proposalFromJson(JSON.parse(JSON.stringify(p)))).toEqual(p);
+    p = await signProposal(p, privateKeyToAccount(keys[0]!));
+    expect(p.cancel!.signatures).toHaveLength(1);
+    const forged = structuredClone(p);
+    forged.cancel!.data = timelockCancelData(ZERO32);
+    forged.cancel!.digest = councilCallDigest(forged.council, forged.chainId, callOf(forged.cancel!));
+    expect(() => proposalFromJson(forged)).toThrow(/cancel call does not cancel/);
+  });
+
+  it("a non-canonical (high-s) signature is not counted", async () => {
+    const a = privateKeyToAccount(keys[0]!);
+    const p = await signProposal(proposal(), a);
+    const sig = p.schedule.signatures[0]!.signature;
+    const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const s = BigInt(`0x${sig.slice(66, 130)}`);
+    const v = parseInt(sig.slice(130, 132), 16);
+    const high = `${sig.slice(0, 66)}${(n - s).toString(16).padStart(64, "0")}${(v === 27 ? 28 : 27).toString(16)}` as Hex;
+    await expect(quorumSignatures(p.schedule.digest, [{ signer: a.address, signature: high }], [a.address], 1)).rejects.toThrow(/0 of the 1/);
   });
 });

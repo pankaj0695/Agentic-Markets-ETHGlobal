@@ -9,6 +9,7 @@
  * one after (to send once the timelock's delay has passed). Members sign both at once.
  */
 import {
+  decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
   getAddress,
@@ -72,6 +73,10 @@ export function timelockScheduleData(op: TimelockOp & { delay: bigint }): Hex {
 
 export function timelockExecuteData(op: TimelockOp): Hex {
   return encodeFunctionData({ abi: TimelockAbi, functionName: "execute", args: [op.target, op.value, op.data, op.predecessor, op.salt] });
+}
+
+export function timelockCancelData(id: Hex): Hex {
+  return encodeFunctionData({ abi: TimelockAbi, functionName: "cancel", args: [id] });
 }
 
 /**
@@ -153,7 +158,11 @@ export type Proposal = {
   schedule: SignedCall;
   /** Council call to `timelock.execute(...)`, at the next nonce, sent once the delay has passed. */
   execute: SignedCall;
+  /** Council call to `timelock.cancel(operation.id)`, added by `card:gov cancel` when the operation must not run. */
+  cancel?: SignedCall;
 };
+
+const STAGES = ["schedule", "execute", "cancel"] as const;
 
 const signedCall = (council: Address, chainId: number, c: CouncilCall): SignedCall => ({
   target: getAddress(c.target),
@@ -201,25 +210,99 @@ export function buildProposal(o: {
   };
 }
 
-/** Checks a proposal read back from a file: both digests must be the ones its calls produce. */
+const sameHex = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Checks a proposal read back from a file against itself, so its description is what gets signed: the action's
+ * calldata is its signature and arguments; the operation id is the timelock's hash of that action; the schedule,
+ * execute (next nonce) and cancel calls are exactly the timelock calls for that operation, to the timelock, with no
+ * value; and every digest is the one its fields produce. Anything else throws.
+ */
 export function proposalFromJson(json: unknown): Proposal {
   const p = json as Proposal;
-  if (!p || p.version !== 1 || !p.schedule || !p.execute) throw new Error("not a card governance proposal (version 1)");
-  for (const stage of ["schedule", "execute"] as const) {
-    if (councilCallDigest(p.council, p.chainId, callOf(p[stage])) !== p[stage].digest) throw new Error(`the ${stage} call's digest does not match its fields: the file was changed`);
+  if (!p || p.version !== 1 || !p.schedule || !p.execute || !p.action || !p.operation) throw new Error("not a card governance proposal (version 1)");
+  if (!sameHex(encodeAction(p.action.signature, p.action.args), p.action.data)) throw new Error("the action's calldata is not its signature and arguments: the file was changed");
+  const op: TimelockOp = { target: getAddress(p.action.target), value: 0n, data: p.action.data, predecessor: p.operation.predecessor, salt: p.operation.salt };
+  if (!sameHex(timelockOperationId(op), p.operation.id)) throw new Error("the operation id is not the timelock's hash of the action: the file was changed");
+  const expected: Record<(typeof STAGES)[number], Hex> = {
+    schedule: timelockScheduleData({ ...op, delay: BigInt(p.operation.delay) }),
+    execute: timelockExecuteData(op),
+    cancel: timelockCancelData(p.operation.id),
+  };
+  const verbs = { schedule: "schedule", execute: "execute", cancel: "cancel" } as const;
+  for (const stage of STAGES) {
+    const call = p[stage];
+    if (!call) continue;
+    if (!sameHex(call.target, p.timelock) || call.value !== "0") throw new Error(`the ${stage} call is not a call to the timelock without value`);
+    if (!sameHex(call.data, expected[stage])) throw new Error(`the ${stage} call does not ${verbs[stage]} the stated action's operation: the file was changed`);
+    if (councilCallDigest(p.council, p.chainId, callOf(call)) !== call.digest) throw new Error(`the ${stage} call's digest does not match its fields: the file was changed`);
   }
+  if (BigInt(p.execute.nonce) !== BigInt(p.schedule.nonce) + 1n) throw new Error("the execute call's nonce is not the schedule call's plus one");
   return p;
 }
 
-/** Adds `account`'s signature over both calls (a member that signed already is replaced, never doubled). */
+/** Throws unless the proposal names the stack record's chain, Council and timelock. */
+export function checkAgainstStack(p: Proposal, stack: { chainId: number; council: Address; timelock: Address }): void {
+  if (p.chainId !== stack.chainId) throw new Error(`the proposal is for chain ${p.chainId}, the stack record for chain ${stack.chainId}`);
+  if (!sameHex(p.council, stack.council)) throw new Error(`the proposal's council ${p.council} is not the stack's ${stack.council}`);
+  if (!sameHex(p.timelock, stack.timelock)) throw new Error(`the proposal's timelock ${p.timelock} is not the stack's ${stack.timelock}`);
+}
+
+/**
+ * What the proposal will actually do, decoded from its calldata (not from its description): the action (target, with
+ * its stack name when known, function and arguments), its value, the timelock delay and operation id, and each Council
+ * call's nonce and deadline.
+ */
+export function describeProposal(p: Proposal, names: Record<string, string> = {}): string[] {
+  const nameOf = (a: Address) => {
+    const hit = Object.entries(names).find(([addr]) => sameHex(addr, a));
+    return hit ? `${hit[1]} (${getAddress(a)})` : getAddress(a);
+  };
+  const scheduled = decodeFunctionData({ abi: TimelockAbi, data: p.schedule.data });
+  const [target, value, payload, , , delay] = scheduled.args as readonly [Address, bigint, Hex, Hex, Hex, bigint];
+  const fn = parseAbiItem(`function ${p.action.signature}`) as AbiFunction;
+  const inner = decodeFunctionData({ abi: [fn], data: payload });
+  const args = (inner.args ?? []).map((a) => (typeof a === "bigint" ? a.toString() : Array.isArray(a) ? JSON.stringify(a, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)) : String(a)));
+  const lines = [
+    `action    ${nameOf(target)}.${inner.functionName}(${args.join(", ")}), value ${value}`,
+    `timelock  ${getAddress(p.timelock)}: ${scheduled.functionName}, delay ${delay} s, operation ${p.operation.id}`,
+    `council   ${getAddress(p.council)} on chain ${p.chainId}`,
+  ];
+  for (const stage of STAGES) {
+    const call = p[stage];
+    if (call) lines.push(`${stage}: Council nonce ${call.nonce}, deadline ${call.deadline}, digest ${call.digest}, ${call.signatures.length} signature(s)`);
+  }
+  return lines;
+}
+
+/** Adds the Council call that cancels the proposal's operation (`timelock.cancel(id)`) at `nonce`, expiring `ttlSec` after `now`. */
+export function buildCancel(p: Proposal, o: { nonce: bigint; now: number; ttlSec: number }): Proposal {
+  const out = structuredClone(p);
+  out.cancel = signedCall(p.council, p.chainId, { target: p.timelock, value: 0n, data: timelockCancelData(p.operation.id), nonce: o.nonce, deadline: o.now + o.ttlSec });
+  return out;
+}
+
+/** Adds `account`'s signature over every call of the proposal (a member that signed already is replaced, never doubled). */
 export async function signProposal(p: Proposal, account: LocalAccount): Promise<Proposal> {
   const out = structuredClone(p);
-  for (const stage of ["schedule", "execute"] as const) {
+  for (const stage of STAGES) {
     const call = out[stage];
+    if (!call) continue;
     const signature = await account.signTypedData(councilCallTypedData(out.council, out.chainId, callOf(call)));
     call.signatures = [...call.signatures.filter((s) => s.signer.toLowerCase() !== account.address.toLowerCase()), { signer: account.address, signature }];
   }
   return out;
+}
+
+/** secp256k1's group order: OpenZeppelin's ECDSA refuses an `s` above half of it. */
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+/** 65 bytes, `v` 27 or 28, low `s`: what the contract's `tryRecover` accepts. */
+function canonical(sig: Hex): boolean {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) return false;
+  const s = BigInt(`0x${sig.slice(66, 130)}`);
+  const v = parseInt(sig.slice(130, 132), 16);
+  return (v === 27 || v === 28) && s > 0n && s <= SECP256K1_N / 2n;
 }
 
 /**
@@ -231,6 +314,7 @@ export async function quorumSignatures(digest: Hex, sigs: { signer: Address; sig
   const isMember = new Set(members.map((m) => m.toLowerCase()));
   const valid = new Map<string, { signer: Address; signature: Hex }>();
   for (const s of sigs) {
+    if (!canonical(s.signature)) continue;
     let recovered: Address;
     try {
       recovered = await recoverAddress({ hash: digest, signature: s.signature });

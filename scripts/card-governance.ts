@@ -11,22 +11,32 @@
  *   pnpm card:gov send <file> --key-env NAME     checks the quorum locally, sends Council.execute(schedule); NAME is
  *                                                the submitting account (anyone; it pays the gas)
  *   pnpm card:gov execute <file> --key-env NAME  once the timelock's delay has passed, the same for its execute call
+ *   pnpm card:gov cancel <file>                  adds a Council call to `timelock.cancel(operation id)` at the
+ *                                                Council's next nonce (members then sign the file again)
+ *   pnpm card:gov cancel <file> --key-env NAME   sends that cancel call once a quorum signed it
  *   pnpm card:gov status                         members, threshold, nonce, timelock delay, pending operations
+ *
+ * Every command that reads a proposal checks it against itself (the calls must be exactly the timelock calls for the
+ * stated action) and against the stack record (chain, Council, timelock), and prints what will actually execute,
+ * decoded from the calldata, before it signs or sends.
  *
  * Common: --stack FILE (default deployments/testnet/card-stack.json), --env-file FILE (extra env file to load),
  * --gas N (send/execute; default 3,000,000: Hedera's estimate is unreliable). Reads go to HEDERA_JSON_RPC_URL and,
  * for pending operations, the mirror node.
  */
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mirrorContractLogs } from "@casheth/aqua";
 import { evmClients } from "@casheth/hedera";
 import {
   CouncilAbi,
   TimelockControllerAbi,
+  buildCancel,
   buildProposal,
   callOf,
+  checkAgainstStack,
+  describeProposal,
   hashscan,
   loadEnv,
   proposalFromJson,
@@ -82,7 +92,15 @@ function keyFrom(flags: Flags): Hex {
   return key;
 }
 
-const readProposal = (file: string): Proposal => proposalFromJson(JSON.parse(readFileSync(resolve(file), "utf8")));
+/** Reads a proposal, checks it against itself and the stack record, and prints what it will actually do. */
+function readProposal(file: string, flags: Flags): Proposal {
+  const p = proposalFromJson(JSON.parse(readFileSync(resolve(file), "utf8")));
+  const stack = stackOf(flags);
+  checkAgainstStack(p, { chainId: stack.chainId, council: stack.addresses.council!, timelock: stack.addresses.timelock! });
+  const names = Object.fromEntries(Object.entries(stack.addresses).map(([name, address]) => [address, name]));
+  for (const line of describeProposal(p, names)) console.log(line);
+  return p;
+}
 const writeProposal = (file: string, p: Proposal) => writeFileSync(resolve(file), `${JSON.stringify(p, null, 2)}\n`);
 
 async function councilState(e: Env, council: Address) {
@@ -117,6 +135,7 @@ async function propose(positional: string[], flags: Flags): Promise<void> {
     ttlSec: flags.ttl !== undefined ? Number(flags.ttl) : DEFAULT_TTL,
   });
   const file = flags.out ?? `card-gov-${nonce}.json`;
+  if (existsSync(resolve(file)) && flags.force !== "true") throw new Error(`${file} exists (it may hold signatures): choose another --out, or pass --force true`);
   writeProposal(file, p);
   console.log(`action      ${target}.${signature}(${args.join(", ")})`);
   console.log(`operation   ${p.operation.id} (delay ${p.operation.delay} s, salt ${p.operation.salt})`);
@@ -135,21 +154,22 @@ async function sign(positional: string[], flags: Flags): Promise<void> {
     // only the key variable is needed
   }
   const account = privateKeyToAccount(keyFrom(flags));
-  const signed = await signProposal(readProposal(file), account);
+  const signed = await signProposal(readProposal(file, flags), account);
   writeProposal(file, signed);
-  console.log(`${account.address} signed both calls of ${file} (schedule: ${signed.schedule.signatures.length} signatures, execute: ${signed.execute.signatures.length})`);
+  console.log(`${account.address} signed every call of ${file} (schedule: ${signed.schedule.signatures.length}, execute: ${signed.execute.signatures.length}${signed.cancel ? `, cancel: ${signed.cancel.signatures.length}` : ""} signatures)`);
 }
 
-async function send(positional: string[], flags: Flags, stage: "schedule" | "execute"): Promise<void> {
+async function send(positional: string[], flags: Flags, stage: "schedule" | "execute" | "cancel"): Promise<void> {
   const file = positional[0];
-  if (!file) throw new Error(`usage: ${stage === "schedule" ? "send" : "execute"} <file> --key-env NAME`);
-  const p = readProposal(file);
+  if (!file) throw new Error(`usage: ${stage === "schedule" ? "send" : stage} <file> --key-env NAME`);
+  const p = readProposal(file, flags);
   const e = env(flags);
   const key = keyFrom(flags);
   const { public: pc, wallet } = evmClients(e, key);
   const chainId = await pc.getChainId();
   if (chainId !== p.chainId) throw new Error(`the proposal is for chain ${p.chainId}, the RPC serves ${chainId}`);
   const call = p[stage];
+  if (!call) throw new Error(`the proposal has no ${stage} call: run pnpm card:gov cancel ${file} first`);
   if (call.tx) throw new Error(`the ${stage} call was already sent: ${call.tx}`);
   const { members, threshold, nonce } = await councilState(e, p.council);
   if (BigInt(call.nonce) !== nonce) throw new Error(`the ${stage} call carries Council nonce ${call.nonce}, the Council is at ${nonce}: another call ran in between, propose again`);
@@ -158,18 +178,40 @@ async function send(positional: string[], flags: Flags, stage: "schedule" | "exe
     const state = Number(await pc.readContract({ address: p.timelock, abi: TimelockControllerAbi, functionName: "getOperationState", args: [p.operation.id] }));
     if (state !== 2) throw new Error(`timelock operation ${p.operation.id} is ${OPERATION_STATES[state] ?? state}, not Ready${state === 1 ? " (its delay has not passed)" : ""}`);
   }
+  if (stage === "cancel") {
+    const state = Number(await pc.readContract({ address: p.timelock, abi: TimelockControllerAbi, functionName: "getOperationState", args: [p.operation.id] }));
+    if (state !== 1 && state !== 2) throw new Error(`timelock operation ${p.operation.id} is ${OPERATION_STATES[state] ?? state}: only a pending operation can be cancelled`);
+  }
   const q = await quorumSignatures(call.digest, call.signatures, members, threshold);
   const c = callOf(call);
   const args = [c.target, c.value, c.data, c.nonce, BigInt(c.deadline), q.signatures] as const;
   const gas = flags.gas !== undefined ? BigInt(flags.gas) : DEFAULT_GAS;
   await pc.simulateContract({ account: wallet!.account!, address: p.council, abi: CouncilAbi, functionName: "execute", args, gas });
   const hash = await wallet!.writeContract({ account: wallet!.account!, chain: wallet!.chain, address: p.council, abi: CouncilAbi, functionName: "execute", args, gas });
-  call.tx = hash;
-  writeProposal(file, p);
   const receipt = await pc.waitForTransactionReceipt({ hash });
   console.log(`Council.execute (${stage}) ${receipt.status}: ${hashscan.tx(hash)} (signers ${q.signers.join(", ")})`);
-  if (receipt.status !== "success") process.exitCode = 1;
-  else if (stage === "schedule") console.log(`after ${p.operation.delay} s: pnpm card:gov execute ${file} --key-env <NAME>`);
+  if (receipt.status !== "success") {
+    process.exitCode = 1;
+    return;
+  }
+  // Recorded only once it succeeded, so a reverted send can be retried without editing the file.
+  call.tx = hash;
+  writeProposal(file, p);
+  if (stage === "schedule") console.log(`after ${p.operation.delay} s: pnpm card:gov execute ${file} --key-env <NAME>`);
+}
+
+/** `cancel <file>`: adds the cancel call (no key), or sends it (`--key-env`). */
+async function cancel(positional: string[], flags: Flags): Promise<void> {
+  const file = positional[0];
+  if (!file) throw new Error("usage: cancel <file> [--key-env NAME]");
+  if (flags["key-env"]) return send(positional, flags, "cancel");
+  const p = readProposal(file, flags);
+  if (p.cancel) throw new Error(`${file} already has a cancel call (nonce ${p.cancel.nonce}); members sign it, then: pnpm card:gov cancel ${file} --key-env <NAME>`);
+  const e = env(flags);
+  const { nonce } = await councilState(e, p.council);
+  const out = buildCancel(p, { nonce, now: Math.floor(Date.now() / 1000), ttlSec: flags.ttl !== undefined ? Number(flags.ttl) : DEFAULT_TTL });
+  writeProposal(file, out);
+  console.log(`cancel    Council nonce ${out.cancel!.nonce}, deadline ${out.cancel!.deadline}, digest ${out.cancel!.digest}: members sign ${file} again`);
 }
 
 async function status(flags: Flags): Promise<void> {
@@ -218,10 +260,12 @@ async function main(): Promise<void> {
       return send(positional, flags, "schedule");
     case "execute":
       return send(positional, flags, "execute");
+    case "cancel":
+      return cancel(positional, flags);
     case "status":
       return status(flags);
     default:
-      throw new Error("usage: pnpm card:gov <propose|sign|send|execute|status> ... (see the header of scripts/card-governance.ts)");
+      throw new Error("usage: pnpm card:gov <propose|sign|send|execute|cancel|status> ... (see the header of scripts/card-governance.ts)");
   }
 }
 
