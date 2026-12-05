@@ -11,6 +11,7 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.3.0",
     "@casheth/agents": "workspace:*",
     "@casheth/engine": "workspace:*",
     "@casheth/shared": "workspace:*",

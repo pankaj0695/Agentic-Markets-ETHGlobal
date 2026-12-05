@@ -3,6 +3,7 @@ import type { Buffer } from "node:buffer";
 import { computeReceivableId } from "@casheth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort } from "../credit.js";
+import type { JudgePort } from "../evaluate.js";
 import type { CardEvent, HoldDetails, StripePort } from "../stripe.js";
 
 export type FakeHold = {
@@ -134,5 +135,20 @@ export class FakeCredit implements CreditPort {
 
   private tx(): Hex {
     return keccak256(toHex(`fake-credit-tx-${++this.txs}`));
+  }
+}
+
+type JudgeResult = { pass: boolean; score: number; reason: string };
+
+/** A judge with a configured result; counts calls and keeps the inputs it saw. */
+export class FakeJudge implements JudgePort {
+  calls = 0;
+  readonly inputs: Parameters<JudgePort["judge"]>[0][] = [];
+  constructor(public result: JudgeResult = { pass: true, score: 90, reason: "ok" }) {}
+
+  async judge(i: Parameters<JudgePort["judge"]>[0]): Promise<JudgeResult> {
+    this.calls++;
+    this.inputs.push(i);
+    return this.result;
   }
 }
