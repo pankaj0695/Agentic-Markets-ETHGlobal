@@ -6,29 +6,40 @@ import { StakeVaultHandler } from "./StakeVaultHandler.sol";
 
 /// @title StakeVault invariants
 /// @notice `StakeVaultBase` (real registry, facility and RepaymentRouter, a StakeVault on top) with four funded
-///         receivables of the same seller, due in 30, 45, 60 and 90 days. `StakeVaultHandler` bonds, funds the
-///         reserve, requests / cancels / takes withdrawals, locks and releases (six lock ids, two operators),
-///         covers (controller any time, stranger after the due date), repays partially as the buyer and warps.
+///         receivables of the same seller, due in 30, 45, 60 and 90 days, and a reserve cap of 3 USDC per
+///         receivable (so it binds in some runs). `StakeVaultHandler` bonds, funds the reserve, requests / cancels /
+///         takes withdrawals, registers and releases jobs, covers (controller any time, stranger once Overdue or
+///         Defaulted), marks overdue / default, repays as the buyer (also after Repaid) and warps.
 ///
 ///  1. invariant_balanceEqualsStakesPlusReserve
-///       usdc.balanceOf(vault) == sum(stakeOf(operator)) + reserve()   (no tokens are sent to the vault directly)
+///       usdc.balanceOf(vault) == sum(stakeOf(operator)) + reserve()   (no tokens are sent to the vault directly;
+///       debt is a claim, not a balance)
 ///
 ///  2. invariant_locksFitStake
-///     For every operator: lockedOf(operator) <= stakeOf(operator), and lockedOf(operator) equals the sum of the
-///     open locks (over all six lock ids) held by that operator. An open lock has a non-zero amount.
+///     For every operator: lockedOf(operator) <= stakeOf(operator), lockedOf(operator) equals the sum of the lock
+///     amounts (over the four lock ids) registered to it, and lockCountOf(operator) equals the number of those
+///     with a non-zero amount. A non-zero lock amount always has an operator; only the seller is ever registered.
 ///
 ///  3. invariant_ownerAndControllerNeverPaid
 ///     Neither the owner nor the controller ever holds USDC (neither is an operator or a lender here), and no
-///     stranger's cover before the due date or release before Repaid was accepted.
+///     probe that must fail was accepted (see the handler).
 ///
 ///  4. invariant_coversMatchWaterfall
 ///     Every cover paid the lenders exactly `fromStake + fromReserve` from `previewCover`, left `lenderLoss`
-///     owed and no allowance behind.
+///     owed and no allowance behind, added `fromReserve` to the seller's debt, and kept the reserve's total for
+///     the receivable within `maxReservePerCover`.
+///
+///  5. invariant_debtorHasNoWithdrawalOrNewLock
+///     An operator with debt has no stake (a bond repays the debt first), no pending withdrawal request, and no
+///     lock holding stake; its lock, withdrawal-request and withdrawal attempts were all refused.
 contract StakeVaultInvariantsTest is StakeVaultBase {
+    uint256 internal constant INV_MAX_RESERVE = 3_000_000;
+
     StakeVaultHandler internal handler;
 
     function setUp() public override {
         super.setUp();
+        _setMaxReserve(INV_MAX_RESERVE);
         bytes32[4] memory ids;
         ids[0] = id;
         ids[1] = _registerReceivable(keccak256("PO-2001"), uint64(_now() + 45 days));
@@ -40,7 +51,7 @@ contract StakeVaultInvariantsTest is StakeVaultBase {
 
         handler = new StakeVaultHandler(vault, controller, buyer, seller, ids, [makerA, makerB]);
 
-        bytes4[] memory selectors = new bytes4[](11);
+        bytes4[] memory selectors = new bytes4[](13);
         selectors[0] = StakeVaultHandler.bond.selector;
         selectors[1] = StakeVaultHandler.fundReserve.selector;
         selectors[2] = StakeVaultHandler.requestWithdraw.selector;
@@ -52,6 +63,8 @@ contract StakeVaultInvariantsTest is StakeVaultBase {
         selectors[8] = StakeVaultHandler.buyerRepay.selector;
         selectors[9] = StakeVaultHandler.warp.selector;
         selectors[10] = StakeVaultHandler.cover.selector; // covers twice as often
+        selectors[11] = StakeVaultHandler.markOverdue.selector;
+        selectors[12] = StakeVaultHandler.markDefaulted.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }
@@ -67,28 +80,46 @@ contract StakeVaultInvariantsTest is StakeVaultBase {
 
     function invariant_locksFitStake() public view {
         address[2] memory ops = handler.operatorList();
-        bytes32[6] memory lockIds = handler.lockIdList();
+        bytes32[4] memory lockIds = handler.lockIdList();
         for (uint256 i; i < ops.length; ++i) {
             uint256 sum;
+            uint256 count;
             for (uint256 k; k < lockIds.length; ++k) {
                 (address holder, uint256 amount) = vault.lockOf(lockIds[k]);
-                assertEq(holder == address(0), amount == 0, "open lock <=> non-zero amount");
-                if (holder == ops[i]) sum += amount;
+                if (amount != 0) assertTrue(holder != address(0), "lock amount without an operator");
+                if (holder != address(0)) assertEq(holder, ops[0], "a non-seller was registered");
+                if (holder == ops[i]) {
+                    sum += amount;
+                    if (amount != 0) ++count;
+                }
             }
             assertLe(vault.lockedOf(ops[i]), vault.stakeOf(ops[i]), "locked above stake");
-            assertEq(vault.lockedOf(ops[i]), sum, "lockedOf != sum of open locks");
+            assertEq(vault.lockedOf(ops[i]), sum, "lockedOf != sum of lock amounts");
+            assertEq(vault.lockCountOf(ops[i]), count, "lockCountOf != locks holding stake");
         }
     }
 
     function invariant_ownerAndControllerNeverPaid() public view {
         assertEq(usdc.balanceOf(vaultOwner), 0, "owner received USDC");
         assertEq(usdc.balanceOf(controller), 0, "controller received USDC");
-        assertEq(handler.acceptedBadProbe(), 0, "early stranger cover or release accepted");
+        assertEq(handler.acceptedBadProbe(), 0, "a call that must fail was accepted");
     }
 
     function invariant_coversMatchWaterfall() public view {
-        assertEq(handler.coverMismatch(), 0, "cover paid lenders something other than the waterfall");
+        assertEq(handler.coverMismatch(), 0, "cover differed from the capped waterfall or its debt");
         assertEq(usdc.allowance(address(vault), address(router)), 0, "allowance left to the router");
+    }
+
+    function invariant_debtorHasNoWithdrawalOrNewLock() public view {
+        address[2] memory ops = handler.operatorList();
+        for (uint256 i; i < ops.length; ++i) {
+            if (vault.debtOf(ops[i]) == 0) continue;
+            (uint256 amount, uint256 at) = vault.withdrawRequestOf(ops[i]);
+            assertEq(amount, 0, "debtor has a withdrawal request");
+            assertEq(at, 0, "debtor has a withdrawal clock");
+            assertEq(vault.stakeOf(ops[i]), 0, "debtor holds stake");
+            assertEq(vault.lockedOf(ops[i]), 0, "debtor holds a lock");
+        }
     }
 
     /// @dev Logs the handler's path counters (the last run's with `-vv`), only with `INVARIANT_COVERAGE=true`.
