@@ -49,6 +49,12 @@ export const SETTLE_TX_EXPIRY_SEC = 300;
 const TIP_LENDER_BPS = 1_000n;
 const TIP_RESERVE_BPS = 1_000n;
 const CENT_USDC = 10_000n;
+/**
+ * Timestamps the contracts refuse in the future (`Verdict.issuedAt`, `VoidHold.issuedAt`, `Capture.capturedAt`, the
+ * last also by the attestors) are sent this far behind the service's clock, so a clock a little ahead of the chain's
+ * or a signer's does not get them refused.
+ */
+export const CLOCK_MARGIN_SEC = 30;
 
 /** The seller's signature over what it delivered (CardVerdicts domain), which evaluators and arbiters require. */
 export interface DeliverySigner {
@@ -242,7 +248,7 @@ export class GovernedFlow {
     const q = await this.g.quorums.collect<Verdict>(
       "evaluators",
       "/evaluate",
-      { receivableId: id, spec, deliverable: job.deliverable!.text, deliverySignature: job.deliverySignature, issuedAt: this.h.now() },
+      { receivableId: id, spec, deliverable: job.deliverable!.text, deliverySignature: job.deliverySignature, issuedAt: this.h.now() - CLOCK_MARGIN_SEC },
       { primaryType: "Verdict", domain: verdictsDomain(this.g.stack.verdictRegistry, this.g.stack.chainId) },
     );
     this.expectStruct("Verdict", q.struct, { id, specHash: jobCommitment(job), deliverableHash: job.deliverable!.hash });
@@ -429,7 +435,7 @@ export class GovernedFlow {
       this.g.quorums.collect<Capture>(
         "attestors",
         "/attest/capture",
-        { paymentIntentId: job.paymentIntentId, capturedAt: this.h.now() },
+        { paymentIntentId: job.paymentIntentId, capturedAt: this.h.now() - CLOCK_MARGIN_SEC },
         { primaryType: "Capture", domain: settlementDomain(this.g.stack.settlementVault, this.g.stack.chainId) },
       );
     let q: Awaited<ReturnType<typeof ask>>;
@@ -516,7 +522,7 @@ export class GovernedFlow {
       const q = await this.g.quorums.collect<VoidHold>(
         "attestors",
         "/attest/void",
-        { paymentIntentId: job.paymentIntentId, issuedAt: this.h.now() },
+        { paymentIntentId: job.paymentIntentId, issuedAt: this.h.now() - CLOCK_MARGIN_SEC },
         { primaryType: "VoidHold", domain: holdAttestorDomain(this.g.stack.holdAttestor, this.g.stack.chainId) },
       );
       this.expectStruct("VoidHold", q.struct, { id, holdHash: on.holdHash });

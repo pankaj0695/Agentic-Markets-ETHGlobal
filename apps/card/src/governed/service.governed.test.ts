@@ -149,10 +149,10 @@ describe("governed mode: deliveries and the evaluators' verdict", () => {
       spec: { id: jobId, agentId: agent.id, brief: BRIEF, criteria: agent.criteria, priceCents: 2_000, maxTipCents: 600 },
       deliverable: GOOD,
       deliverySignature: j.deliverySignature,
-      issuedAt: T0,
+      issuedAt: T0 - 30,
     });
     expect(j.state).toBe("passed");
-    expect(j.verdict).toEqual({ outcome: 1, tx: expect.stringMatching(/^0x/), signers: expect.any(Array), issuedAt: T0, submittedAt: T0, finalAt: T0 + WINDOW });
+    expect(j.verdict).toEqual({ outcome: 1, tx: expect.stringMatching(/^0x/), signers: expect.any(Array), issuedAt: T0 - 30, submittedAt: T0, finalAt: T0 + WINDOW });
     expect(j.evaluation).toEqual({ verdict: "pass", checks: [{ name: "judge", ok: true, detail: "evaluator's own judgement" }] });
     expect(events(h, jobId).slice(-3)).toEqual(["delivered", "verdict_submitted", "evaluatedPass"]);
     expect(audited(h, "verdict_submitted")[0]!.fields).toMatchObject({ outcome: 1, finalAt: T0 + WINDOW });
@@ -185,7 +185,7 @@ describe("governed mode: deliveries and the evaluators' verdict", () => {
     expect(j.failure).toBe("EVALUATION_FAILED");
     expect(h.stripe.holds.get(pi)!.status).toBe("canceled");
     expect(j.holdVoided).toEqual({ tx: expect.stringMatching(/^0x/) });
-    expect(h.gov.asked.find((a) => a.path === "/attest/void")!.body).toEqual({ paymentIntentId: pi, issuedAt: T0 + WINDOW + 1 });
+    expect(h.gov.asked.find((a) => a.path === "/attest/void")!.body).toEqual({ paymentIntentId: pi, issuedAt: T0 + WINDOW + 1 - 30 });
     expect(j.state).toBe("covered");
     expect(j.cover).toMatchObject({ owedUsdc: "8000000", fromStake: "8000000", fromReserve: "0" });
     expect(events(h, jobId).slice(-5)).toEqual(["verdict_submitted", "evaluatedFail", "released", "hold_voided", "covered"]);
@@ -218,7 +218,7 @@ describe("governed mode: deliveries and the evaluators' verdict", () => {
     h.clock.advance(30);
     await h.service.sweep();
     expect(job(h, jobId).state).toBe("passed");
-    expect(h.gov.asked.filter((a) => a.path === "/evaluate").map((a) => a.body.issuedAt)).toEqual([T0, T0 + 30, T0 + 60]);
+    expect(h.gov.asked.filter((a) => a.path === "/evaluate").map((a) => a.body.issuedAt)).toEqual([T0 - 30, T0, T0 + 30]);
   });
 
   it("refuses a Verdict about another deliverable and submits nothing", async () => {
@@ -352,7 +352,7 @@ describe("governed mode: capture and settlement", () => {
     const j = job(h, jobId);
     const id = rid(h, pi);
     expect(j.state).toBe("settled");
-    expect(h.gov.asked.find((a) => a.path === "/attest/capture")!.body).toEqual({ paymentIntentId: pi, capturedAt: T0 + 120 });
+    expect(h.gov.asked.find((a) => a.path === "/attest/capture")!.body).toEqual({ paymentIntentId: pi, capturedAt: T0 + 90 });
     expect(j.settlement).toEqual({
       tx: expect.stringMatching(/^0x/),
       split: { priceUsdc: "20000000", tipUsdc: "6000000", toLenders: "8000000", feeKept: "400000", lenderTip: "600000", reserveIn: "800000" },
