@@ -15,10 +15,15 @@ const server = createCardApp(card.app).listen(cfg.port, host, (error?: Error) =>
 });
 const stopSweeper = startSweeper(() => card.app.service.sweep(), card.sweepEveryMs, log);
 
+/**
+ * Stops the sweeper, closes the server and every open connection, then exits: open MCP connections or a running
+ * worker would otherwise keep the process alive. Every step is persisted, so the next start's sweep resumes.
+ */
 const shutdown = (signal: string) => {
   log(`${signal}: stopping`);
   stopSweeper();
-  server.close();
+  server.close(() => process.exit(0));
+  server.closeAllConnections();
 };
 process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));
