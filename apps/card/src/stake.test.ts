@@ -16,6 +16,7 @@ import {
   encodeEventTopics,
   encodeFunctionResult,
   getAddress,
+  HttpRequestError,
   keccak256,
   parseTransaction,
   recoverTransactionAddress,
@@ -27,6 +28,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import {
+  BroadcastRejected,
   COVER_GAS,
   CoverEventMissing,
   LOCK_GAS,
@@ -70,6 +72,8 @@ function fakeNode() {
     revertNext: false,
     /** The next broadcast fails before it reaches the node (a relay 502): nothing is mined. */
     dropNext: false,
+    /** The relay refuses the next broadcast outright with a JSON-RPC error (its precheck): nothing is mined. */
+    rejectNext: undefined as string | undefined,
     sent: [] as Sent[],
     receipts: new Map<string, { status: "0x1" | "0x0"; logs: RpcLog[] }>(),
     requests: [] as string[],
@@ -98,7 +102,12 @@ function fakeNode() {
   const sendRaw = async (serialized: Hex): Promise<Hex> => {
     if (node.dropNext) {
       node.dropNext = false;
-      throw new Error("relay 502");
+      throw new HttpRequestError({ url: "https://relay.test", status: 502, details: "relay 502" });
+    }
+    if (node.rejectNext) {
+      const message = node.rejectNext;
+      node.rejectNext = undefined;
+      throw Object.assign(new Error(message), { code: -32000 });
     }
     const tx = parseTransaction(serialized);
     const from = await recoverTransactionAddress({ serializedTransaction: serialized as never });
@@ -352,13 +361,44 @@ describe("vaultStake cover", () => {
     expect((await s.port.cover(ID)).fromStake).toBe(3_000_000n);
   });
 
+  it("reports the end of the broadcast call (onBroadcastEnded) after sending and before waiting for the receipt", async () => {
+    const s = setup();
+    locked(s);
+    s.node.previews.set(ID, [8_000_000n, 3_000_000n, 5_000_000n, 0n]);
+    const seen: string[] = [];
+    await s.port.cover(ID, {
+      onSigned: () => void seen.push(`signed:${s.node.sent.length}`),
+      onBroadcastEnded: () => void seen.push(`ended:${s.node.sent.length}:${s.node.requests.filter((r) => r === "eth_getTransactionReceipt").length}`),
+    });
+    expect(seen).toEqual(["signed:0", "ended:1:0"]);
+  });
+
+  it("a relay that refuses the broadcast outright throws BroadcastRejected with its message; the broadcast end is still reported", async () => {
+    const s = setup();
+    locked(s);
+    s.node.previews.set(ID, [8_000_000n, 3_000_000n, 5_000_000n, 0n]);
+    s.node.rejectNext = "INSUFFICIENT_PAYER_BALANCE";
+    let signed: Hex | undefined;
+    let ended = 0;
+    const err = await s.port.cover(ID, { onSigned: (h) => void (signed = h), onBroadcastEnded: () => void ended++ }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BroadcastRejected);
+    expect(err).toMatchObject({ fn: "cover", txHash: signed });
+    expect((err as BroadcastRejected).reason).toContain("INSUFFICIENT_PAYER_BALANCE");
+    expect(ended).toBe(1);
+    expect(s.node.sent).toEqual([]);
+  });
+
   it("a broadcast that fails after onSigned leaves the hash with the caller and throws", async () => {
     const s = setup();
     locked(s);
     s.node.previews.set(ID, [8_000_000n, 3_000_000n, 5_000_000n, 0n]);
     s.node.dropNext = true;
     const signed: Hex[] = [];
-    await expect(s.port.cover(ID, { onSigned: (h) => void signed.push(h) })).rejects.toThrow(/relay 502/);
+    let ended = 0;
+    const err = await s.port.cover(ID, { onSigned: (h) => void signed.push(h), onBroadcastEnded: () => void ended++ }).catch((e: unknown) => e);
+    expect(String(err)).toMatch(/relay 502/);
+    expect(err).not.toBeInstanceOf(BroadcastRejected); // it may have landed: not a definite refusal
+    expect(ended).toBe(1);
     expect(signed).toHaveLength(1);
     expect(s.node.sent).toEqual([]);
   });

@@ -7,6 +7,11 @@
 import { mirrorContractLogs, type MirrorGet } from "@casheth/aqua";
 import { StakeVaultAbi } from "@casheth/shared";
 import {
+  BaseError,
+  HttpRequestError,
+  RpcError,
+  RpcRequestError,
+  TimeoutError,
   TransactionReceiptNotFoundError,
   decodeErrorResult,
   decodeEventLog,
@@ -52,14 +57,21 @@ export interface StakePort {
   /**
    * Runs the vault's cover. Returns the split from the `Covered` event of the transaction. `onSigned` receives the
    * signed transaction's hash before it is broadcast, so the caller can record it first (write-ahead) and look its
-   * receipt up with `coverOutcome` after a crash. `since` (unix seconds) bounds the mirror-log fallback scan.
+   * receipt up with `coverOutcome` after a crash. `onBroadcastEnded` runs when the broadcast call returns or throws:
+   * the transport may resubmit the signed bytes until then. `since` (unix seconds) bounds the mirror-log fallback.
    */
-  cover(receivableId: Hex, o?: { onSigned?(txHash: Hex): void | Promise<void>; since?: number }): Promise<CoverSplit & { txHash: Hex }>;
+  cover(receivableId: Hex, o?: CoverOptions): Promise<CoverSplit & { txHash: Hex }>;
   /** The outcome of the cover transaction `txHash` sent earlier for `receivableId`. Reads only. */
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
   preview(receivableId: Hex): Promise<CoverSplit>;
 }
+
+export type CoverOptions = {
+  onSigned?(txHash: Hex): void | Promise<void>;
+  onBroadcastEnded?(): void | Promise<void>;
+  since?: number;
+};
 
 export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT";
 
@@ -89,6 +101,28 @@ export class VaultReverted extends Error {
     super(`StakeVault.${fn} reverted in ${txHash}${reason ? `: ${reason}` : ""}`);
     this.name = "VaultReverted";
   }
+}
+
+/**
+ * The relay refused the signed transaction outright with a JSON-RPC error (its precheck: balance, nonce, fee), as
+ * opposed to a transport failure after which it may still have landed.
+ */
+export class BroadcastRejected extends Error {
+  constructor(
+    readonly fn: string,
+    readonly txHash: Hex,
+    readonly reason: string,
+  ) {
+    super(`StakeVault.${fn} broadcast ${txHash} was rejected by the relay: ${reason}`);
+    this.name = "BroadcastRejected";
+  }
+}
+
+/** A JSON-RPC error answer from the relay, not an HTTP failure or a timeout (after which the bytes may have landed). */
+function rejectedByRelay(err: unknown): err is BaseError {
+  if (!(err instanceof BaseError)) return false;
+  if (err.walk((e) => e instanceof HttpRequestError || e instanceof TimeoutError)) return false;
+  return err.walk((e) => e instanceof RpcError || e instanceof RpcRequestError) !== null;
 }
 
 /** The lenders are owed but neither the operator's stake nor the reserve (within its caps) can pay anything. */
@@ -165,14 +199,21 @@ export function vaultStake(o: {
    * Signs one vault call locally with its explicit gas limit, hands the hash to `onSigned`, broadcasts it raw and
    * waits for the receipt; a revert throws `VaultReverted` with the reason when the mirror has it.
    */
-  async function write(fn: "lock" | "release" | "cover", data: Hex, gas: bigint, onSigned?: (txHash: Hex) => void | Promise<void>): Promise<{ hash: Hex; logs: Log[] }> {
+  async function write(fn: "lock" | "release" | "cover", data: Hex, gas: bigint, cb: Pick<CoverOptions, "onSigned" | "onBroadcastEnded"> = {}): Promise<{ hash: Hex; logs: Log[] }> {
     const account = o.wallet.account;
     if (account?.type !== "local") throw new Error("vaultStake: the wallet needs a local account (privateKeyToAccount): a cover's hash must be known before it is broadcast");
     const request = await o.wallet.prepareTransactionRequest({ account, chain: o.wallet.chain, to: address, data, gas });
     const serializedTransaction = await o.wallet.signTransaction({ ...request, chain: o.wallet.chain });
     const hash = keccak256(serializedTransaction);
-    await onSigned?.(hash);
-    await o.wallet.sendRawTransaction({ serializedTransaction });
+    await cb.onSigned?.(hash);
+    try {
+      await o.wallet.sendRawTransaction({ serializedTransaction });
+    } catch (err) {
+      if (rejectedByRelay(err)) throw new BroadcastRejected(fn, hash, err.details || err.shortMessage);
+      throw err;
+    } finally {
+      await cb.onBroadcastEnded?.();
+    }
     const receipt = await o.public.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") throw new VaultReverted(fn, hash, await revertReason(hash));
     return { hash, logs: receipt.logs };
@@ -233,7 +274,7 @@ export function vaultStake(o: {
       }
       if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
       const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "cover", args: [receivableId] });
-      const sent = await write("cover", data, COVER_GAS, opts.onSigned);
+      const sent = await write("cover", data, COVER_GAS, opts);
       const split = lastCovered(sent.logs, receivableId);
       if (!split) throw new CoverEventMissing(receivableId);
       return { ...split, txHash: sent.hash };

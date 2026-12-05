@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
-import { JobError, JobService } from "./service.js";
+import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
+import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService } from "./service.js";
 import { JobStore } from "./store.js";
 import { VaultReverted } from "./stake.js";
 import { FakeCredit, FakeJudge, FakePayout, FakeStake, FakeStripe, FakeWorker } from "./test/fakes.js";
@@ -1497,7 +1498,7 @@ describe("vault mode (a StakePort is wired)", () => {
       expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("cover: response lost") });
       const onChain = h.stake.covered.get(receivableId.toLowerCase())!;
 
-      expect(job(h, jobId).coverPending).toEqual({ txHash: onChain.txHash, signedAt: T0 });
+      expect(job(h, jobId).coverPending).toEqual({ txHash: onChain.txHash, signedAt: T0, broadcastEndedAt: T0 });
 
       await h.restart().sweep();
       const j = job(h, jobId);
@@ -1711,6 +1712,103 @@ describe("vault mode: cover recovery (write-ahead hash, reverts)", () => {
     expect(stakeCalls(h, "cover")).toHaveLength(3);
     expect(h.audits.filter((a) => a.type === "cover_failed")).toHaveLength(1);
     expect(job(h, jobId).history.filter((e) => e.event === "cover_failed")).toHaveLength(1);
+  });
+
+  it("expires a pending cover from the end of its broadcast call, not from signing: a resubmission that landed late is waited for", async () => {
+    const h = vault();
+    h.stake.duringBroadcast = () => h.clock.advance(340); // the transport kept resending the signed bytes for 340 s
+    h.stake.coverLag = true; // the last resubmission landed, but its receipt is not visible yet
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    h.stake.duringBroadcast = undefined;
+    const pending = job(h, jobId).coverPending!;
+    expect(pending).toEqual({ txHash: pending.txHash, signedAt: T0, broadcastEndedAt: T0 + 340 });
+    h.clock.advance(20); // T0 + 360: past signing + 300, inside broadcast end + 300
+    await h.service.sweep();
+    h.clock.advance(279); // T0 + 639
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: pending });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    h.stake.reveal();
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromStake: "3000000", fromReserve: "5000000", repayTx: pending.txHash } });
+    expect(applied(h)).toBe(1);
+  });
+
+  it("a cover recorded with no broadcast end (the process stopped mid-send) waits the transport's whole retry window plus the expiry", async () => {
+    const h = vault();
+    h.stake.coverCrashMidSend = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const pending = job(h, jobId).coverPending!;
+    expect(pending.broadcastEndedAt).toBeUndefined();
+    expect(COVER_TX_EXPIRY_NO_BROADCAST_END_SEC).toBe(Math.ceil(RELAY_REQUEST_MAX_MS / 1000) + COVER_TX_EXPIRY_SEC);
+    h.clock.advance(COVER_TX_EXPIRY_NO_BROADCAST_END_SEC - 1);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "released", coverPending: pending });
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
+    h.clock.advance(1);
+    await h.service.sweep();
+    expect(job(h, jobId).state).toBe("covered");
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+  });
+
+  it("a second cover that reverts while the expired first one turns out to have landed resolves from the first, without counting", async () => {
+    const h = vault(3_000_000n, 0n);
+    h.stake.coverLag = true; // cover A lands (3 of 8 paid from stake), unseen
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const first = job(h, jobId).coverPending!.txHash;
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    h.stake.bond(seller, 1_000_000n); // something to pay, so cover B is sent...
+    h.stake.revertCover = 1; // ...and reverts, also unseen at first
+    await h.service.sweep();
+    const second = job(h, jobId).coverPending!.txHash;
+    expect(second).not.toBe(first);
+    expect(job(h, jobId).coverEarlier).toEqual([first]);
+    h.stake.reveal();
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", cover: { owedUsdc: "8000000", fromStake: "3000000", fromReserve: "0", lenderLoss: "5000000", repayTx: first } });
+    expect(j.coverReverts).toBeUndefined();
+    expect(j.coverEarlier).toBeUndefined();
+    expect(stakeCalls(h, "cover")).toHaveLength(2);
+    expect(applied(h)).toBe(1);
+  });
+
+  it("a broadcast the relay rejects outright counts like a revert once it expired: 3 of them halt the job with cover_failed", async () => {
+    const h = vault();
+    h.stake.rejectBroadcast = 99;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    expect(job(h, jobId).coverPending).toMatchObject({ rejected: "INSUFFICIENT_PAYER_BALANCE", broadcastEndedAt: T0 });
+    expect(job(h, jobId).history.at(-1)).toMatchObject({ event: "error", detail: expect.stringContaining("rejected by the relay") });
+    for (let i = 0; i < 6; i++) {
+      h.clock.advance(COVER_TX_EXPIRY_SEC);
+      await h.service.sweep();
+    }
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "released", coverReverts: 3, coverHalted: "rejected by the relay: INSUFFICIENT_PAYER_BALANCE" });
+    expect(h.audits.filter((a) => a.type === "cover_failed")).toHaveLength(1);
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
+    h.clock.advance(COVER_TX_EXPIRY_SEC);
+    await h.service.sweep();
+    expect(stakeCalls(h, "cover")).toHaveLength(3);
+  });
+
+  it("a rejected broadcast whose earlier resubmission did land is resolved from its receipt, not counted", async () => {
+    const h = vault();
+    h.stake.rejectBroadcast = 1;
+    h.stake.rejectButLands = 1;
+    const { jobId } = await hire(h);
+    await h.service.deliver(jobId, BAD);
+    const pending = job(h, jobId).coverPending!;
+    expect(pending.rejected).toBeDefined();
+    await h.service.sweep();
+    const j = job(h, jobId);
+    expect(j).toMatchObject({ state: "covered", cover: { repayTx: pending.txHash, fromStake: "3000000" } });
+    expect(j.coverReverts).toBeUndefined();
+    expect(stakeCalls(h, "cover")).toHaveLength(1);
   });
 
   it("cover_unconfirmed is audited once per job, also after an earlier failure-path error", async () => {

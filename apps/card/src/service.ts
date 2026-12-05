@@ -16,12 +16,13 @@ import {
   type JobEvent,
   type JobState,
 } from "@casheth/engine";
+import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { CardConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment, type CreditPort, type ReceivableLookup } from "./credit.js";
 import { evaluate, type Evaluation, type JudgePort } from "./evaluate.js";
 import type { ReserveLedger } from "./reserve.js";
-import { CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
+import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
 
@@ -91,18 +92,28 @@ const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", 
 const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed"]);
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+/** When a pending cover can no longer be mined (see `COVER_TX_EXPIRY_SEC`). */
+const coverExpiresAt = (p: NonNullable<Job["coverPending"]>): number =>
+  p.broadcastEndedAt !== undefined ? p.broadcastEndedAt + COVER_TX_EXPIRY_SEC : p.signedAt + COVER_TX_EXPIRY_NO_BROADCAST_END_SEC;
 /** What a lookup after an unconfirmed finance attempt established. */
 type Reconciled = "funded" | "absent" | "unknown";
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
 
+/** Hedera refuses a transaction more than its valid duration (at most 180 s) after its transaction id's valid start. */
+const HEDERA_MAX_VALID_DURATION_SEC = 180;
+/** Clock skew, and the relay's and mirror's lag in showing a receipt. */
+const COVER_EXPIRY_MARGIN_SEC = 120;
 /**
- * Vault mode: when a recorded cover transaction has no receipt this long after it was signed, it can no longer be
- * mined, so a new one may be sent. The JSON-RPC relay submits the signed transaction to Hedera at once as an
- * `EthereumTransaction` whose transaction id starts its valid window then; Hedera refuses a transaction more than its
- * valid duration (at most 180 s) after that start. 120 s more cover clock skew and the relay's and mirror's lag in
- * showing a receipt.
+ * Vault mode: when a recorded cover transaction has no receipt this long after its broadcast call ended, it can no
+ * longer be mined, so a new one may be sent. Until the call ends the transport may resubmit the signed bytes, and the
+ * relay submits each one to Hedera at once as an `EthereumTransaction` whose valid window starts then.
  */
-export const COVER_TX_EXPIRY_SEC = 300;
+export const COVER_TX_EXPIRY_SEC = HEDERA_MAX_VALID_DURATION_SEC + COVER_EXPIRY_MARGIN_SEC;
+/**
+ * The same for a cover whose broadcast end was never recorded (the process stopped mid-send): the broadcast may have
+ * kept resubmitting for the relay transport's whole retry window (`RELAY_REQUEST_MAX_MS`) after signing.
+ */
+export const COVER_TX_EXPIRY_NO_BROADCAST_END_SEC = Math.ceil(RELAY_REQUEST_MAX_MS / 1000) + COVER_TX_EXPIRY_SEC;
 /** Vault mode: after this many reverted cover transactions a job stops sending covers until an operator acts. */
 export const MAX_COVER_REVERTS = 3;
 
@@ -718,9 +729,11 @@ export class JobService {
    * Vault mode cover of a released, funded job, recorded once in `job.cover` (resumable); true once it is recorded and
    * paid. With a stake lock (recorded, or found on chain) the vault pays, and the split always comes from the cover
    * transaction's own `Covered` log:
-   * - the signed transaction's hash is stored (`coverPending`) before it is broadcast; a retry reads that receipt
-   *   (`coverOutcome`): mined → its split; reverted → counted (`coverReverted`); not found → wait, and send a new one
-   *   only once it expired (`COVER_TX_EXPIRY_SEC`);
+   * - the signed transaction's hash is stored (`coverPending`) before it is broadcast, and the end of the broadcast
+   *   call when it returns or throws; a retry reads that receipt (`coverOutcome`): mined → its split; reverted →
+   *   counted (`coverFailed`); not found → wait, and send a new one only once it expired (`coverExpiresAt`). A
+   *   broadcast the relay rejected outright is waited for the same way (an earlier resubmission may have landed) and
+   *   counted when it expires;
    * - with no hash on record, `StakePort.cover` falls back to the vault's mirror logs when nothing is owed or the lock
    *   was emptied, and reports `NothingToPay` when neither stake nor reserve can pay (the whole amount owed is the
    *   lenders' loss, `cover_unfunded`).
@@ -761,12 +774,18 @@ export class JobService {
     if (pending) {
       const outcome = await stake.coverOutcome(receivableId, pending.txHash);
       if (outcome.status === "success") return this.recordVaultCover(job, outcome.split);
-      if (outcome.status === "reverted") return this.coverReverted(job, new VaultReverted("cover", pending.txHash, outcome.reason));
-      if (this.d.now() < pending.signedAt + COVER_TX_EXPIRY_SEC) {
+      if (outcome.status === "reverted") return this.coverFailed(job, pending.txHash, outcome.reason, new VaultReverted("cover", pending.txHash, outcome.reason));
+      if (this.d.now() < coverExpiresAt(pending)) {
         throw new Error(`cover transaction ${pending.txHash} has no receipt yet; waiting before sending another`);
       }
-      delete job.coverPending; // expired: it can no longer be mined
+      // Expired: it can no longer be mined. Kept as an earlier cover, in case a revert later shows it landed.
+      delete job.coverPending;
+      job.coverEarlier = [...(job.coverEarlier ?? []), pending.txHash];
       this.d.store.put(job);
+      if (pending.rejected) {
+        const reason = `rejected by the relay: ${pending.rejected}`;
+        return this.coverFailed(job, pending.txHash, reason, new Error(`cover transaction ${pending.txHash} was ${reason}`));
+      }
     }
     let split: Awaited<ReturnType<StakePort["cover"]>>;
     try {
@@ -776,9 +795,18 @@ export class JobService {
           job.coverPending = { txHash, signedAt: this.d.now() };
           this.d.store.put(job);
         },
+        onBroadcastEnded: () => {
+          if (!job.coverPending) return;
+          job.coverPending.broadcastEndedAt = this.d.now();
+          this.d.store.put(job);
+        },
       });
     } catch (err) {
-      if (err instanceof VaultReverted) return this.coverReverted(job, err);
+      if (err instanceof VaultReverted) return this.coverFailed(job, err.txHash, err.reason, err);
+      if (err instanceof BroadcastRejected && job.coverPending?.txHash === err.txHash) {
+        job.coverPending.rejected = err.reason;
+        this.d.store.put(job);
+      }
       if (!(err instanceof NothingToPay)) throw err;
       const owedUsdc = err.owed.toString();
       job.cover = { owedUsdc, fromStake: "0", fromReserve: "0", lenderLoss: owedUsdc };
@@ -792,30 +820,38 @@ export class JobService {
   private recordVaultCover(job: Job, s: Awaited<ReturnType<StakePort["cover"]>>): boolean {
     job.cover = { owedUsdc: s.owed.toString(), fromStake: s.fromStake.toString(), fromReserve: s.fromReserve.toString(), lenderLoss: s.lenderLoss.toString(), repayTx: s.txHash };
     delete job.coverPending;
+    delete job.coverEarlier;
     this.d.store.put(job);
     return true;
   }
 
   /**
-   * A cover transaction was mined reverted: the hash is cleared and the revert counted. Below `MAX_COVER_REVERTS` the
-   * error is thrown (recorded; the next sweep sends a new cover). At the limit the job is halted for an operator: one
-   * `cover_failed` history entry (public) and audit line with the reason, and no further sends.
+   * A cover transaction failed: mined reverted, or rejected by the relay and expired. First, an earlier cover of this
+   * job (expired or rejected) whose receipt now shows it landed resolves the job: the failure was only the second cover
+   * finding the lenders paid, and is not counted. Otherwise the hash is cleared and the failure counted. Below
+   * `MAX_COVER_REVERTS` `err` is thrown (recorded; the next sweep sends a new cover). At the limit the job is halted for
+   * an operator: one `cover_failed` history entry (public) and audit line with the reason, and no further sends.
    */
-  private coverReverted(job: Job, err: VaultReverted): false {
+  private async coverFailed(job: Job, txHash: Hex, revertReason: string | undefined, err: Error): Promise<boolean> {
     delete job.coverPending;
+    for (const earlier of job.coverEarlier ?? []) {
+      if (earlier === txHash) continue;
+      const outcome = await this.d.stake!.coverOutcome(job.receivableId!, earlier);
+      if (outcome.status === "success") return this.recordVaultCover(job, outcome.split);
+    }
     const reverts = (job.coverReverts ?? 0) + 1;
     job.coverReverts = reverts;
     if (reverts < MAX_COVER_REVERTS) {
       this.d.store.put(job);
       throw err;
     }
-    const reason = err.reason ?? "unknown (no revert data)";
+    const reason = revertReason ?? "unknown (no revert data)";
     const at = this.d.now();
     job.coverHalted = reason;
-    job.history.push({ at, event: "cover_failed", detail: `${reverts} reverted covers, last ${err.txHash}: ${reason}` });
+    job.history.push({ at, event: "cover_failed", detail: `${reverts} failed covers, last ${txHash}: ${reason}` });
     this.d.store.put(job);
-    this.d.audit?.({ type: "cover_failed", jobId: job.id, at, fields: { receivableId: job.receivableId, reverts, reason, txHash: err.txHash } });
-    this.d.log?.("card job: cover halted after repeated reverts; an operator must act", { jobId: job.id, reason });
+    this.d.audit?.({ type: "cover_failed", jobId: job.id, at, fields: { receivableId: job.receivableId, reverts, reason, txHash } });
+    this.d.log?.("card job: cover halted after repeated failures; an operator must act", { jobId: job.id, reason });
     return false;
   }
 

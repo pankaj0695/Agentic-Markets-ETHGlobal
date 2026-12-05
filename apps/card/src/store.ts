@@ -56,10 +56,13 @@ export type Job = {
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; repayTx?: Hex };
   /**
    * Vault mode, write-ahead: the signed cover transaction, stored before it is broadcast and cleared once its outcome
-   * is known. While set, a retry reads that transaction's receipt instead of covering again.
+   * is known; `broadcastEndedAt` when the broadcast call returned or threw, `rejected` when the relay refused it. While
+   * set, a retry reads that transaction's receipt instead of covering again.
    */
-  coverPending?: { txHash: Hex; signedAt: number };
-  /** Vault mode: cover transactions of this job that were mined reverted. */
+  coverPending?: { txHash: Hex; signedAt: number; broadcastEndedAt?: number; rejected?: string };
+  /** Vault mode: covers of this job that expired unseen or were rejected by the relay; one may still prove it landed. */
+  coverEarlier?: Hex[];
+  /** Vault mode: cover transactions of this job that were mined reverted, or rejected by the relay and expired. */
   coverReverts?: number;
   /** Vault mode: set after the third cover revert (the last reason): no cover is sent again until an operator clears it. */
   coverHalted?: string;

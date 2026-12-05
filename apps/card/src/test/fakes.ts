@@ -5,7 +5,17 @@ import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
-import { CoverEventMissing, MAX_LOCKS_PER_OPERATOR, NothingToPay, VaultReverted, type CoverOutcome, type CoverSplit, type StakePort } from "../stake.js";
+import {
+  BroadcastRejected,
+  CoverEventMissing,
+  MAX_LOCKS_PER_OPERATOR,
+  NothingToPay,
+  VaultReverted,
+  type CoverOptions,
+  type CoverOutcome,
+  type CoverSplit,
+  type StakePort,
+} from "../stake.js";
 import type { Job } from "../store.js";
 import { HoldNotCapturable, type CardEvent, type HoldDetails, type StripePort } from "../stripe.js";
 
@@ -215,6 +225,15 @@ export class FakeStake implements StakePort {
   /** The next this many `cover` calls are mined reverted with `revertReason`. */
   revertCover = 0;
   revertReason = "ROUTER_FAILED";
+  /** The next this many `cover` calls are refused by the relay's precheck (`BroadcastRejected`): nothing is mined... */
+  rejectBroadcast = 0;
+  rejectReason = "INSUFFICIENT_PAYER_BALANCE";
+  /** ...unless this many of those rejections came after an earlier resubmission of the same bytes that did land. */
+  rejectButLands = 0;
+  /** The next this many `cover` calls stop after `onSigned`, mid-broadcast (the process died): no end is reported. */
+  coverCrashMidSend = 0;
+  /** Runs during each cover broadcast, after `onSigned` (a test can move its clock: a broadcast that keeps resending). */
+  duringBroadcast: (() => void | Promise<void>) | undefined;
   private txs = 0;
 
   constructor(private readonly credit: FakeCredit) {}
@@ -291,7 +310,7 @@ export class FakeStake implements StakePort {
     return this.waterfall(receivableId);
   }
 
-  async cover(receivableId: Hex, o: { onSigned?(txHash: Hex): void | Promise<void>; since?: number } = {}) {
+  async cover(receivableId: Hex, o: CoverOptions = {}) {
     this.enter("cover", [receivableId]);
     const id = receivableId.toLowerCase();
     const l = this.locks.get(id);
@@ -305,17 +324,45 @@ export class FakeStake implements StakePort {
     if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
     const txHash = this.tx();
     await o.onSigned?.(txHash);
+    if (this.coverCrashMidSend > 0) {
+      this.coverCrashMidSend--;
+      throw new Error("cover: the process stopped during the broadcast");
+    }
+    await this.duringBroadcast?.();
     if (this.coverNeverMined > 0) {
       this.coverNeverMined--;
+      await o.onBroadcastEnded?.();
       throw new Error("cover: relay 502, the transaction was not broadcast");
+    }
+    if (this.rejectBroadcast > 0) {
+      this.rejectBroadcast--;
+      if (this.rejectButLands > 0) {
+        this.rejectButLands--;
+        this.applyCover(receivableId, l, now, txHash);
+      }
+      await o.onBroadcastEnded?.();
+      throw new BroadcastRejected("cover", txHash, this.rejectReason);
     }
     if (this.revertCover > 0) {
       this.revertCover--;
       this.receipts.set(txHash, { status: "reverted", reason: this.revertReason, visible: !this.coverLag });
+      await o.onBroadcastEnded?.();
       if (this.coverLag) throw new Error("cover: receipt wait timed out");
       throw new VaultReverted("cover", txHash, this.revertReason);
     }
+    const out = this.applyCover(receivableId, l, now, txHash);
+    await o.onBroadcastEnded?.();
+    if (this.coverLag) throw new Error("cover: receipt wait timed out");
+    if (this.coverLostResponse > 0) {
+      this.coverLostResponse--;
+      throw new Error("cover: response lost");
+    }
+    return { ...out };
+  }
 
+  /** The vault's cover on chain: stake, reserve, debt and locks change and the lenders are paid; visible unless lagging. */
+  private applyCover(receivableId: Hex, l: StakeLock, now: CoverSplit, txHash: Hex): CoverSplit & { txHash: Hex } {
+    const id = receivableId.toLowerCase();
     const op = l.operator.toLowerCase();
     this.stakes.set(op, this.stakeOf(l.operator) - now.fromStake);
     this.reserve -= now.fromReserve;
@@ -328,12 +375,7 @@ export class FakeStake implements StakePort {
     const visible = !this.coverLag;
     this.covered.set(id, { ...out, visible });
     this.receipts.set(txHash, { status: "success", split: out, visible });
-    if (this.coverLag) throw new Error("cover: receipt wait timed out");
-    if (this.coverLostResponse > 0) {
-      this.coverLostResponse--;
-      throw new Error("cover: response lost");
-    }
-    return { ...out };
+    return out;
   }
 
   async coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome> {
