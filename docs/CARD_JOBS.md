@@ -181,7 +181,7 @@ The service runs against Stripe test mode and the Hedera testnet stack described
 3. Forward Stripe webhooks to the service and copy the signing secret it prints (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`:
 
    ```bash
-   stripe listen --forward-to localhost:4050/webhooks/stripe
+   stripe listen --events payment_intent.amount_capturable_updated,payment_intent.canceled,charge.dispute.created --forward-to localhost:4050/webhooks/stripe
    ```
 
    Restart the service after changing the secret. The service handles `payment_intent.amount_capturable_updated`, `payment_intent.canceled` and `charge.dispute.created`; other events are ignored.
