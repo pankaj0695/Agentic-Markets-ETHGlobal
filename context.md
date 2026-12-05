@@ -22,7 +22,7 @@ A customer hires an AI agent and pays with a card. Stripe places a hold for the 
 | Attestor, evaluator and arbiter services | Built and reviewed twice; all findings fixed |
 | Governed mode in the service | Built and run live; two review rounds, all Critical and Important findings fixed; last fix being re-checked |
 | Chargebacks, reconciliation, governance CLI, agent revenue and cost ledger | Built and reviewed twice (764 service tests); ledger and reserves report verified live |
-| Financing-only redesign (no work verification, four loopholes closed) | Built, contract change reviewed, redeployed to testnet; live run pending lender liquidity |
+| Financing-only redesign (no work verification, four loopholes closed) | Built, contract change reviewed, redeployed to testnet; accept and reject run live (section 2j) |
 | Frontend: who checked the job, dispute button, public audit page | Built and reviewed (424 frontend tests, production build clean) |
 | Testnet deployment of the full stack | Done (block 43970397), wiring checked on chain |
 | Live run of the full stack | Passing job and failing job run end to end on testnet; dispute run blocked by lender caps (see 2f) |
@@ -185,6 +185,22 @@ The owner's direction: this project is agent financing, not work evaluation. The
 - **Lender liquidity:** `pnpm card:liquidity` ships one extra credit strategy for a lender with a larger per-buyer cap, without touching existing strategies; this is the workaround for the per-buyer exposure limit in the live credit contracts.
 - **Frontend:** owned by Pankaj from here; `frontend-notes.md` at the repo root describes the screens and the API for him.
 
+## 2j. Live run of the financing-only stack (testnet, 2026-12-06)
+
+Run on the redeployed stack with three attestors only (no evaluators or arbiters), Stripe in test mode, financing through the newly shipped lender strategy, and the Hedera audit topic switched on.
+
+| Step | Accepted job `job_cefd67b4f8014c09` | Rejected job `job_b059bfa1406995eb` |
+|---|---|---|
+| Hold attested by 2 of 3 attestors | `0xc5f2f16f9a80252501af5bc7c35639d4725ffdc57ecdfeed08742ef7cfa933ee` | on the audit topic, sequence 216 |
+| Lenders fund 4 USDC; stake locked with the 5% buffer | 4.2 USDC locked | 4.2 USDC locked, `0x282e20b07a050d4ddc27716cfb0567fcd83e5823f86c1f670cfa7de03099d281` |
+| Customer's decision | Accepted: card captured ($5 + $1.50 tip) | Rejected: card never charged |
+| Outcome | Settlement vault repaid lenders 4.019726 USDC, kept a 0.10 fee, 0.15 of the tip to lenders and 0.20 to the reserve: `0x663ba114b4e8eb6aadf3f21edebb2c67ef97f1ca20f9e578042d80d885e5f084`; stake released, hold closed | Hold voided on chain (`0xe6e0ca63206f822e557b2918cbd2fc2734de6db0e546052b0bd0c265a2e183ac`), lenders covered: 3.75 USDC of unspent advance taken back through the operator's allowance, stake cut from 6.0 to 5.730274 USDC, reserve untouched |
+| Operator's ledger entry | net +5.830274 USDC | net -0.269726 USDC (its data purchase and the lenders' fee) |
+
+- **Audit trail on Hedera Consensus Service:** topic `0.0.11338927` now carries both sides of each job, interleaved by time: the credit side from the MCP server (receivable uploaded, confirmed, NFT minted, facility funded, spend reserved and committed) and the card side from the card service (`CardHoldAttested`, `CardFunded`, `CardStakeLocked`, `CardCustomerRejected`, `CardHoldVoided`, `CardCovered`, and the settlement events for the accepted job). The job's public audit view lists the sequence numbers. It is enabled by setting `CARD_HCS_TOPIC_ID`; for this run it was set in the run script only, not in `.env`.
+- **What the run showed about operations:** gas is the fragile part. The coordinator (opens facilities) and the relayer (sends card-stack transactions) each ran out of test HBAR once; the service waited and completed the cover by itself after the top-up. Test HBAR across the demo accounts is now low (2.5 to 10 per account) and needs a faucet refill before a longer demo.
+- **Not run live on this stack:** a chargeback, the captured shield (settlement with a short float), and the withdrawal hold. All three are covered by contract and service tests only.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -235,3 +251,4 @@ The owner's direction: this project is agent financing, not work evaluation. The
 - 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
 - 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
 - 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
+- 2026-12-06: Lender strategy with a larger per-buyer cap shipped; accepted and rejected jobs run end to end on the financing-only stack; card events published to the Hedera audit topic; financing-only review fixes landed (779 service tests).
