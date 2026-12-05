@@ -36,6 +36,17 @@ export function hieroClient(
   );
 }
 
+/** The relay transport's per-attempt timeout, retries after the first attempt, and base retry delay (doubled per retry by viem). */
+export const RELAY_TIMEOUT_MS = 60_000;
+export const RELAY_RETRY_COUNT = 5;
+export const RELAY_RETRY_DELAY_MS = 1_000;
+/**
+ * The longest one request can keep going, `eth_sendRawTransaction` included: every attempt runs to its timeout
+ * (`retryingFetch`'s own retries happen inside an attempt) and viem waits 1, 2, 4, 8 and 16 s between attempts. A
+ * signed transaction can reach the relay, and so Hedera, at any point in that window.
+ */
+export const RELAY_REQUEST_MAX_MS = (RELAY_RETRY_COUNT + 1) * RELAY_TIMEOUT_MS + RELAY_RETRY_DELAY_MS * (2 ** RELAY_RETRY_COUNT - 1);
+
 /** viem clients on chain 296 over `env.HEDERA_JSON_RPC_URL`; a wallet client only when a key is given. */
 export function evmClients(
   env: Env,
@@ -45,7 +56,7 @@ export function evmClients(
   // Hashio regularly takes longer than viem's 10 s default to answer eth_sendRawTransaction and answers 502 and
   // generic "RPC Request failed" errors now and then; both layers resend the same signed transaction (retrying a
   // response that was OK never happens), so retrying never double-sends.
-  const transport = http(env.HEDERA_JSON_RPC_URL, { timeout: 60_000, retryCount: 5, retryDelay: 1_000, fetchFn: retryingFetch() });
+  const transport = http(env.HEDERA_JSON_RPC_URL, { timeout: RELAY_TIMEOUT_MS, retryCount: RELAY_RETRY_COUNT, retryDelay: RELAY_RETRY_DELAY_MS, fetchFn: retryingFetch() });
   return {
     public: createPublicClient({ chain, transport }),
     wallet: privateKey
