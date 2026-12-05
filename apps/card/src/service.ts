@@ -251,13 +251,27 @@ export const WORKER_MAX_ATTEMPTS = 3;
 /** ...and no sooner than this many seconds after its last failure (and never after the job's deadline). */
 export const WORKER_RETRY_AFTER_SEC = 60;
 /**
- * Governed mode: lock refusals no operator causes (a guardian pause, a relay or mirror read that lags the funding).
- * An advance unwound after any other refusal suspends the operator when the last lock attempt at the deadline was
- * refused for it, or it was seen at least twice in the retry window: with the guarantor's check run one job per seller
- * and counting what its other jobs need, an honest operator no longer reaches a stake, lock-count or allowance refusal
- * by concurrency alone, and a single stale refusal (N-2) alone suspends nobody.
+ * Governed mode: the lock refusals the operator itself causes (its allowance, its debt, its free stake, its locks). An
+ * advance unwound after one of these suspends the operator when the last lock attempt at the deadline was refused for
+ * it, or it was seen at least twice in the retry window: with the guarantor's check run one job per seller and counting
+ * what its other jobs need, an honest operator no longer reaches them by concurrency alone, and a single stale refusal
+ * alone suspends nobody. Any other refusal (a pause, a lagging read, `NOT_CONTROLLER` after a controller rotation, an
+ * unknown error) never suspends; it is logged.
  */
-const UNWIND_EXEMPT_REFUSALS: ReadonlySet<string> = new Set(["EnforcedPause", "NOT_FINANCED", "NOT_ATTESTED", "LOCK_EXISTS"]);
+const OPERATOR_REFUSALS: ReadonlySet<string> = new Set([
+  // its allowance
+  "OPERATOR_RECAPTURE_NOT_APPROVED",
+  "RECAPTURE_NOT_APPROVED",
+  // its debt
+  "OPERATOR_HAS_DEBT",
+  "HAS_DEBT",
+  // its free stake (a withdrawal included) and its locks
+  "OPERATOR_NO_FREE_STAKE",
+  "INSUFFICIENT_FREE_STAKE",
+  "LOCK_TOO_SMALL",
+  "OPERATOR_LOCK_LIMIT",
+  "TOO_MANY_LOCKS",
+]);
 /** A non-exempt lock refusal seen this many times in the retry window suspends the operator at the unwind. */
 const REPEATED_REFUSALS = 2;
 /** The sweep publishes at most this many ledger entries to HCS per run, so a backfill never holds it for long. */
@@ -1102,7 +1116,8 @@ export class JobService {
     // An attempt that failed for any other reason (a transport error) clears the last refusal: it may be stale.
     if (reason) {
       job.lockRefusal = reason;
-      if (!UNWIND_EXEMPT_REFUSALS.has(reason)) job.lockRefusals = { ...job.lockRefusals, [reason]: (job.lockRefusals?.[reason] ?? 0) + 1 };
+      if (OPERATOR_REFUSALS.has(reason)) job.lockRefusals = { ...job.lockRefusals, [reason]: (job.lockRefusals?.[reason] ?? 0) + 1 };
+      else this.d.log?.("card job: stake lock refused for a reason the operator does not cause; it will not be suspended for it", { jobId: job.id, reason });
     } else delete job.lockRefusal;
     this.recordError(job, "stake lock", err);
     return false;
@@ -1123,7 +1138,7 @@ export class JobService {
         return true;
       }
       const last = lockRefusalOf(err);
-      const suspendFor = last && !UNWIND_EXEMPT_REFUSALS.has(last) ? last : this.repeatedRefusal(job);
+      const suspendFor = last && OPERATOR_REFUSALS.has(last) ? last : this.repeatedRefusal(job);
       if (suspendFor) {
         job.unwindSuspendFor = suspendFor;
         this.d.store.put(job);

@@ -88,6 +88,22 @@ describe("the guarantor's check, one job per seller at a time (S2 re-review N-1)
   });
 });
 
+describe("only refusals the operator causes suspend it (S3 re-review 2 N-2)", () => {
+  it("a lock refused NOT_CONTROLLER (a controller rotation) through the deadline unwinds the advance but suspends nobody, and says why", async () => {
+    const h = setup();
+    h.credit.afterFund = () => void (h.stake.lockRefusedWith = "NOT_CONTROLLER");
+    const { jobId } = await hire(h);
+    expect(job(h, jobId).lockRefusal).toBe("NOT_CONTROLLER");
+    await h.service.sweep();
+    h.clock.advance(3_601);
+    await h.service.sweep();
+    expect(job(h, jobId)).toMatchObject({ state: "covered", cover: { fromGuarantor: "8000000" } });
+    expect(job(h, jobId).lockRefusals).toBeUndefined();
+    expect(audited(h, "operator_suspended")).toEqual([]);
+    expect(h.logs.some((l) => l.line.startsWith("card job: stake lock refused for a reason the operator does not cause") && l.fields?.reason === "NOT_CONTROLLER")).toBe(true);
+  });
+});
+
 describe("what the seller has already promised (S3 review M-1)", () => {
   it("a sibling whose finance outcome is unknown is counted as needing a lock of its price", async () => {
     const h = setup({ stake: 10_000_000n, allowance: 60_000_000n });

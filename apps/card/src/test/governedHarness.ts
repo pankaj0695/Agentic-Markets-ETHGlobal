@@ -65,6 +65,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
   const hcs = new FakeHcs();
   let seq = 0;
   const audits: { type: string; jobId: string; at: number; fields: Record<string, unknown> }[] = [];
+  const logs: { line: string; fields?: Record<string, unknown> }[] = [];
   const reserve = new ReserveLedger(undefined, { reserveUsdc: 0n, stakes: {} }, { now: clock.now });
   const deps: ConstructorParameters<typeof JobService>[0] = {
     config,
@@ -95,11 +96,12 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint 
     now: clock.now,
     randomBytes: (n: number) => Buffer.alloc(n, ++seq),
     audit: (e) => audits.push(e),
+    log: (line, fields) => logs.push({ line, ...(fields ? { fields } : {}) }),
   };
   const service = new JobService(deps);
   /** The same ports without `governed`: the service as it was before governed mode. */
   const plain = () => new JobService({ ...deps, governed: undefined });
-  return { clock, config, store, stripe, credit, stake, gov, worker, payout, hcs, service, audits, reserve, plain };
+  return { clock, config, store, stripe, credit, stake, gov, worker, payout, hcs, service, audits, logs, reserve, plain };
 }
 export type H = ReturnType<typeof setup>;
 

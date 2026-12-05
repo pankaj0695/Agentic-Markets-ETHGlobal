@@ -237,6 +237,8 @@ export class FakeStake implements StakePort {
   passed: ((receivableId: Hex) => boolean) | undefined;
   /** V2: the guardian paused new locks. */
   pausedNow = false;
+  /** V2: every lock is refused with this custom error (for example NOT_CONTROLLER after a controller rotation). */
+  lockRefusedWith: string | undefined;
   /** V2: the chargeback recorded per receivable, and the stake each operator has frozen. */
   readonly chargebacks = new Map<string, ChargebackRecord>();
   readonly frozen = new Map<string, bigint>();
@@ -397,6 +399,7 @@ export class FakeStake implements StakePort {
     const free = this.stakeOf(operator) - this.lockedOf(operator);
     if (this.version === 2) {
       if (this.pausedNow) throw new VaultRefused("lock", "EnforcedPause");
+      if (this.lockRefusedWith) throw new VaultRefused("lock", this.lockRefusedWith);
       // The vault sizes the lock: min(free stake, funded); what was sent is only the minimum.
       const funded = r?.fundedUsdc ?? 0n;
       const sized = free < funded ? free : funded;
