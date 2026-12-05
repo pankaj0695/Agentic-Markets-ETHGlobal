@@ -84,3 +84,32 @@ describe("evaluate", () => {
     await expect(evaluate({ brief: "b", criteria, deliverable: good, judge })).rejects.toThrow("boom");
   });
 });
+
+describe("adversarial input", () => {
+  const loose = { minChars: 0, minSources: 1, mustInclude: [] };
+  const timed = (fn: () => unknown) => {
+    const t = performance.now();
+    fn();
+    return performance.now() - t;
+  };
+
+  it("scans a 60k run of trailing punctuation in linear time", () => {
+    const text = "https://a" + ".".repeat(60_000) + "x";
+    expect(timed(() => deterministicChecks(loose, text))).toBeLessThan(200);
+  });
+
+  it("does not scan oversize text for URLs", () => {
+    const text = "https://a.example/x ".repeat(100_000);
+    let checks: ReturnType<typeof deterministicChecks> = [];
+    expect(timed(() => { checks = deterministicChecks(loose, text); })).toBeLessThan(200);
+    const sources = byName(checks)["sources"]!;
+    expect(sources.ok).toBe(false);
+    expect(sources.detail).toMatch(/too large/i);
+    expect(byName(checks)["max_size"]!.ok).toBe(false);
+  });
+
+  it("evaluates a 2,000,000-char dotted text quickly", () => {
+    const text = "https://a" + ".".repeat(2_000_000) + "x";
+    expect(timed(() => deterministicChecks(loose, text))).toBeLessThan(200);
+  });
+});
