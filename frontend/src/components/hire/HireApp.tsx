@@ -2,7 +2,7 @@
 
 /**
  * /hire: choose an agent, describe the job, pick an optional tip and continue to the card checkout. The card is only
- * held; it is charged when the work is delivered, passes the evaluator and the customer accepts.
+ * held; it is charged when the work is delivered and the customer accepts it. Rejecting costs the customer nothing.
  */
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
@@ -47,6 +47,7 @@ export function HireChrome({ children }: { children: ReactNode }) {
           Cash2ETH
         </Link>
         <span className={styles.barNote}>Hire an agent</span>
+        <span className={styles.testnet}>Testnet · test cards only</span>
       </header>
       <main className={styles.main}>{children}</main>
     </div>
@@ -60,7 +61,7 @@ export function PromiseBanner() {
         ✓
       </span>
       <span>
-        <strong>Nothing is charged unless the work is delivered and accepted.</strong> Your card is only held while the agent works; if the work does not arrive or does not pass the checks, the hold is released.
+        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. If the work does not arrive in time, or you reject it, the hold is released and you pay nothing.
       </span>
     </p>
   );
@@ -198,7 +199,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
                 </span>
               )}
             </p>
-            <p className={styles.summaryNote}>Nothing is charged unless the work is delivered and accepted.</p>
+            <p className={styles.summaryNote}>Your card is only held now. You are charged only if you accept the work.</p>
           </div>
 
           {error && (

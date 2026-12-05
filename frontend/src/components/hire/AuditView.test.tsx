@@ -124,4 +124,32 @@ describe("AuditView, financing-only mode", () => {
     const block = await screen.findByRole("region", { name: /how this job was financed and settled/i });
     expect(block).toHaveTextContent(/card captured and lenders repaid/i);
   });
+
+  it("shows where the money went, with a HashScan link per transaction, and links to the ledger and reserves", async () => {
+    const job = { ...auditFoSettled, fundedUsdc: "4000000", receivableId: "0xaf5c", holdHash: "0xb92e", txs: { finance: "0x4207", lock: "0x6907", repay: "0x1081" } };
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => job) })} />);
+    const money = await screen.findByRole("region", { name: /money/i });
+    expect(within(money).getByTestId("funded")).toHaveTextContent("$4.00");
+    const links = within(money).getAllByRole("link", { name: /view on hashscan/i }) as HTMLAnchorElement[];
+    expect(links.map((a) => a.href)).toEqual(["https://hashscan.io/testnet/transaction/0x4207", "https://hashscan.io/testnet/transaction/0x6907", "https://hashscan.io/testnet/transaction/0x1081"]);
+    expect(money).toHaveTextContent("0xaf5c");
+    expect(screen.getByRole("link", { name: /profit and loss/i })).toHaveAttribute("href", `/audit/agents/${job.agentId}`);
+    expect(screen.getByRole("link", { name: /proof of reserves/i })).toHaveAttribute("href", "/audit/reserves");
+  });
+
+  it("words every failure code for the public, and shows an unknown one as is", async () => {
+    const { unmount } = render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => ({ ...auditFoRejected, failure: "DEADLINE_PASSED" })) })} />);
+    expect(await screen.findByTestId("audit-failure")).toHaveTextContent("The agent did not deliver in time, so the card was not charged.");
+    unmount();
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => ({ ...auditFoRejected, failure: "BRAND_NEW" })) })} />);
+    expect(await screen.findByTestId("audit-failure")).toHaveTextContent("Stopped: BRAND_NEW.");
+  });
+
+  it("lists the job's messages on the Hedera audit trail", async () => {
+    const job = { ...auditFoSettled, hcs: [{ type: "CardFunded", sequence: 12 }, { type: "CardSettled" }] };
+    render(<AuditView jobId="job_1" deps={deps({ getAudit: vi.fn(async () => job) })} />);
+    const trail = await screen.findByRole("region", { name: /hedera audit trail/i });
+    expect(trail).toHaveTextContent(/message #12/);
+    expect(trail).toHaveTextContent(/waiting to be published/);
+  });
 });

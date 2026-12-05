@@ -6,6 +6,8 @@
 import type { JobState } from "./format";
 
 export const CARD_URL = process.env.NEXT_PUBLIC_CARD_URL || "http://localhost:4050";
+/** The HCS topic the card service publishes its events, ledger entries and reserve digests to (optional: links only). */
+export const CARD_HCS_TOPIC = process.env.NEXT_PUBLIC_CARD_HCS_TOPIC_ID || "";
 
 export type Agent = {
   id: string;
@@ -59,7 +61,15 @@ export type PublicJob = {
 
 /** `GET /audit/jobs/:id`: the public view, with no brief, deliverable or token. Governed fields are as in `PublicJob`. */
 export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover" | "rejected"> & {
+  /** Every transaction the job holds: `finance`, `lock`, `release`, `cover`, `repay` (EVM hashes) and `tip` (a Hedera id). */
   txs?: Record<string, string>;
+  /** keccak256 of the Stripe payment intent id, never the id itself. */
+  holdHash?: string;
+  receivableId?: string;
+  /** USDC base units the lenders advanced. */
+  fundedUsdc?: string;
+  /** The job's money events on the HCS audit trail, with their sequence number once published. */
+  hcs?: { type: string; sequence?: number; publishedAt?: number }[];
   /** The audit view publishes each check's name and result only. */
   evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean; detail?: string }[] };
 };

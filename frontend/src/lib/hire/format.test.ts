@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeFor, dollars, hashscanContract, hashscanTx, timeLeft, usdc, stateLabel, tipOptions, type JobState } from "./format";
+import { chargeFor, dollars, failureText, GENERIC_FAILURE, hashscanContract, hashscanTopic, hashscanTx, isFinal, signedUsdc, timeLeft, usdc, stateLabel, tipOptions, type JobState } from "./format";
 
 const ALL: JobState[] = ["requested", "held", "financed", "delivered", "passed", "accepted", "captured", "settled", "failed", "released", "covered", "cancelled"];
 
@@ -21,12 +21,12 @@ describe("stateLabel", () => {
     expect(stateLabel("requested")).toBe("Waiting for card confirmation");
     expect(stateLabel("held")).toBe("Card hold placed");
     expect(stateLabel("financed")).toBe("Agent is working");
-    expect(stateLabel("delivered")).toBe("Checking the work");
+    expect(stateLabel("delivered")).toBe("Preparing your result");
     expect(stateLabel("passed")).toBe("Ready for your review");
-    expect(stateLabel("accepted")).toBe("Finalising payment");
-    expect(stateLabel("captured")).toBe("Finalising payment");
+    expect(stateLabel("accepted")).toBe("Charging your card");
+    expect(stateLabel("captured")).toBe("Paid, repaying the lenders");
     expect(stateLabel("settled")).toBe("Paid");
-    expect(stateLabel("failed")).toBe("Work was not delivered");
+    expect(stateLabel("failed")).toBe("Job stopped, nothing charged");
     for (const s of ["covered", "released", "cancelled"] as const) expect(stateLabel(s)).toBe("Nothing charged");
   });
   it("does not throw for an unknown state", () => {
@@ -92,5 +92,40 @@ describe("timeLeft", () => {
     expect(timeLeft(1045, 1000)).toBe("45 s");
     expect(timeLeft(1000 + 125, 1000)).toBe("2 min 5 s");
     expect(timeLeft(1000 + 3 * 3600 + 120, 1000)).toBe("3 h 2 min");
+  });
+});
+
+describe("isFinal", () => {
+  it("treats settled, covered and cancelled as final", () => {
+    for (const state of ["settled", "covered", "cancelled"] as const) expect(isFinal({ state, history: [] })).toBe(true);
+  });
+  it("treats released as final only when nothing was advanced", () => {
+    expect(isFinal({ state: "released", history: [{ event: "created" }] })).toBe(true);
+    expect(isFinal({ state: "released", fundedUsdc: "4000000", history: [] })).toBe(false);
+    expect(isFinal({ state: "released", history: [{ event: "financed" }] })).toBe(false);
+  });
+  it("treats moving states as not final", () => {
+    for (const state of ["failed", "accepted", "captured", "passed"] as const) expect(isFinal({ state, history: [] })).toBe(false);
+  });
+});
+
+describe("failureText", () => {
+  it("words the known codes for the customer", () => {
+    expect(failureText("CUSTOMER_REJECTED")).toEqual({ text: "You rejected this result. Your card hold was released and you were not charged.", known: true });
+    expect(failureText("ABANDONED").text).toMatch(/checkout was not completed/i);
+  });
+  it("falls back to a generic sentence for an unknown code", () => {
+    expect(failureText("SOMETHING_NEW")).toEqual({ text: GENERIC_FAILURE, known: false });
+  });
+});
+
+describe("signedUsdc and hashscanTopic", () => {
+  it("formats negative base units", () => {
+    expect(signedUsdc("-10849")).toBe("-$0.010849");
+    expect(signedUsdc("6076329")).toBe("$6.076329");
+  });
+  it("links a topic and one message", () => {
+    expect(hashscanTopic("0.0.5")).toBe("https://hashscan.io/testnet/topic/0.0.5");
+    expect(hashscanTopic("0.0.5", 7)).toBe("https://hashscan.io/testnet/topic/0.0.5/message/7");
   });
 });

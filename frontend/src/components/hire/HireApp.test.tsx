@@ -38,7 +38,7 @@ describe("HireApp", () => {
     render(<HireApp deps={deps()} />);
     await screen.findByRole("radio", { name: /Copy Writer/ });
     expect(screen.getByTestId("summary")).toHaveTextContent("$12.50");
-    expect(screen.getByTestId("summary")).toHaveTextContent(/nothing is charged unless the work is delivered and accepted/i);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/only held now\. You are charged only if you accept the work/i);
     await user.click(screen.getByRole("radio", { name: /20%/ }));
     expect(screen.getByTestId("summary")).toHaveTextContent("$15.00");
   });

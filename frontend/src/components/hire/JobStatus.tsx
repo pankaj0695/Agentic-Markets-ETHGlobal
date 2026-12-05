@@ -1,14 +1,15 @@
 "use client";
 
 /**
- * /hire/[id]: the customer's view of one job. Polls the card service every 3 seconds until the job is final, shows
- * progress, the evaluator's checks and, once the work passed, the deliverable with a rating and "Accept and pay".
- * The deliverable is agent-written text: it is rendered as plain text only.
+ * /hire/[id]: the customer's view of one job. Polls the card service every 3 seconds until the job is final (every
+ * 15 seconds while the customer must decide), shows progress, the deadlines and, once the work is ready, the
+ * deliverable with a rating, "Accept and pay" and "Reject and release my card". In financing-only mode (the default)
+ * nobody judges the work: the customer decides. The deliverable is agent-written text: it is rendered as plain text.
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, rejectJob, type PublicJob } from "@/lib/hire/api";
-import { chargeFor, dollars, isTerminal, stateLabel } from "@/lib/hire/format";
+import { chargeFor, dollars, failureText, isFinal, stateLabel, timeLeft } from "@/lib/hire/format";
 import { GovernedBlock, isGoverned, useNowSec } from "./GovernedBlock";
 import { HireChrome, PromiseBanner } from "./HireApp";
 import styles from "./Hire.module.css";
@@ -30,15 +31,17 @@ const defaultDeps: JobStatusDeps = {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Progress steps and the history event that completes each. */
-const STEPS: { event: string; label: string }[] = [
-  { event: "holdConfirmed", label: "Card hold placed" },
-  { event: "financed", label: "Agent started the work" },
-  { event: "delivered", label: "Work delivered" },
-  { event: "evaluatedPass", label: "Work checked" },
-  { event: "accepted", label: "You accepted" },
-  { event: "repaid", label: "Payment complete" },
-];
+/** Progress steps and the history event that completes each. `evaluatedPass` is "checked" only when someone checks. */
+function stepsFor(financingOnly: boolean): { event: string; label: string }[] {
+  return [
+    { event: "holdConfirmed", label: "Card hold placed" },
+    { event: "financed", label: "Lenders funded the agent" },
+    { event: "delivered", label: "Work delivered" },
+    { event: "evaluatedPass", label: financingOnly ? "Ready for your review" : "Work checked" },
+    { event: "accepted", label: "You accepted" },
+    { event: "repaid", label: "Paid, lenders repaid" },
+  ];
+}
 
 function storedToken(jobId: string): string | undefined {
   try {
@@ -66,9 +69,11 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [rejectError, setRejectError] = useState<string | undefined>();
-  const nowSec = useNowSec(job?.verdict?.finalAt);
+  // The clock ticks while a deadline is on screen: the dispute window, the agent's deadline or the accept-by time.
+  const nowSec = useNowSec(job?.verdict?.finalAt ?? (job?.state === "financed" ? job.deadline : job?.state === "passed" ? job.acceptBy : undefined));
   // Bumped when an accept resolves, so a poll that began earlier cannot overwrite the newer job.
   const generation = useRef(0);
+  const lastState = useRef<PublicJob["state"] | undefined>(undefined);
 
   // A token from the checkout return URL is saved for reloads, then taken out of the address bar (history, screen
   // shares). If it cannot be saved it stays in the address, so a reload still works.
@@ -110,8 +115,9 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         failures = 0;
         if (started === generation.current) {
           setJob(j);
+          lastState.current = j.state;
           setLoadError(undefined);
-          again = !isTerminal(j.state);
+          again = !isFinal(j);
         }
       } catch (e) {
         if (stopped) return;
@@ -120,7 +126,9 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         // A wrong token or an unknown job will not fix itself; anything else may be a blip.
         again = !(e instanceof CardApiError && (e.status === 401 || e.status === 404));
       }
-      if (again && !stopped) timer = setTimeout(() => void tick(), failures > 0 ? Math.min(base * 2 ** (failures - 1), Math.max(30_000, base)) : base);
+      // While the customer must decide nothing moves on its own for a day, so the page asks less often.
+      const waiting = lastState.current === "passed" ? base * 5 : base;
+      if (again && !stopped) timer = setTimeout(() => void tick(), failures > 0 ? Math.min(base * 2 ** (failures - 1), Math.max(30_000, base)) : waiting);
     };
     timer = setTimeout(() => void tick(), 0);
     return () => {
@@ -204,15 +212,20 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
   const done = new Set(job?.history.map((h) => h.event));
   if (job?.state === "settled") done.add("repaid");
   const stopped = !!job && NO_CHARGE.has(job.state);
+  // Financing-only mode: nobody judges the work, so the job carries neither a verdict nor a dispute.
+  const financingOnly = !!job && !job.verdict && !job.dispute && !job.evaluation;
+  const STEPS = stepsFor(financingOnly);
   const currentIdx = stopped ? -1 : STEPS.findIndex((s) => !done.has(s.event));
   const tone = !job ? "" : job.state === "settled" ? styles.toneOk : NO_CHARGE.has(job.state) ? styles.toneMuted : styles.toneLive;
   const charge = job ? chargeFor(job.priceCents, job.maxTipCents, rating) : undefined;
   const disputeOpen = job?.dispute?.status === "open";
   const canDispute = !!job && job.state === "passed" && !!job.verdict && !job.dispute && nowSec < job.verdict.finalAt;
-  // Financing-only mode: nobody judges the work, so the job carries neither a verdict nor a dispute.
-  const financingOnly = !!job && !job.verdict && !job.dispute && !job.evaluation;
   const canReject = financingOnly && job.state === "passed";
   const tip = job && job.capturedCents !== undefined ? Math.max(0, job.capturedCents - job.priceCents) : 0;
+  const failure = job?.failure ? failureText(job.failure) : undefined;
+  const deadlineLeft = job?.state === "financed" && job.deadline !== undefined ? timeLeft(job.deadline, nowSec) : null;
+  const acceptLeft = job?.state === "passed" && job.acceptBy !== undefined ? timeLeft(job.acceptBy, nowSec) : null;
+  const coverPending = !!job && job.state === "released" && !isFinal(job);
 
   return (
     <HireChrome>
@@ -229,8 +242,24 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         <div aria-live="polite" className={styles.liveRegion}>
           {job ? <p className={styles.stateLabel}>{stateLabel(job.state)}</p> : !loadError && <p className={styles.stateLabel}>Loading…</p>}
           {job && job.state === "requested" && <p className={styles.muted}>Confirming your card with the bank. This usually takes a few seconds; this page updates by itself.</p>}
-          {job && job.state === "failed" && <p>The hold is being released and nothing is charged.</p>}
-          {job && (job.state === "released" || job.state === "covered" || job.state === "cancelled") && <p>The hold was released and nothing was charged.</p>}
+          {job && job.state === "held" && <p className={styles.muted}>Card hold confirmed, arranging the advance from lenders. No money has left your card.</p>}
+          {job && job.state === "financed" && (
+            <p className={styles.muted} data-testid="deadline">
+              Lenders advanced the money the agent needs, and it is working now.
+              {deadlineLeft ? ` Due in ${deadlineLeft}.` : job.deadline !== undefined ? " The deadline has passed; if nothing arrives, your hold is released." : ""}
+            </p>
+          )}
+          {job && job.state === "captured" && <p className={styles.muted}>Your card was charged. The lenders who advanced the money are being repaid first.</p>}
+          {failure && (
+            <p data-testid="failure">
+              {failure.text}
+              {!failure.known && <span className={styles.hint}> ({job!.failure})</span>}
+            </p>
+          )}
+          {job && !failure && job.state === "failed" && <p>The hold is being released and nothing is charged.</p>}
+          {job && !failure && (job.state === "released" || job.state === "covered" || job.state === "cancelled") && <p>Your card was not charged.</p>}
+          {coverPending && <p className={styles.muted}>The operator&apos;s stake is now repaying the lenders who funded this job.</p>}
+          {job && job.state === "covered" && <p className={styles.muted}>The operator&apos;s stake repaid the lenders.</p>}
           {job && job.state === "settled" && job.capturedCents !== undefined && (
             <p data-testid="charged">
               Charged <strong className={styles.amount}>{dollars(job.capturedCents)}</strong>
@@ -286,7 +315,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           <h2 className={styles.panelTitle}>Happy with it?</h2>
           {job.acceptBy !== undefined && financingOnly && (
             <p className={styles.muted} data-testid="auto-accept">
-              If you do nothing, the job is accepted automatically at {new Date(job.acceptBy * 1000).toLocaleString()}.
+              {acceptLeft ? `You have ${acceptLeft} to decide. ` : ""}If you do nothing, the job is accepted for you at {new Date(job.acceptBy * 1000).toLocaleString()} with no rating, so the price ({dollars(job.priceCents)}) is charged with no tip.
             </p>
           )}
           {job.acceptBy !== undefined && !financingOnly && (
@@ -377,11 +406,13 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         </section>
       )}
 
-      {job && isGoverned(job) && (
+      {job && (
         <p className={styles.hint}>
           <Link href={`/audit/${encodeURIComponent(jobId)}`}>Public record of this job</Link>
+          {isGoverned(job) ? ": who attested the hold and where the money went, with every transaction on HashScan." : ""}
         </p>
       )}
+      <p className={styles.hint}>Hedera testnet and Stripe test mode: no real money moves.</p>
     </HireChrome>
   );
 }
