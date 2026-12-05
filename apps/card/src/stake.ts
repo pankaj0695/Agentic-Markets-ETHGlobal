@@ -5,15 +5,18 @@
  * controller. Every write reads the chain first, so repeating one after a crash or a lost response is safe.
  */
 import { mirrorContractLogs, type MirrorGet } from "@casheth/aqua";
-import { StakeVaultAbi } from "@casheth/shared";
+import { StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
+import type { ChargebackNotice } from "@casheth/shared";
 import {
   BaseError,
+  ContractFunctionRevertedError,
   HttpRequestError,
   RpcError,
   RpcRequestError,
   TimeoutError,
   TransactionReceiptNotFoundError,
   decodeErrorResult,
+  erc20Abi,
   decodeEventLog,
   encodeEventTopics,
   encodeFunctionData,
@@ -37,21 +40,34 @@ export const MAX_LOCKS_PER_OPERATOR = 32;
 export const COVER_GAS = 3_000_000n;
 export const LOCK_GAS = 1_000_000n;
 export const RELEASE_GAS = 1_000_000n;
+/** StakeVaultV2 chargebacks: a lost one approves and pays the float (HTS), so both get the HTS limit. */
+export const CHARGEBACK_GAS = 3_000_000n;
 
 export type CoverSplit = { owed: bigint; fromStake: bigint; fromReserve: bigint; lenderLoss: bigint };
 /** What became of a cover transaction sent earlier: its split, a revert, or no receipt (yet). */
 export type CoverOutcome = { status: "success"; split: CoverSplit & { txHash: Hex } } | { status: "reverted"; reason?: string } | { status: "pending" };
-export type StakePosition = { stake: bigint; free: bigint; debt: bigint; locks: number };
+/**
+ * An operator's vault position. StakeVaultV2 adds `frozen` (stake frozen by open chargebacks, already excluded from
+ * `free`) and `allowance` (the operator's USDC allowance to the vault: the recapture allowance a lock needs).
+ */
+export type StakePosition = { stake: bigint; free: bigint; debt: bigint; locks: number; frozen?: bigint; allowance?: bigint };
+/** `StakeVaultV2.chargebackOf`: no operator when none was ever opened for the id. */
+export type ChargebackRecord = { operator: Address; open: boolean; claimed: bigint; frozen: bigint };
 
 export interface StakePort {
   /** `StakeVault.MIN_LOCK`: the smallest lock, in USDC base units. */
   readonly minLock: bigint;
+  /** 2 for `StakeVaultV2` (governed mode): the vault itself sizes each lock, and covers may wait for a ground. */
+  readonly version?: 1 | 2;
   /** Free stake, total stake, debt and open lock count of an operator. Reads only. */
   position(operator: Address): Promise<StakePosition>;
   /** The lock for a receivable, or undefined. Reads only. */
   lockOf(receivableId: Hex): Promise<{ operator: Address; amount: bigint } | undefined>;
-  /** Locks stake for a financed receivable. A lock that already exists for this id is success, not an error. */
-  lock(receivableId: Hex, operator: Address, amountUsdc: bigint): Promise<{ txHash?: Hex }>;
+  /**
+   * Locks stake for a financed receivable. A lock that already exists for this id is success, not an error. V2 sends
+   * `amountUsdc` only as the minimum (the vault locks `min(free stake, funded)`) and returns the amount it locked.
+   */
+  lock(receivableId: Hex, operator: Address, amountUsdc: bigint): Promise<{ txHash?: Hex; amount?: bigint }>;
   /** Frees the lock. No lock is success. */
   release(receivableId: Hex): Promise<{ txHash?: Hex }>;
   /**
@@ -69,6 +85,12 @@ export interface StakePort {
   coverOutcome(receivableId: Hex, txHash: Hex): Promise<CoverOutcome>;
   /** What a cover would pay now (`previewCover`). Reads only. */
   preview(receivableId: Hex): Promise<CoverSplit>;
+  /** V2: the chargeback recorded for a job, if any. Reads only. */
+  chargebackOf?(receivableId: Hex): Promise<ChargebackRecord | undefined>;
+  /** V2: records an opened chargeback (an attestor quorum's notice, status 1); one already recorded is success. */
+  openChargeback?(notice: ChargebackNotice, sigs: readonly Hex[]): Promise<{ txHash?: Hex }>;
+  /** V2: resolves the open chargeback (status 2 won, 3 lost); one already resolved is success. */
+  resolveChargeback?(notice: ChargebackNotice, sigs: readonly Hex[]): Promise<{ txHash?: Hex }>;
 }
 
 export type CoverOptions = {
@@ -122,6 +144,35 @@ export class BroadcastRejected extends Error {
   }
 }
 
+/**
+ * V2: the vault refused a write in its simulation (nothing was sent); `reason` is the decoded custom error. A lock
+ * refused this way is a refusal like a mined revert.
+ */
+export class VaultRefused extends Error {
+  constructor(
+    readonly fn: string,
+    readonly reason: string,
+  ) {
+    super(`StakeVault.${fn} refused: ${reason}`);
+    this.name = "VaultRefused";
+  }
+}
+
+/**
+ * V2: the job cannot be covered yet (`NOT_COVERABLE`, `VERDICT_NOT_FINAL`), or a final Pass found nothing to pay (the
+ * cover only emptied the lock, so the id is not covered and the card settlement or a later cover may still pay).
+ * Nothing that counts as a failed cover: the job waits.
+ */
+export class CoverNotYet extends Error {
+  constructor(
+    readonly receivableId: Hex,
+    readonly reason: string,
+  ) {
+    super(`${receivableId} cannot be covered yet: ${reason}`);
+    this.name = "CoverNotYet";
+  }
+}
+
 /** A JSON-RPC error answer from the relay, not an HTTP failure or a timeout (after which the bytes may have landed). */
 function rejectedByRelay(err: unknown): err is BaseError {
   if (!(err instanceof BaseError)) return false;
@@ -167,11 +218,11 @@ function lastCovered(logs: Log[], id: Hex): (CoverSplit & { txHash: Hex }) | und
 }
 
 /** A mirror `/contracts/results/{hash}` error message as a readable reason: the decoded custom error, or the text itself. */
-export function revertReasonOf(errorMessage: string | null | undefined): string | undefined {
+export function revertReasonOf(errorMessage: string | null | undefined, abi: typeof StakeVaultAbi | typeof StakeVaultV2Abi = StakeVaultAbi): string | undefined {
   if (!errorMessage) return undefined;
   if (!/^0x[0-9a-fA-F]{8,}$/.test(errorMessage)) return errorMessage;
   try {
-    const { errorName, args } = decodeErrorResult({ abi: StakeVaultAbi, data: errorMessage as Hex });
+    const { errorName, args } = decodeErrorResult({ abi, data: errorMessage as Hex });
     return `${errorName}(${(args ?? []).map(String).join(", ")})`;
   } catch {
     return errorMessage;
@@ -180,20 +231,27 @@ export function revertReasonOf(errorMessage: string | null | undefined): string 
 
 export function vaultStake(o: {
   address: Address;
-  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt" | "getTransactionReceipt">;
+  public: Pick<PublicClient, "readContract" | "waitForTransactionReceipt" | "getTransactionReceipt"> & Partial<Pick<PublicClient, "simulateContract">>;
   /** The controller's wallet: it must carry a local (private-key) account, which signs every write. */
   wallet: WalletClient;
   minLock: bigint;
   /** The mirror node: the vault's `Covered` logs when no cover hash is on record, and revert reasons. */
   mirror: MirrorGet;
+  /**
+   * `StakeVaultV2` (governed mode): its USDC (for the operator's recapture allowance) and VerdictRegistry (a final
+   * Pass shields the operator). Every V2 write is simulated first.
+   */
+  v2?: { usdc: Address; verdicts: Address };
 }): StakePort {
   const { address } = o;
+  const v2 = o.v2;
+  const errorsAbi = v2 ? StakeVaultV2Abi : StakeVaultAbi;
 
   /** Best effort: the decoded revert of `txHash` from the mirror node (undefined when it has none yet). */
   async function revertReason(txHash: Hex): Promise<string | undefined> {
     try {
       const r = await o.mirror<{ error_message?: string | null }>(`/contracts/results/${txHash}`);
-      return revertReasonOf(r.error_message);
+      return revertReasonOf(r.error_message, errorsAbi);
     } catch {
       return undefined;
     }
@@ -203,7 +261,22 @@ export function vaultStake(o: {
    * Signs one vault call locally with its explicit gas limit, hands the hash to `onSigned`, broadcasts it raw and
    * waits for the receipt; a revert throws `VaultReverted` with the reason when the mirror has it.
    */
-  async function write(fn: "lock" | "release" | "cover", data: Hex, gas: bigint, cb: Pick<CoverOptions, "onSigned" | "onBroadcastEnded"> = {}): Promise<{ hash: Hex; logs: Log[] }> {
+  /** V2: the decoded custom error when `fn(args)` would revert now, else undefined (a transport failure throws). */
+  async function simulate(fn: string, args: readonly unknown[], gas: bigint): Promise<string | undefined> {
+    if (!v2) return undefined;
+    if (!o.public.simulateContract) throw new Error("vaultStake: StakeVaultV2 needs a client that can simulate");
+    try {
+      await o.public.simulateContract({ account: o.wallet.account!, address, abi: StakeVaultV2Abi, functionName: fn, args, gas } as never);
+      return undefined;
+    } catch (err) {
+      if (!(err instanceof BaseError)) throw err;
+      const reverted = err.walk((e) => e instanceof ContractFunctionRevertedError);
+      if (!(reverted instanceof ContractFunctionRevertedError)) throw err;
+      return reverted.data?.errorName ?? reverted.reason ?? "UNKNOWN_REVERT";
+    }
+  }
+
+  async function write(fn: "lock" | "release" | "cover" | "openChargeback" | "resolveChargeback", data: Hex, gas: bigint, cb: Pick<CoverOptions, "onSigned" | "onBroadcastEnded"> = {}): Promise<{ hash: Hex; logs: Log[] }> {
     const account = o.wallet.account;
     if (account?.type !== "local") throw new Error("vaultStake: the wallet needs a local account (privateKeyToAccount): a cover's hash must be known before it is broadcast");
     const request = await o.wallet.prepareTransactionRequest({ account, chain: o.wallet.chain, to: address, data, gas });
@@ -225,6 +298,7 @@ export function vaultStake(o: {
 
   const port: StakePort = {
     minLock: o.minLock,
+    version: v2 ? 2 : 1,
 
     async position(operator) {
       const at = { address, abi: StakeVaultAbi, args: [operator] } as const;
@@ -234,7 +308,12 @@ export function vaultStake(o: {
         o.public.readContract({ ...at, functionName: "debtOf" }),
         o.public.readContract({ ...at, functionName: "lockCountOf" }),
       ]);
-      return { stake, free, debt, locks: Number(locks) };
+      if (!v2) return { stake, free, debt, locks: Number(locks) };
+      const [frozen, allowance] = await Promise.all([
+        o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "frozenOf", args: [operator] }),
+        o.public.readContract({ address: v2.usdc, abi: erc20Abi, functionName: "allowance", args: [operator, address] }),
+      ]);
+      return { stake, free, debt, locks: Number(locks), frozen, allowance };
     },
 
     async lockOf(receivableId) {
@@ -243,13 +322,23 @@ export function vaultStake(o: {
     },
 
     async lock(receivableId, operator, amountUsdc) {
-      if (await port.lockOf(receivableId)) return {};
-      const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "lock", args: [receivableId, operator, amountUsdc] });
-      return { txHash: (await write("lock", data, LOCK_GAS)).hash };
+      const existing = await port.lockOf(receivableId);
+      if (existing) return v2 ? { amount: existing.amount } : {};
+      // V2 sizes the lock itself (min(free stake, funded)); what is sent is only the minimum it may lock.
+      const args = [receivableId, operator, v2 ? o.minLock : amountUsdc] as const;
+      const refused = await simulate("lock", args, LOCK_GAS);
+      if (refused) throw new VaultRefused("lock", refused);
+      const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "lock", args });
+      const txHash = (await write("lock", data, LOCK_GAS)).hash;
+      if (!v2) return { txHash };
+      const locked = await port.lockOf(receivableId);
+      return { txHash, ...(locked ? { amount: locked.amount } : {}) };
     },
 
     async release(receivableId) {
       if (!(await port.lockOf(receivableId))) return {};
+      const refused = await simulate("release", [receivableId], RELEASE_GAS);
+      if (refused) throw new VaultRefused("release", refused);
       const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "release", args: [receivableId] });
       return { txHash: (await write("release", data, RELEASE_GAS)).hash };
     },
@@ -274,7 +363,18 @@ export function vaultStake(o: {
         if (prior) return prior;
         if (now.owed === 0n) throw new CoverEventMissing(receivableId);
       }
-      if (now.fromStake + now.fromReserve === 0n) throw new NothingToPay(receivableId, now.owed);
+      if (now.fromStake + now.fromReserve === 0n) {
+        if (v2 && (await o.public.readContract({ address: v2.verdicts, abi: VerdictRegistryAbi, functionName: "finalOutcome", args: [receivableId] })) === 1) {
+          // A final Pass with nothing to pay: the cover only frees the operator's stake and the id stays uncovered.
+          if (lock.amount > 0n && !(await simulate("cover", [receivableId], COVER_GAS))) {
+            await write("cover", encodeFunctionData({ abi: StakeVaultAbi, functionName: "cover", args: [receivableId] }), COVER_GAS);
+          }
+          throw new CoverNotYet(receivableId, "PASS_NOTHING_TO_PAY");
+        }
+        throw new NothingToPay(receivableId, now.owed);
+      }
+      const refused = await simulate("cover", [receivableId], COVER_GAS);
+      if (refused) throw new CoverNotYet(receivableId, refused);
       const data = encodeFunctionData({ abi: StakeVaultAbi, functionName: "cover", args: [receivableId] });
       const sent = await write("cover", data, COVER_GAS, opts);
       const split = lastCovered(sent.logs, receivableId);
@@ -312,5 +412,25 @@ export function vaultStake(o: {
       return { status: "success", split: { ...split, txHash } };
     },
   };
+  if (!v2) return port;
+
+  port.chargebackOf = async (receivableId) => {
+    const [operator, open, claimed, frozen] = await o.public.readContract({ address, abi: StakeVaultV2Abi, functionName: "chargebackOf", args: [receivableId] });
+    return operator === zeroAddress ? undefined : { operator, open, claimed, frozen };
+  };
+  const chargeback = async (fn: "openChargeback" | "resolveChargeback", notice: ChargebackNotice, sigs: readonly Hex[], done: (c: ChargebackRecord | undefined) => boolean) => {
+    if (done(await port.chargebackOf!(notice.id))) return {};
+    const args = [notice, sigs] as const;
+    const refused = await simulate(fn, args, CHARGEBACK_GAS);
+    if (refused) throw new VaultRefused(fn, refused);
+    try {
+      return { txHash: (await write(fn, encodeFunctionData({ abi: StakeVaultV2Abi, functionName: fn, args }), CHARGEBACK_GAS)).hash };
+    } catch (err) {
+      if (done(await port.chargebackOf!(notice.id).catch(() => undefined))) return {};
+      throw err;
+    }
+  };
+  port.openChargeback = (notice, sigs) => chargeback("openChargeback", notice, sigs, (c) => c !== undefined);
+  port.resolveChargeback = (notice, sigs) => chargeback("resolveChargeback", notice, sigs, (c) => c !== undefined && !c.open);
   return port;
 }
