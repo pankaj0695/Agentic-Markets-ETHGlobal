@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import {
   AgentClient,
+  asHex,
   createBuyerAgent,
   createSellerAgent,
   createWorkerAgent,
@@ -124,13 +125,14 @@ function demoAccount(env: Source, name: string, value: string, shape: string): {
 }
 
 /**
- * Vault mode: `STAKE_VAULT_CONTROLLER` is the demo account (a prefix, resolved like `CARD_PAYOUT_ACCOUNT`) that signs
+ * Vault mode: `CARD_STAKE_CONTROLLER` is the demo account (a prefix, resolved like `CARD_PAYOUT_ACCOUNT`) that signs
  * the vault's `lock`, `release` and `cover` calls; it must be the vault's `controller()`. Required in vault mode.
+ * (`STAKE_VAULT_CONTROLLER` is the deploy script's address of that account, so the two can share one `.env`.)
  */
-export function stakeVaultController(env: Source): { prefix: string; accountId: string; privateKey: string } {
-  const v = opt(env, "STAKE_VAULT_CONTROLLER");
-  if (!v) throw new Error("STAKE_VAULT_CONTROLLER is required when STAKE_VAULT_ADDRESS is set (a demo account prefix such as COORDINATOR)");
-  return demoAccount(env, "STAKE_VAULT_CONTROLLER", v, "must be a demo account prefix such as COORDINATOR");
+export function stakeController(env: Source): { prefix: string; accountId: string; privateKey: string } {
+  const v = opt(env, "CARD_STAKE_CONTROLLER");
+  if (!v) throw new Error("CARD_STAKE_CONTROLLER is required when STAKE_VAULT_ADDRESS is set (a demo account prefix such as COORDINATOR)");
+  return demoAccount(env, "CARD_STAKE_CONTROLLER", v, "must be a demo account prefix such as COORDINATOR");
 }
 
 const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -141,12 +143,13 @@ const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(
  * cover would pay through another market's router.
  */
 export function assertVaultWiring(
-  onChain: { controller: Address; usdc: Address; router: Address },
+  onChain: { controller: Address; usdc: Address; router: Address; minLock: bigint },
   expected: { controller: Address; usdc: Address; router: Address },
 ): void {
   if (!sameAddress(onChain.controller, expected.controller)) {
-    throw new Error(`StakeVault controller() is ${onChain.controller}, not the STAKE_VAULT_CONTROLLER account ${expected.controller}`);
+    throw new Error(`StakeVault controller() is ${onChain.controller}, not the CARD_STAKE_CONTROLLER account ${expected.controller}`);
   }
+  if (onChain.minLock === 0n) throw new Error("StakeVault MIN_LOCK() is 0: every lock would compute to zero for an operator without free stake and revert");
   if (!sameAddress(onChain.usdc, expected.usdc)) throw new Error(`StakeVault USDC() is ${onChain.usdc}, not addresses.json usdc ${expected.usdc}`);
   if (!sameAddress(onChain.router, expected.router)) {
     throw new Error(`StakeVault ROUTER() is ${onChain.router}, not addresses.json repaymentRouter ${expected.router}`);
@@ -221,9 +224,12 @@ export function startSweeper(sweep: () => Promise<void>, everyMs: number, log: L
   return () => clearInterval(timer);
 }
 
+/** A stalled mirror read must not hold the sweep (which skips its ticks while one runs) for undici's 300 s. */
+const MIRROR_TIMEOUT_MS = 30_000;
+
 async function mirrorGet<T>(env: Env, pathOrUrl: string): Promise<T> {
   const url = mirrorUrl(env.HEDERA_MIRROR_NODE_URL, pathOrUrl);
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(MIRROR_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`mirror node ${res.status} for ${url}`);
   return (await res.json()) as T;
 }
@@ -235,7 +241,7 @@ async function connectVault(
   controller: { privateKey: string },
   stack: { usdc: Address; router: Address },
 ): Promise<StakePort> {
-  const key = (controller.privateKey.startsWith("0x") ? controller.privateKey : `0x${controller.privateKey}`) as Hex;
+  const key = asHex(controller.privateKey);
   const clients = evmClients(env, key);
   const read = { address, abi: StakeVaultAbi } as const;
   const [onController, onUsdc, onRouter, minLock] = await Promise.all([
@@ -244,7 +250,7 @@ async function connectVault(
     clients.public.readContract({ ...read, functionName: "ROUTER" }),
     clients.public.readContract({ ...read, functionName: "MIN_LOCK" }),
   ]);
-  assertVaultWiring({ controller: onController, usdc: onUsdc, router: onRouter }, { controller: privateKeyToAccount(key).address, ...stack });
+  assertVaultWiring({ controller: onController, usdc: onUsdc, router: onRouter, minLock }, { controller: privateKeyToAccount(key).address, ...stack });
   return vaultStake({ address, public: clients.public, wallet: clients.wallet!, minLock, mirror: <T,>(path: string) => mirrorGet<T>(env, path) });
 }
 
@@ -260,7 +266,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const { repaymentRouter, usdc } = loadAddresses();
   if (!repaymentRouter) throw new Error("deployments/testnet/addresses.json has no repaymentRouter");
   const spendWallet = spendWalletOf(prefixes.worker);
-  const vaultController = cfg.stakeVaultAddress ? stakeVaultController(raw) : undefined;
+  const vaultController = cfg.stakeVaultAddress ? stakeController(raw) : undefined;
   if (vaultController && !usdc) throw new Error("deployments/testnet/addresses.json has no usdc: the stake vault cannot be checked against it");
 
   const mcpUrl = mcpResourceUrl(env);

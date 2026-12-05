@@ -13,7 +13,7 @@ import {
   logLine,
   payoutAccount,
   reserveFileFor,
-  stakeVaultController,
+  stakeController,
   startSweeper,
   stripeKeys,
   vaultModeWarnings,
@@ -117,19 +117,23 @@ describe("payoutAccount", () => {
   });
 });
 
-describe("stakeVaultController", () => {
+describe("stakeController", () => {
   it("resolves a demo account prefix like CARD_PAYOUT_ACCOUNT does", () => {
-    expect(stakeVaultController({ STAKE_VAULT_CONTROLLER: " coordinator ", COORDINATOR_ID: "0.0.9", COORDINATOR_KEY: "k" })).toEqual({
+    expect(stakeController({ CARD_STAKE_CONTROLLER: " coordinator ", COORDINATOR_ID: "0.0.9", COORDINATOR_KEY: "k" })).toEqual({
       prefix: "COORDINATOR",
       accountId: "0.0.9",
       privateKey: "k",
     });
   });
 
+  it("does not read STAKE_VAULT_CONTROLLER, which is the deploy script's address", () => {
+    expect(() => stakeController({ STAKE_VAULT_CONTROLLER: "0x00000000000000000000000000000000000000c1" })).toThrow(/CARD_STAKE_CONTROLLER.*required/);
+  });
+
   it("is required in vault mode, must be a prefix and must have its id and key in the environment", () => {
-    expect(() => stakeVaultController({})).toThrow(/STAKE_VAULT_CONTROLLER.*required/);
-    expect(() => stakeVaultController({ STAKE_VAULT_CONTROLLER: "0.0.9" })).toThrow(/STAKE_VAULT_CONTROLLER.*prefix/);
-    expect(() => stakeVaultController({ STAKE_VAULT_CONTROLLER: "COORDINATOR" })).toThrow(/COORDINATOR_ID and COORDINATOR_KEY/);
+    expect(() => stakeController({})).toThrow(/CARD_STAKE_CONTROLLER.*required/);
+    expect(() => stakeController({ CARD_STAKE_CONTROLLER: "0.0.9" })).toThrow(/CARD_STAKE_CONTROLLER.*prefix/);
+    expect(() => stakeController({ CARD_STAKE_CONTROLLER: "COORDINATOR" })).toThrow(/COORDINATOR_ID and COORDINATOR_KEY/);
   });
 });
 
@@ -138,6 +142,7 @@ describe("assertVaultWiring", () => {
     controller: "0x00000000000000000000000000000000000000C1",
     usdc: "0x0000000000000000000000000000000000068cDa",
     router: "0x7baA95E5342d6A0f9Be04b6fF177D05e8e071c34",
+    minLock: 1_000_000n,
   } as const;
 
   it("passes when the vault's controller, USDC and router are the expected ones, ignoring case", () => {
@@ -146,6 +151,10 @@ describe("assertVaultWiring", () => {
 
   it("refuses a vault whose controller is not the configured account, naming both", () => {
     expect(() => assertVaultWiring({ ...ok, controller: OTHER }, ok)).toThrow(new RegExp(`controller\\(\\) is ${OTHER}.*${ok.controller}`));
+  });
+
+  it("refuses a vault whose MIN_LOCK is zero: a lock of zero always reverts", () => {
+    expect(() => assertVaultWiring({ ...ok, minLock: 0n }, ok)).toThrow(/MIN_LOCK\(\) is 0/);
   });
 
   it("refuses a vault on another USDC or router than addresses.json", () => {
