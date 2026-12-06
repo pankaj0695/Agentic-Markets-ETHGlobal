@@ -9,8 +9,6 @@ import { computeReceivableId, ReceivableRegistryAbi } from "@credeth/shared";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose";
 import { decodeFunctionData, getAddress, keccak256, toHex, type Address, type Hex, type TypedDataDefinition } from "viem";
 import { createVerifier } from "../auth.js";
-import { createInvoiceExtractor } from "../invoices/extract.js";
-import { InvoiceStore } from "../invoices/store.js";
 import { ToolError, type ToolErrorCode } from "../orchestrator/errors.js";
 import { PendingStore } from "../orchestrator/pending.js";
 import type { SpendWalletPort } from "../orchestrator/spendWallets.js";
@@ -395,8 +393,6 @@ export function fakeOrchestrator(): TestOrchestrator {
     idempotency: new IdempotencyLedger(join(dir, "idempotency.json")),
     holds: new HoldStore(),
     pending: new PendingStore(),
-    invoices: new InvoiceStore(join(dir, "invoices")),
-    extractor: createInvoiceExtractor(),
     config: {
       x402Network: "hedera:testnet",
       usdcTokenId: "0.0.429274",

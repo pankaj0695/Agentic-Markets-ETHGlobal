@@ -7,8 +7,6 @@ import type { AquaAddresses, CreditArgs, LenderStrategy, Plan, RiskSlab, ShipRes
 import type { EventStore, HoldStore, IdempotencyLedger } from "@credeth/engine";
 import type { X402Result } from "@credeth/hedera";
 import type { Address, Hex } from "viem";
-import type { InvoiceExtractorPort } from "../invoices/extract.js";
-import type { InvoiceStore } from "../invoices/store.js";
 import type { PendingStore } from "./pending.js";
 import type { SpendWalletPort } from "./spendWallets.js";
 
@@ -200,11 +198,6 @@ export interface NftPort {
   mint(p: { id: Hex; hcsSeq: number }): Promise<{ serial: number; txId: string }>;
 }
 
-/** Optional Hedera File Service copy of an invoice document (`HFS_ENABLED=true`). */
-export interface HfsPort {
-  store(bytes: Uint8Array, memo: string): Promise<{ fileId: string; txIds: string[] }>;
-}
-
 export type Explanation = { text: string; source: "anthropic" | "template"; model?: string };
 
 export interface ExplainerPort {
@@ -314,11 +307,6 @@ export interface Orchestrator {
   /** CredETH facility holds, checked on `reserve_spend`. */
   holds: HoldStore;
   pending: PendingStore;
-  /** Uploaded invoice documents (bytes and metadata on disk). */
-  invoices: InvoiceStore;
-  extractor: InvoiceExtractorPort;
-  /** Present only when HFS storage is enabled. */
-  hfs?: HfsPort;
   config: OrchestratorConfig;
   /** Unix seconds (wall clock; on-chain checks read `chain.latestTimestamp`). */
   now(): bigint;

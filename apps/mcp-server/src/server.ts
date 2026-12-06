@@ -1,7 +1,7 @@
 /**
  * CredETH MCP server: an OAuth 2.1 resource server (RFC 9728 metadata, audience-bound bearer tokens) exposing the
  * CredETH tools over stateless Streamable HTTP, plus the unauthenticated read API for the dashboard (Ruling R14):
- * `GET /events`, `GET /agents`, `GET /lenders`, `GET /receivables/:id`, `GET /invoices/:keccak`, `GET /health`, and the
+ * `GET /events`, `GET /agents`, `GET /lenders`, `GET /receivables/:id`, `GET /health`, and the
  * CredETH reads `GET /officer/decisions`, `GET /holds`, `GET /treasury`, and the bridge's `POST /operator/events`.
  */
 import { ALL_SCOPES } from "@credeth/shared";
@@ -156,24 +156,6 @@ export function createMcpApp(deps: McpAppDeps): express.Express {
     } catch (err) {
       o.log("treasury status unavailable", { error: err instanceof Error ? err.message : String(err) });
       res.json({ available: false });
-    }
-  });
-  // The invoice file itself, so anyone can hash it and compare with the registry's detailsCommitment.
-  read.get("/invoices/:keccak", (req, res) => {
-    try {
-      const keccak = bytes32(String(req.params.keccak), "keccak");
-      const meta = o.invoices.meta(keccak);
-      if (!meta) throw new ToolError("NOT_FOUND", `no invoice document ${keccak}`);
-      res
-        .set({
-          "Content-Type": meta.mime,
-          "Content-Disposition": `inline; filename="${encodeURIComponent(meta.filename)}"`,
-          "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "public, max-age=31536000, immutable",
-        })
-        .send(Buffer.from(o.invoices.bytes(meta)));
-    } catch (err) {
-      sendError(res, err, o);
     }
   });
   app.use(read);

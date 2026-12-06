@@ -38,7 +38,7 @@ const uploadArgs = (key = "upload-key-1") => ({
   amount: "10000000000",
   dueDate: Number(NOW + 30n * DAY),
   buyerRef: "PO-1003",
-  detailsCommitment: keccak256(toHex("invoice-doc")),
+  detailsCommitment: keccak256(toHex("card-job-commitment")),
   idempotencyKey: key,
 });
 
@@ -77,7 +77,7 @@ async function signConfirmation(typed: { domain: Record<string, unknown>; messag
 }
 
 describe("tool registry", () => {
-  it("tools/list returns all 29 tools", async () => {
+  it("tools/list returns all 27 tools, none for invoice documents", async () => {
     const { app, tokens } = await setup();
     const body = await rpc(app, tokens.seller, "tools/list");
     const names = (body.result!.tools as { name: string }[]).map((t) => t.name).sort();
@@ -89,7 +89,6 @@ describe("tool registry", () => {
         "explain_decision",
         "fund_agents",
         "get_agent_stats",
-        "get_invoice_document",
         "get_lender_yield",
         "get_officer_context",
         "get_quotes",
@@ -109,13 +108,14 @@ describe("tool registry", () => {
         "settle_receivable",
         "reserve_spend",
         "set_budgets",
-        "upload_invoice_document",
         "upload_receivable",
         "whoami",
       ].sort(),
     );
     const upload = (body.result!.tools as { name: string; inputSchema: { required?: string[] } }[]).find((t) => t.name === "upload_receivable")!;
     expect(upload.inputSchema.required).toContain("idempotencyKey");
+    expect(upload.inputSchema.required).toContain("detailsCommitment");
+    expect(JSON.stringify(upload.inputSchema)).not.toContain("documentKeccak");
   });
 });
 
