@@ -1,4 +1,4 @@
-import { hashscan, type Env } from "@casheth/shared";
+import { hashscan, type Env } from "@credeth/shared";
 
 export interface MirrorAccount {
   account: string;

@@ -4,8 +4,8 @@
  * the policy co-signer adds its signature only for a payment that matches the open reservation), commit
  * (`CreditFacility.commit` with the Hedera transaction id hash).
  */
-import { approvePayment, checkSpend } from "@casheth/engine";
-import { CreditFacilityAbi, hashscan } from "@casheth/shared";
+import { approvePayment, checkSpend } from "@credeth/engine";
+import { CreditFacilityAbi, hashscan } from "@credeth/shared";
 import { encodeFunctionData, encodePacked, keccak256, toHex, type Address, type Hex } from "viem";
 import { record } from "./audit.js";
 import {

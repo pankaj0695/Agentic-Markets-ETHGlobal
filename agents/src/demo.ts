@@ -4,8 +4,8 @@
  * Hedera transaction id. `DEMO_SERVERS=external` uses servers that are already running (with the demo key flags set).
  */
 import { fileURLToPath } from "node:url";
-import { createNotesTopic, hieroClient } from "@casheth/hedera";
-import { loadEnv } from "@casheth/shared";
+import { createNotesTopic, hieroClient } from "@credeth/hedera";
+import { loadEnv } from "@credeth/shared";
 import { buildContext } from "./demo/context.js";
 import { appendEvidence, formatEvidenceSection, formatStepLine } from "./demo/evidence.js";
 import { ensureNotesTopic } from "./demo/notesTopic.js";

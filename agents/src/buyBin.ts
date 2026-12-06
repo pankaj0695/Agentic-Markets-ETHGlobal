@@ -1,5 +1,5 @@
-/** Entry point of `pnpm -F @casheth/agents buy`: loads `.env` / `.env.accounts`, then runs the CLI. */
-import { loadEnv } from "@casheth/shared";
+/** Entry point of `pnpm -F @credeth/agents buy`: loads `.env` / `.env.accounts`, then runs the CLI. */
+import { loadEnv } from "@credeth/shared";
 import { main } from "./buyCli.js";
 
 try {

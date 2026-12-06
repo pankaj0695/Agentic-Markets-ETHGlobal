@@ -1,7 +1,7 @@
 /** The wallet's live dependencies: Hedera testnet over the JSON-RPC relay (with its retries) and addresses.json. */
-import { walletCallSender, type AgentWallet, type CallSender } from "@casheth/agents";
-import { evmClients } from "@casheth/hedera";
-import { loadAddresses, type Env } from "@casheth/shared";
+import { walletCallSender, type AgentWallet, type CallSender } from "@credeth/agents";
+import { evmClients } from "@credeth/hedera";
+import { loadAddresses, type Env } from "@credeth/shared";
 import { erc20Abi, parseUnits, type Address } from "viem";
 import { loadKeyRing, type HeldAccount } from "./accounts.js";
 import type { WalletDeps } from "./server.js";

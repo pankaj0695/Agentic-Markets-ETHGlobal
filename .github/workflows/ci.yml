@@ -24,8 +24,8 @@ jobs:
       - run: pnpm -r build
       - run: pnpm lint
       # The aqua anvil tests need Foundry and run in the contracts job.
-      - run: pnpm -r --workspace-concurrency=1 --filter '!@casheth/aqua' test
-      - run: pnpm -F @casheth/aqua exec vitest run --project unit
+      - run: pnpm -r --workspace-concurrency=1 --filter '!@credeth/aqua' test
+      - run: pnpm -F @credeth/aqua exec vitest run --project unit
       - run: pnpm test:scripts
 
   contracts:
@@ -48,9 +48,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -F @casheth/shared build
+      - run: pnpm -F @credeth/shared build
       - name: Aqua integration tests against anvil
-        run: pnpm -F @casheth/aqua exec vitest run --project anvil
+        run: pnpm -F @credeth/aqua exec vitest run --project anvil
 
   frontend:
     name: Frontend (Next.js)

@@ -40,9 +40,9 @@ export type OfficerMandate = {
   maxActionsPerHour: number;
   /** x402 data spend per UTC day. */
   dataBudgetDailyUsdc: bigint;
-  /** Must equal Cash2EthTopUp.SMALL_CAP. */
+  /** Must equal CredEthTopUp.SMALL_CAP. */
   instantTopUpUsdc: bigint;
-  /** Must equal Cash2EthTopUp.LARGE_CAP. */
+  /** Must equal CredEthTopUp.LARGE_CAP. */
   reviewedTopUpUsdc: bigint;
 };
 

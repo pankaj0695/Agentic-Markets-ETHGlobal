@@ -3,7 +3,7 @@
  * (`db.ts`), not a contract. A failed financed job is covered from the operator's stake, then the reserve; lenders
  * bear the rest. Every change and its entry are written in one transaction.
  */
-import { lossWaterfall } from "@casheth/engine";
+import { lossWaterfall } from "@credeth/engine";
 import type { Address, Hex } from "viem";
 import { CardDb } from "./db.js";
 

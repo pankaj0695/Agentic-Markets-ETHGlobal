@@ -5,7 +5,7 @@
  * whitelisted fields are carried: never a payment intent id, a card fingerprint, a token, customer data or error text.
  * Messages are kept in the `card_events` table and published by the sweep, each at most once (`publishOnce`).
  */
-import { hashscan } from "@casheth/shared";
+import { hashscan } from "@credeth/shared";
 import type { HcsReceipt } from "./agentLedger.js";
 import type { CardDb } from "./db.js";
 import type { Job } from "./store.js";

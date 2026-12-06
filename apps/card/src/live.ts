@@ -20,9 +20,9 @@ import {
   type AgentRole,
   type AgentWallet,
   type SellerAgent,
-} from "@casheth/agents";
-import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, publishAudit, readAuditMessages, transferUsdc, type AuditEvent } from "@casheth/hedera";
-import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, cardTypedData, loadAddresses, verdictsDomain, type Env } from "@casheth/shared";
+} from "@credeth/agents";
+import { buildUaid, evmClients, hieroClient, longZeroEvmAddress, mirror, publishAudit, readAuditMessages, transferUsdc, type AuditEvent } from "@credeth/hedera";
+import { KYARegistryAbi, RepaymentRouterAbi, StakeVaultAbi, cardTypedData, loadAddresses, verdictsDomain, type Env } from "@credeth/shared";
 import { resolve as resolvePath } from "node:path";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";

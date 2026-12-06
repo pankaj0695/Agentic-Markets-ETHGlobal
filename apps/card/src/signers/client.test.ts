@@ -1,6 +1,6 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { cardTypedData, cardTypedDataToJson, verdictsDomain, type Verdict } from "@casheth/shared";
+import { cardTypedData, cardTypedDataToJson, verdictsDomain, type Verdict } from "@credeth/shared";
 import express from "express";
 import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";

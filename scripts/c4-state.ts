@@ -4,7 +4,7 @@
  * duplicate rejection). Each step is skipped on a re-run when its section is present.
  */
 import { existsSync } from "node:fs";
-import { TestStablecoinAbi } from "@casheth/shared";
+import { TestStablecoinAbi } from "@credeth/shared";
 import type { Address, Hex } from "viem";
 import { pub, readJson, ROOT, send, writeJson, type Deployed, type Gas, type TxRecord } from "./spikes/lib.js";
 

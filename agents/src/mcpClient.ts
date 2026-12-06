@@ -1,11 +1,11 @@
 /**
- * MCP client for CashETH agents (docs/API.md section 1). Authentication follows the MCP authorization flow:
+ * MCP client for CredETH agents (docs/API.md section 1). Authentication follows the MCP authorization flow:
  * discover the protected-resource metadata, follow `authorization_servers[0]`, then trade a KYA-signed agent
  * assertion for an audience-bound access token (RFC 7523 JWT-bearer). The token rides on every MCP request and is
  * replaced once when the server answers 401.
  */
 import { randomUUID } from "node:crypto";
-import { ROLES, signAgentAssertion } from "@casheth/shared";
+import { ROLES, signAgentAssertion } from "@credeth/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { decodeJwt } from "jose";
@@ -138,7 +138,7 @@ export class AgentClient implements ToolCaller {
 
   async #openConnection(): Promise<Client> {
     const transport = new StreamableHTTPClientTransport(new URL(this.#mcpUrl), { fetch: this.#authorizedFetch });
-    const client = new Client({ name: `casheth-${this.#options.role}-agent`, version: "0.1.0" });
+    const client = new Client({ name: `credeth-${this.#options.role}-agent`, version: "0.1.0" });
     await client.connect(transport);
     return client;
   }

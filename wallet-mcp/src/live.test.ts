@@ -1,4 +1,4 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { describe, expect, it } from "vitest";
 import { approveCap } from "./live.js";
 

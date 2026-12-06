@@ -1,5 +1,5 @@
-import { AgentClient, createBuyerAgent, createSellerAgent, signConfirmation, type SellerAgent, type ToolCaller } from "@casheth/agents";
-import { computeReceivableId, ROLES } from "@casheth/shared";
+import { AgentClient, createBuyerAgent, createSellerAgent, signConfirmation, type SellerAgent, type ToolCaller } from "@credeth/agents";
+import { computeReceivableId, ROLES } from "@credeth/shared";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";

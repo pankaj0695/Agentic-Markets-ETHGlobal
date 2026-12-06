@@ -1,5 +1,5 @@
 /**
- * Base Sepolia -> Hedera relayer: polls `Cash2EthTopUp.TopUp` logs and pays the same USDC amount on Hedera from the
+ * Base Sepolia -> Hedera relayer: polls `CredEthTopUp.TopUp` logs and pays the same USDC amount on Hedera from the
  * bridge reserve, exactly once per event (`baseTxHash:logIndex`).
  *
  * Never double-pay (AGENTS.md): every payout carries the memo `c2e:${ref}` (`ref` is single-use on the contract), and

@@ -2,9 +2,9 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { listOpenStrategies } from "@casheth/aqua";
-import { evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@casheth/hedera";
-import { loadAddresses, type Env } from "@casheth/shared";
+import { listOpenStrategies } from "@credeth/aqua";
+import { evmClients, hieroClient, longZeroEvmAddress, mirror, transferUsdc } from "@credeth/hedera";
+import { loadAddresses, type Env } from "@credeth/shared";
 import { erc20Abi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createBuyerAgent } from "../buyer.js";

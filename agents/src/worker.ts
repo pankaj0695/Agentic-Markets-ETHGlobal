@@ -6,7 +6,7 @@
  * service and the caller's `purchaseId`, so calling `buy` again with the same `purchaseId` replays the stored
  * results instead of paying twice; use a new `purchaseId` for a new purchase.
  */
-import { cheapest, discoverServices, longZeroEvmAddress, type Service } from "@casheth/hedera";
+import { cheapest, discoverServices, longZeroEvmAddress, type Service } from "@credeth/hedera";
 import type { Address, Hex } from "viem";
 import { consoleLog, type Log } from "./log.js";
 import { idempotencyKey, ToolCallError, type ToolCaller } from "./mcpClient.js";

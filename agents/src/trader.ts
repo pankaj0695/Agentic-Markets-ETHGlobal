@@ -8,8 +8,8 @@
  * proceeds back to the operator. A leg's minimum output is its own quote, so a price move between quote and fill
  * reverts instead of trading at a worse price.
  */
-import { baseTakerData, type Order } from "@casheth/aqua";
-import { hashscan } from "@casheth/shared";
+import { baseTakerData, type Order } from "@credeth/aqua";
+import { hashscan } from "@credeth/shared";
 import type { Address, Hex } from "viem";
 import { consoleLog, type Log } from "./log.js";
 

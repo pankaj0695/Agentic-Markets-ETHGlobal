@@ -5,8 +5,8 @@
  *
  *   pnpm -r build && pnpm tsx scripts/sweep-usdc.ts
  */
-import { hieroClient, mirror, transferUsdc } from "@casheth/hedera";
-import { DEMO_ACCOUNTS, hashscan, loadEnv } from "@casheth/shared";
+import { hieroClient, mirror, transferUsdc } from "@credeth/hedera";
+import { DEMO_ACCOUNTS, hashscan, loadEnv } from "@credeth/shared";
 
 const env = loadEnv();
 const client = hieroClient(env);

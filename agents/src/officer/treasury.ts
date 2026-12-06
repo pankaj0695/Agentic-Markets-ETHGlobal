@@ -18,11 +18,11 @@ import {
   toWire,
   walletFor,
   type OfficerTreasury,
-} from "@casheth/treasury";
+} from "@credeth/treasury";
 import { getAddress, type Hex } from "viem";
 import type { TreasuryPort } from "./execute.js";
 
-/** A signed Bloxchain meta-transaction (the SDK type, through @casheth/treasury). */
+/** A signed Bloxchain meta-transaction (the SDK type, through @credeth/treasury). */
 type MetaTransaction = Parameters<typeof toWire>[0];
 
 export const basescanTx = (hash: string) => `https://sepolia.basescan.org/tx/${hash}`;

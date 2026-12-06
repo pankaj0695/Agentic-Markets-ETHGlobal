@@ -1,4 +1,4 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { keccak256, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

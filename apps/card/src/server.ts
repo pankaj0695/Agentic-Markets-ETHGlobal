@@ -7,7 +7,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
-import type { JobState } from "@casheth/engine";
+import type { JobState } from "@credeth/engine";
 import type { CardConfig } from "./config.js";
 import { TokenBucket } from "./ratelimit.js";
 import { JobError, type JobService } from "./service.js";

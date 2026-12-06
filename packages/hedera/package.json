@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/hedera",
+  "name": "@credeth/hedera",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@casheth/shared": "workspace:*",
+    "@credeth/shared": "workspace:*",
     "@hashgraphonline/standards-sdk": "0.1.192",
     "@hiero-ledger/sdk": "2.90.1",
     "@x402/core": "2.30.0",

@@ -1,5 +1,5 @@
 /**
- * C4 (Task 4.3): CashETH's Aqua registry, the modified SwapVM router, the order builder, tUSDT and the
+ * C4 (Task 4.3): CredETH's Aqua registry, the modified SwapVM router, the order builder, tUSDT and the
  * trader's taker on Hedera testnet, plus the last one-time wiring of the core contracts.
  *
  *   (cd contracts && forge build) && pnpm abi:sync && pnpm -r build && \
@@ -31,8 +31,8 @@ import {
   hashscan,
   loadAddresses,
   type Addresses,
-} from "@casheth/shared";
-import { mirror } from "@casheth/hedera";
+} from "@credeth/shared";
+import { mirror } from "@credeth/hedera";
 import { getAddress, isAddressEqual, type Abi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { env, forgeDeploy, mirrorGet, pub, ROOT, send, writeJson, type Deployed } from "./spikes/lib.js";

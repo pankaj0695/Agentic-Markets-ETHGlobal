@@ -1,5 +1,5 @@
 /** A `JobService` wired in governed mode over the in-memory card stack (`governedFakes.ts`), for the governed tests. */
-import { computeReceivableId } from "@casheth/shared";
+import { computeReceivableId } from "@credeth/shared";
 import { type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { expect } from "vitest";

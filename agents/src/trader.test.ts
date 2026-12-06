@@ -1,4 +1,4 @@
-import { baseTakerData, type Order } from "@casheth/aqua";
+import { baseTakerData, type Order } from "@credeth/aqua";
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { baseStrategies, collectTrades, runTrader, serializeTrades, TradeError, type BaseStrategy, type TradeRecord, type TraderChain } from "./trader.js";

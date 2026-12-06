@@ -1,5 +1,5 @@
-import { longZeroEvmAddress } from "@casheth/hedera";
-import { hashscan } from "@casheth/shared";
+import { longZeroEvmAddress } from "@credeth/hedera";
+import { hashscan } from "@credeth/shared";
 import { keccak256, toHex } from "viem";
 import { describe, expect, it } from "vitest";
 import { main, type BuyCliDeps } from "./buyCli.js";

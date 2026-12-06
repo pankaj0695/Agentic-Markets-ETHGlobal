@@ -1,6 +1,6 @@
 /**
- * `pnpm -F @casheth/treasury treasury:approve-usdc --amount 40`: sets the treasury's exact USDC allowance to
- * Cash2EthTopUp (owner signs, broadcaster submits). Moves no funds itself, but the allowance caps everything the
+ * `pnpm -F @credeth/treasury treasury:approve-usdc --amount 40`: sets the treasury's exact USDC allowance to
+ * CredEthTopUp (owner signs, broadcaster submits). Moves no funds itself, but the allowance caps everything the
  * officer can ever move, so it is a one-time owner decision.
  */
 import { readAllowance, signUsdcApproval } from "../allowance.js";

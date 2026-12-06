@@ -5,7 +5,7 @@
  * key signs: the server ships itself only when it holds that key (`LENDER_KEYS_IN_PROCESS=true`, demo), otherwise
  * it returns the calldatas.
  */
-import { creditArgs, type RiskSlab } from "@casheth/aqua";
+import { creditArgs, type RiskSlab } from "@credeth/aqua";
 import { keccak256, toHex } from "viem";
 import { record } from "./audit.js";
 import { actor, addr, bytes32, sameAddress, txLink, units } from "./common.js";

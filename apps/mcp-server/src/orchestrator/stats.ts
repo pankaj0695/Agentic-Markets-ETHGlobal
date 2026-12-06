@@ -19,9 +19,9 @@
  *   extraEarned = for each `LenderPaid`, its fee minus the principal x baseApr over the time since its position
  *   opened (what farming alone would have paid); slabs and sellers come from the lender's open credit strategies.
  */
-import { CreditFacilityAbi, AquaRouterAbi, ReceivableRegistryAbi, RepaymentRouterAbi } from "@casheth/shared";
-import { slabsOf, type LenderStrategy, type RiskSlab } from "@casheth/aqua";
-import { aprBpsFor, creditScore, slabOf, type EventStore } from "@casheth/engine";
+import { CreditFacilityAbi, AquaRouterAbi, ReceivableRegistryAbi, RepaymentRouterAbi } from "@credeth/shared";
+import { slabsOf, type LenderStrategy, type RiskSlab } from "@credeth/aqua";
+import { aprBpsFor, creditScore, slabOf, type EventStore } from "@credeth/engine";
 import { decodeEventLog, getAddress, type Abi, type Address, type Hex } from "viem";
 import { ROLE_NAMES, sameAddress, STATE } from "./common.js";
 import { staleWhileRevalidate, type SwrCache } from "./swr.js";

@@ -1,4 +1,4 @@
-import { PurchaseError, ToolCallError, type PurchaseOutcome, type PurchaseRequest, type WorkerBudget } from "@casheth/agents";
+import { PurchaseError, ToolCallError, type PurchaseOutcome, type PurchaseRequest, type WorkerBudget } from "@credeth/agents";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { evaluate } from "./evaluate.js";

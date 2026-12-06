@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/agents",
+  "name": "@credeth/agents",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -22,11 +22,11 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.3.0",
-    "@casheth/aqua": "workspace:*",
-    "@casheth/engine": "workspace:*",
-    "@casheth/hedera": "workspace:*",
-    "@casheth/shared": "workspace:*",
-    "@casheth/treasury": "workspace:*",
+    "@credeth/aqua": "workspace:*",
+    "@credeth/engine": "workspace:*",
+    "@credeth/hedera": "workspace:*",
+    "@credeth/shared": "workspace:*",
+    "@credeth/treasury": "workspace:*",
     "@hashgraph/sdk": "2.80.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hedera-agent-kit": "3.8.2",

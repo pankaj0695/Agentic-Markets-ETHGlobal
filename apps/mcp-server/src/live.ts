@@ -1,7 +1,7 @@
 /**
  * Real implementations of the orchestrator ports: viem on the Hedera JSON-RPC relay (contract reads, simulated
  * and receipted writes), the mirror node (account ids, contract logs), the Hiero SDK (HCS audit, NFT mint),
- * `@casheth/aqua` (discovery, solver, ship/dock) and `@casheth/hedera` (co-signed x402). Contract addresses are
+ * `@credeth/aqua` (discovery, solver, ship/dock) and `@credeth/hedera` (co-signed x402). Contract addresses are
  * read from `deployments/testnet/addresses.json` on every use, so contracts deployed after boot are picked up.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -19,8 +19,8 @@ import {
   solve,
   type AquaAddresses,
   type LenderWallet,
-} from "@casheth/aqua";
-import { EventStore, HoldStore, IdempotencyLedger } from "@casheth/engine";
+} from "@credeth/aqua";
+import { EventStore, HoldStore, IdempotencyLedger } from "@credeth/engine";
 import {
   addSignature,
   buildUaid,
@@ -37,7 +37,7 @@ import {
   storeFile,
   type AuditEvent as HcsAuditEvent,
   type DecodedKey,
-} from "@casheth/hedera";
+} from "@credeth/hedera";
 import {
   AquaRouterAbi,
   CashEthSwapVMRouterAbi,
@@ -49,7 +49,7 @@ import {
   ReceivableRegistryAbi,
   RepaymentRouterAbi,
   type Env,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import { Transaction } from "@hiero-ledger/sdk";
 import {
   BaseError,
@@ -413,7 +413,7 @@ function shipCall(addrs: AquaAddresses, strategy: Hex, tokens: { token: Address;
 /**
  * The lender-signed transactions of `fund_agents`, in order: USDC (and tUSDT) approvals to Aqua, then the credit
  * and base `ship` calls. Allowances are raised additively (current allowance + what the new strategies ship), as
- * the `@casheth/aqua` ship helpers do, so the lender's already open strategies keep their allowance.
+ * the `@credeth/aqua` ship helpers do, so the lender's already open strategies keep their allowance.
  */
 export async function fundCalldata(
   reader: Pick<PublicClient, "readContract">,

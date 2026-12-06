@@ -1,8 +1,8 @@
-/** The Credit Officer's system prompt and the situation report it gets each cycle (CASH2ETH_BUILD.md 7.3.1). */
-import { usdcString, type OfficerMandate } from "@casheth/engine";
+/** The Credit Officer's system prompt and the situation report it gets each cycle (CREDETH_BUILD.md 7.3.1). */
+import { usdcString, type OfficerMandate } from "@credeth/engine";
 import type { OfficerContextDto, PastDecision, PriceSample, Signal } from "./types.js";
 
-export const SYSTEM_PROMPT = `You are the Credit Officer for one lender on Cash2ETH. You manage working capital that funds AI-agent businesses
+export const SYSTEM_PROMPT = `You are the Credit Officer for one lender on CredETH. You manage working capital that funds AI-agent businesses
 against invoices on Hedera. Your goals, in order: 1) avoid losses, 2) keep capital earning more than plain farming,
 3) keep enough idle cash for new good receivables.
 You get a situation report as JSON. Reply with JSON only: {"actions":[...]} with at most 3 actions from this menu:

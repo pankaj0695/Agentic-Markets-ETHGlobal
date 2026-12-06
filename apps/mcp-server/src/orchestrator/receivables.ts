@@ -3,7 +3,7 @@
  * server verifies, dedupes, scores and runs the KYA checks off-chain before `ReceivableRegistry.register`, then
  * mints the HTS receivable NFT and records it on HCS.
  */
-import { scoreReceivable, type Decision, type Reputation } from "@casheth/engine";
+import { scoreReceivable, type Decision, type Reputation } from "@credeth/engine";
 import {
   computeReceivableId,
   hashscan,
@@ -11,7 +11,7 @@ import {
   receivableConfirmationTypedData,
   receivableDomain,
   type ReceivableConfirmation,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import { encodeAbiParameters, encodeFunctionData, isHex, keccak256, recoverTypedDataAddress, type Address, type Hex } from "viem";
 import { jsonSafe, record } from "./audit.js";
 import { actor, addr, bytes32, bytes32OrHash, sameAddress, STATE, STATE_NAMES, txLink, units, requireParty } from "./common.js";

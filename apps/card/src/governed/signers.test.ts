@@ -1,4 +1,4 @@
-import { cardTypedData, cardTypedDataToJson, holdAttestorDomain } from "@casheth/shared";
+import { cardTypedData, cardTypedDataToJson, holdAttestorDomain } from "@credeth/shared";
 import { getAddress, keccak256, toHex, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

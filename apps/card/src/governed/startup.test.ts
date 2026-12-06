@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
+import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, SignerSetAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@credeth/shared";
 import { createPublicClient, getAddress, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { rpcNode, testChain } from "../test/rpcNode.js";

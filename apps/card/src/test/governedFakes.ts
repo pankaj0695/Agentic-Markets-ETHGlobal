@@ -4,7 +4,7 @@
  * `FakeCredit` (receivables and what the lenders are due), `FakeStake` (version 2: the cover's grounds and the Pass
  * shield read the verdicts and holds here) and `FakeStripe` (the holds and captures the attestors read).
  */
-import { computeReceivableId, type Capture, type Hold, type Verdict } from "@casheth/shared";
+import { computeReceivableId, type Capture, type Hold, type Verdict } from "@credeth/shared";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { holdRef, jobCommitment } from "../commitment.js";
 import { ContractRefused } from "../governed/chain.js";

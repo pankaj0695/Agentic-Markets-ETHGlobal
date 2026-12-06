@@ -1,6 +1,6 @@
-/** MCP server settings from the environment (`.env` + `.env.accounts`, validated by `@casheth/shared` `loadEnv`). */
+/** MCP server settings from the environment (`.env` + `.env.accounts`, validated by `@credeth/shared` `loadEnv`). */
 import { fileURLToPath } from "node:url";
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { getAddress, type Address, type Hex } from "viem";
 
 export const AGENT_KEY_ROLES = ["seller", "buyer", "worker"] as const;
@@ -37,15 +37,15 @@ export type McpConfig = {
   aquaFromBlock?: bigint;
   /** `HFS_ENABLED=true`: also copy invoice documents to the Hedera File Service. */
   hfsEnabled: boolean;
-  /** `CASHETH_LLM_PROVIDER`: `ollama` forces the local model on, any other value off, unset = use it if Ollama answers. */
+  /** `CREDETH_LLM_PROVIDER`: `ollama` forces the local model on, any other value off, unset = use it if Ollama answers. */
   llmProvider?: string;
   /** `OLLAMA_BASE_URL`, default `http://localhost:11434`. */
   ollamaBaseUrl: string;
-  /** `CASHETH_LLM_MODEL`, default `qwen2.5:7b`. */
+  /** `CREDETH_LLM_MODEL`, default `qwen2.5:7b`. */
   llmModel: string;
-  /** Cash2ETH: the bridge app (`BRIDGE_URL`, default `http://127.0.0.1:${BRIDGE_PORT ?? 4040}`), proxied as `GET /treasury`. */
+  /** CredETH: the bridge app (`BRIDGE_URL`, default `http://127.0.0.1:${BRIDGE_PORT ?? 4040}`), proxied as `GET /treasury`. */
   bridgeUrl: URL;
-  /** Cash2ETH: `MCP_OPERATOR_TOKEN`, the bearer of `POST /operator/events` (the bridge); unset disables it. */
+  /** CredETH: `MCP_OPERATOR_TOKEN`, the bearer of `POST /operator/events` (the bridge); unset disables it. */
   operatorToken?: string;
 };
 
@@ -120,7 +120,8 @@ export function loadConfig(env: Env, fallbacks: { hcsTopicId?: string; nftTokenI
   const hcsTopicId = opt(env, "HCS_AUDIT_TOPIC_ID") ?? fallbacks.hcsTopicId;
   const nftTokenId = opt(env, "RECEIVABLE_NFT_TOKEN_ID") ?? fallbacks.nftTokenId;
   const anthropicApiKey = opt(env, "ANTHROPIC_API_KEY");
-  const llmProvider = opt(env, "CASHETH_LLM_PROVIDER");
+  // The pre-rename CASHETH_LLM_* names still work, so an older .env is not broken.
+  const llmProvider = opt(env, "CREDETH_LLM_PROVIDER") ?? opt(env, "CASHETH_LLM_PROVIDER");
   return {
     port,
     resource: new URL(opt(env, "MCP_RESOURCE_URL") ?? `http://localhost:${port}/mcp`),
@@ -143,7 +144,7 @@ export function loadConfig(env: Env, fallbacks: { hcsTopicId?: string; nftTokenI
     hfsEnabled: flag(env, "HFS_ENABLED"),
     ...(llmProvider ? { llmProvider } : {}),
     ollamaBaseUrl: opt(env, "OLLAMA_BASE_URL") ?? "http://localhost:11434",
-    llmModel: opt(env, "CASHETH_LLM_MODEL") ?? "qwen2.5:7b",
+    llmModel: opt(env, "CREDETH_LLM_MODEL") ?? opt(env, "CASHETH_LLM_MODEL") ?? "qwen2.5:7b",
     bridgeUrl: new URL(opt(env, "BRIDGE_URL") ?? `http://127.0.0.1:${opt(env, "BRIDGE_PORT") ?? 4040}`),
     ...(opt(env, "MCP_OPERATOR_TOKEN") ? { operatorToken: opt(env, "MCP_OPERATOR_TOKEN") } : {}),
   };

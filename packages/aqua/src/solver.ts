@@ -9,7 +9,7 @@
  * disagree with the opcode.
  */
 import { limitConcurrency, RELAY_CONCURRENCY, retryEmptyResult } from "./relayRead.js";
-import { AquaRouterAbi, CashEthSwapVMRouterAbi, CreditFacilityAbi } from "@casheth/shared";
+import { AquaRouterAbi, CashEthSwapVMRouterAbi, CreditFacilityAbi } from "@credeth/shared";
 import { BaseError, ContractFunctionRevertedError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { slabsOf, type AquaAddresses, type Fill, type LenderStrategy, type RiskSlab } from "./types.js";
 

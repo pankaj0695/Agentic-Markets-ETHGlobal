@@ -3,7 +3,7 @@
  * x402 facilitator that verifies and settles the buyer's partially signed TransferTransaction.
  */
 import type { Server } from "node:http";
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { decodePaymentResponseHeader, HTTPFacilitatorClient } from "@x402/core/http";
 import type { Network } from "@x402/core/types";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";

@@ -10,7 +10,7 @@
  * rotating refresh token. A production AS must authenticate the owner and check they own the agent.
  */
 import { randomBytes } from "node:crypto";
-import { scopesForRole } from "@casheth/shared";
+import { scopesForRole } from "@credeth/shared";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
 import {
   AccessDeniedError,
@@ -83,7 +83,7 @@ function kyaToInvalidGrant(error: unknown): never {
   throw error;
 }
 
-export class CashEthOAuthProvider implements OAuthServerProvider {
+export class CredEthOAuthProvider implements OAuthServerProvider {
   readonly clientsStore = new InMemoryClientsStore();
   private readonly codes = new Map<string, PendingCode>();
   private readonly refreshTokens = new Map<string, RefreshGrant>();

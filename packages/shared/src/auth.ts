@@ -45,7 +45,7 @@ export const AGENT_ADMIN_SCOPE = "agent:admin";
 
 /**
  * BUILD.md section 5.3 plus plan Addendum A: scopes per role at KYA level >= 2. `stats:read` (agent and lender
- * stats) is granted to every role; `lend:write` (ship and dock lender strategies) and `risk:write` (Cash2ETH:
+ * stats) is granted to every role; `lend:write` (ship and dock lender strategies) and `risk:write` (CredETH:
  * facility holds, `mark_overdue`, credit officer decisions) to lenders.
  */
 export const ROLE_SCOPES: Readonly<Record<number, readonly string[]>> = {

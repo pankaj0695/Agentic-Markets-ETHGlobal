@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-/** A lender's spending hold on a credit facility it funded (Cash2ETH). Enforced off chain on `reserve_spend`. */
+/** A lender's spending hold on a credit facility it funded (CredETH). Enforced off chain on `reserve_spend`. */
 export type Hold = {
   facilityId: `0x${string}`;
   /** Lender address. */

@@ -25,7 +25,7 @@ const CONTRACTS = [
   "TestStablecoin",
   "CashEthTaker",
   "StakeVault",
-  // Cash2ETH card governance (contracts/src/card) and the OZ timelock it is governed through.
+  // CredETH card governance (contracts/src/card) and the OZ timelock it is governed through.
   "SignerSet",
   "Council",
   "HoldAttestor",

@@ -1,7 +1,7 @@
 /** Test fixtures: the live addresses.json shape, a buyer key and the `upload_receivable` result it confirms. */
-import type { Addresses } from "@casheth/shared";
+import type { Addresses } from "@credeth/shared";
 import { ABI } from "@1inch/aqua-sdk";
-import { RepaymentRouterAbi } from "@casheth/shared";
+import { RepaymentRouterAbi } from "@credeth/shared";
 import { encodeFunctionData, erc20Abi, getAddress, keccak256, toHex, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
@@ -24,7 +24,7 @@ export const SELLER = privateKeyToAccount(SELLER_KEY);
 export const RECEIVABLE_ID = keccak256(toHex("receivable"));
 export const PENDING_ID = keccak256(toHex("pending"));
 
-/** `upload_receivable`'s answer as the CashETH MCP server returns it (uint fields as decimal strings). */
+/** `upload_receivable`'s answer as the CredETH MCP server returns it (uint fields as decimal strings). */
 export function uploadResult(overrides: { domain?: Record<string, unknown>; message?: Record<string, unknown> } = {}) {
   return {
     pendingId: PENDING_ID,

@@ -1,6 +1,6 @@
 /**
  * What the wallet agrees to sign. Claude Code drives this wallet, so every request is checked against the live
- * CashETH deployment (`deployments/testnet/addresses.json`) before a key is touched:
+ * CredETH deployment (`deployments/testnet/addresses.json`) before a key is touched:
  *
  * - a receivable confirmation only for the ReceivableRegistry's EIP-712 domain, as the buyer it names, paying the
  *   RepaymentRouter in USDC;
@@ -8,8 +8,8 @@
  *   per-call cap), the RepaymentRouter (`repay`) and Aqua (`ship`, `dock`).
  */
 import { ABI } from "@1inch/aqua-sdk";
-import type { Calldata, WireTypedData } from "@casheth/agents";
-import { RECEIVABLE_DOMAIN_NAME, RECEIVABLE_DOMAIN_VERSION, RepaymentRouterAbi, type Addresses } from "@casheth/shared";
+import type { Calldata, WireTypedData } from "@credeth/agents";
+import { RECEIVABLE_DOMAIN_NAME, RECEIVABLE_DOMAIN_VERSION, RepaymentRouterAbi, type Addresses } from "@credeth/shared";
 import { decodeFunctionData, erc20Abi, isAddressEqual, maxUint256, type Abi, type Address } from "viem";
 
 export type RefusalCode =

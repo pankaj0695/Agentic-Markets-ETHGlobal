@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/aqua",
+  "name": "@credeth/aqua",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@1inch/aqua-sdk": "0.4.0",
-    "@casheth/shared": "workspace:*",
+    "@credeth/shared": "workspace:*",
     "viem": "^2.57.16"
   }
 }

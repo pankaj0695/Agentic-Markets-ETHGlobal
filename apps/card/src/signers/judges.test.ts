@@ -1,4 +1,4 @@
-import { cardTypedData, cardTypedDataFromJson, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, cardTypedDataFromJson, verdictsDomain } from "@credeth/shared";
 import request from "supertest";
 import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";

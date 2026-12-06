@@ -2,7 +2,7 @@
  * The signers' own view of the chain: the receivable as `ReceivableRegistry.get` returns it, and the verdict and its
  * dispute as `VerdictRegistry` stores them. Read-only; each signer reads through its own RPC connection.
  */
-import { ReceivableRegistryAbi } from "@casheth/shared";
+import { ReceivableRegistryAbi } from "@credeth/shared";
 import { parseAbi, type Address, type Hex, type PublicClient } from "viem";
 
 /** `IReceivableRegistry.State`: 0 None (no receivable), 1 Confirmed, 2 Financed, 3 Repaid, 4 Overdue, 5 Defaulted, 6 Cancelled. */

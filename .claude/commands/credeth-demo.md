@@ -1,12 +1,12 @@
 ---
-description: Run the CashETH end-to-end demo on Hedera testnet as the seller agent - hit a paid API and get a 402, raise credit against a new invoice, buy the data over x402 with that credit, then settle the loan - and print every HashScan link.
+description: Run the CredETH end-to-end demo on Hedera testnet as the seller agent - hit a paid API and get a 402, raise credit against a new invoice, buy the data over x402 with that credit, then settle the loan - and print every HashScan link.
 argument-hint: "[buyerRef] [amount USDC, default 1.20]"
-allowed-tools: Bash(curl:*), Bash(date:*), Bash(jq:*), Bash(grep:*), Bash(pnpm -s tsx scripts/make-invoice-fixture.ts:*), mcp__casheth-seller__whoami, mcp__casheth-seller__get_receivable_status
+allowed-tools: Bash(curl:*), Bash(date:*), Bash(jq:*), Bash(grep:*), Bash(pnpm -s tsx scripts/make-invoice-fixture.ts:*), mcp__credeth-seller__whoami, mcp__credeth-seller__get_receivable_status
 ---
 
-Run the CashETH end-to-end flow on Hedera testnet as the seller agent. You are the main agent: you need data from a paid API, have no cash, and raise working capital against an invoice your customer owes you. The buyer (your customer) and your worker are counterparties the CashETH server runs with their own keys; you drive them through your seller tools. Act as the `casheth-operator` subagent describes: one tool call per step, read each result before the next, never invent an id, address, amount, hash or signature, pass tool results through unchanged, and stop at the first refusal or error and report it verbatim.
+Run the CredETH end-to-end flow on Hedera testnet as the seller agent. You are the main agent: you need data from a paid API, have no cash, and raise working capital against an invoice your customer owes you. The buyer (your customer) and your worker are counterparties the CredETH server runs with their own keys; you drive them through your seller tools. Act as the `credeth-operator` subagent describes: one tool call per step, read each result before the next, never invent an id, address, amount, hash or signature, pass tool results through unchanged, and stop at the first refusal or error and report it verbatim.
 
-Before step 1: if `casheth-seller` is not connected, stop and tell the user to run `pnpm -r build`, start the auth and MCP servers as in docs/CLAUDE_CODE_DEMO.md section 1, and sign in with `/mcp`.
+Before step 1: if `credeth-seller` is not connected, stop and tell the user to run `pnpm -r build`, start the auth and MCP servers as in docs/CLAUDE_CODE_DEMO.md section 1, and sign in with `/mcp`.
 
 Arguments: `$ARGUMENTS`. The first is the buyer reference (if missing, use the output of `date -u +PO-CC-%m%d%H%M`); the second is the invoice amount in USDC (default `1.20`, sized to the current lender liquidity). Call the reference REF below. Every mutating call's `idempotencyKey` is `cc-REF-<step>` with the step name shown in brackets.
 
@@ -16,7 +16,7 @@ Fixed inputs:
 
 Steps:
 
-1. `casheth-seller.whoami`: note your `address`; `role` must be `seller`.
+1. `credeth-seller.whoami`: note your `address`; `role` must be `seller`.
 2. The paid API without payment: `curl -s -i "<paid API URL>"`. Show the HTTP status (402) and the payment requirements (payee, amount, asset). You cannot pay: you have no working capital yet.
 3. Invoice: `pnpm -s tsx scripts/make-invoice-fixture.ts --buyer-ref REF --amount <amount>`. It prints JSON with `uploadInvoiceDocument` and `uploadReceivable`.
 4. `upload_invoice_document` with the `uploadInvoiceDocument` object exactly as printed [upload-doc]. `verification.ok` must be true. Note `keccak256`.

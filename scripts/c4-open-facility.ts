@@ -17,10 +17,10 @@
  *   4. audit  - `FacilityFunded` (id, fills, total) on the HCS audit topic.
  */
 import { existsSync } from "node:fs";
-import { listOpenStrategies, solve, type Plan } from "@casheth/aqua";
-import { scoreReceivable, type Decision } from "@casheth/engine";
-import { contracts, hieroClient, mirror, resolveContractId } from "@casheth/hedera";
-import { CreditFacilityAbi, loadHederaIds } from "@casheth/shared";
+import { listOpenStrategies, solve, type Plan } from "@credeth/aqua";
+import { scoreReceivable, type Decision } from "@credeth/engine";
+import { contracts, hieroClient, mirror, resolveContractId } from "@credeth/hedera";
+import { CreditFacilityAbi, loadHederaIds } from "@credeth/shared";
 import { decodeFunctionData, erc20Abi, keccak256, parseEventLogs, toHex, zeroAddress, type Address, type Hex } from "viem";
 import type { Rejection, Step } from "./c4-state.js";
 import { accountEvm, loadDeployment, proveRevert, publishAuditOnce, walletFor } from "./lib/c4.js";

@@ -1,5 +1,5 @@
 /** Audit trail of an LLM run: every tool call with its outcome, and how the run ended. */
-import type { EventStore } from "@casheth/engine";
+import type { EventStore } from "@credeth/engine";
 
 export type ToolOutcome = "ok" | "error" | "refused";
 

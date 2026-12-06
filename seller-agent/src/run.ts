@@ -1,5 +1,5 @@
 /** Runs one demonstration: builds the tool set and the graph, streams node transitions live, writes the transcript. */
-import type { LlmToolClient, UploadResult } from "@casheth/agents";
+import type { LlmToolClient, UploadResult } from "@credeth/agents";
 import type { Hex } from "viem";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { Facts } from "./facts.js";
@@ -14,7 +14,7 @@ export interface TranscriptSink {
   write(entry: Record<string, unknown>): void;
 }
 
-/** The buyer side: `createBuyerAgent` from `@casheth/agents` (it signs the confirmation and repays with its own key). */
+/** The buyer side: `createBuyerAgent` from `@credeth/agents` (it signs the confirmation and repays with its own key). */
 export interface CounterpartyBuyer {
   confirm(upload: UploadResult): Promise<unknown>;
   repay(id: Hex, amount: bigint): Promise<unknown>;

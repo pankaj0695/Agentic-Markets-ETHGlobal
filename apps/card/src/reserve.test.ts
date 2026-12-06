@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lossWaterfall } from "@casheth/engine";
+import { lossWaterfall } from "@credeth/engine";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { CardDb } from "./db.js";

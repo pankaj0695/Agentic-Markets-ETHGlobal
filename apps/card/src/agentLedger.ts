@@ -13,7 +13,7 @@
  *   lenders' fee. When the reserve or the lenders paid part of the cover, the operator's share depends on the
  *   recapture and the debt, which this ledger does not read: the fee is then unproven.
  */
-import { hashscan } from "@casheth/shared";
+import { hashscan } from "@credeth/shared";
 import { keccak256, toHex, type Hex } from "viem";
 import type { CardDb } from "./db.js";
 import type { Job } from "./store.js";

@@ -1,5 +1,5 @@
 /** Shared setup of the treasury CLIs: env, clients, and the deployment records they need. */
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { getAddress, type PublicClient, type WalletClient } from "viem";
 import type { TreasuryTargets } from "../batches.js";
 import { publicClientFor, walletFor } from "../clients.js";
@@ -28,13 +28,13 @@ export function setup(): Setup {
 
 export function requireTreasury(cfg: TreasuryConfig): TreasuryRecord {
   const record = readTreasuryRecord(cfg);
-  if (!record) throw new Error(`${treasuryPath(cfg)} not found: run pnpm -F @casheth/treasury treasury:provision first`);
+  if (!record) throw new Error(`${treasuryPath(cfg)} not found: run pnpm -F @credeth/treasury treasury:provision first`);
   return record;
 }
 
 export function requireTargets(cfg: TreasuryConfig): TreasuryTargets {
   const topUp = readTopUpRecord(cfg);
-  if (!topUp) throw new Error(`${topUpPath(cfg)} not found: deploy Cash2EthTopUp first (contracts/script/DeployTopUp.s.sol)`);
+  if (!topUp) throw new Error(`${topUpPath(cfg)} not found: deploy CredEthTopUp first (contracts/script/DeployTopUp.s.sol)`);
   const usdc = getAddress(topUp.usdc);
   if (cfg.usdc && cfg.usdc !== usdc) throw new Error(`BASE_USDC ${cfg.usdc} differs from the TopUp's USDC ${usdc}`);
   return { topUp: getAddress(topUp.topUp), usdc };

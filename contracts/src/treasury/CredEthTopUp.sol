@@ -4,7 +4,7 @@ pragma solidity 0.8.30;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-/// @title Cash2EthTopUp
+/// @title CredEthTopUp
 /// @notice The only contract the Cash2ETH Credit Officer may call from the lender's governed treasury (a Bloxchain
 ///         `BasicAccount` on Base Sepolia). It moves USDC from the account to the bridge reserve and emits `TopUp`
 ///         for a fixed Hedera recipient (the officer's lender wallet); the bridge relayer pays the same amount out on
@@ -14,7 +14,7 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 ///         reviewed top-up (the time-locked path the owner approves or cancels). The account's exact USDC allowance
 ///         to this contract is the total the officer can ever move. Each `ref` (the officer's decision reference)
 ///         is usable once.
-contract Cash2EthTopUp {
+contract CredEthTopUp {
     using SafeERC20 for IERC20;
 
     IERC20 public immutable USDC;

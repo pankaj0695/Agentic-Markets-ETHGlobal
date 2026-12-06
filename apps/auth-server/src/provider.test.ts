@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type AccessTokenClaims, scopesForRole, signAgentAssertion } from "@casheth/shared";
+import { type AccessTokenClaims, scopesForRole, signAgentAssertion } from "@credeth/shared";
 import type { Application } from "express";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { JWT_BEARER_GRANT } from "./jwtBearer.js";
-import { CashEthOAuthProvider } from "./provider.js";
+import { CredEthOAuthProvider } from "./provider.js";
 import { ISSUER, MANDATE, newAgent, RESOURCE, tempKeys, testApp } from "./test/fixtures.js";
 
 const REDIRECT = "http://localhost:6274/oauth/callback";
@@ -278,7 +278,7 @@ describe("auth code + PKCE (demo grant page)", () => {
   });
 });
 
-describe("CashEthOAuthProvider.verifyAccessToken", () => {
+describe("CredEthOAuthProvider.verifyAccessToken", () => {
   it("returns AuthInfo for its own tokens and rejects tokens signed by another key", async () => {
     const { app, kya, keys } = await testApp();
     const lender = newAgent(4, 2, {}, kya);
@@ -286,12 +286,12 @@ describe("CashEthOAuthProvider.verifyAccessToken", () => {
     const res = await request(app).post("/token").type("form").send({ grant_type: JWT_BEARER_GRANT, assertion, resource: RESOURCE.href }).expect(200);
     const token = res.body.access_token as string;
 
-    const info = await new CashEthOAuthProvider({ kya, keys, issuer: ISSUER, resource: RESOURCE }).verifyAccessToken(token);
+    const info = await new CredEthOAuthProvider({ kya, keys, issuer: ISSUER, resource: RESOURCE }).verifyAccessToken(token);
     expect(info).toMatchObject({ token, clientId: lender.address, scopes: ["receivable:read", "credit:read", "stats:read", "lend:write", "risk:write"], resource: RESOURCE });
     expect(info.extra).toMatchObject({ agent: lender.address, role: 4, sub: lender.uaid });
     expect(info.expiresAt).toBeGreaterThan(Date.now() / 1000);
 
-    const foreign = new CashEthOAuthProvider({ kya, keys: await tempKeys(), issuer: ISSUER, resource: RESOURCE });
+    const foreign = new CredEthOAuthProvider({ kya, keys: await tempKeys(), issuer: ISSUER, resource: RESOURCE });
     await expect(foreign.verifyAccessToken(token)).rejects.toThrow();
   });
 });

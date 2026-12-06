@@ -3,7 +3,7 @@
  * the demo means editing this file only: the expected fills and payouts are derived from it, and the steps and
  * the tests read them from here.
  */
-import type { RiskSlab } from "@casheth/aqua";
+import type { RiskSlab } from "@credeth/aqua";
 import { parseUnits, type Address } from "viem";
 import { INVOICE_PO_1003, INVOICE_PO_1003_DUE_UNIX, INVOICE_PO_1003_PDF } from "../fixtures.js";
 

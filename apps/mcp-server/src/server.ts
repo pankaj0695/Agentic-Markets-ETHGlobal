@@ -1,10 +1,10 @@
 /**
- * CashETH MCP server: an OAuth 2.1 resource server (RFC 9728 metadata, audience-bound bearer tokens) exposing the
- * CashETH tools over stateless Streamable HTTP, plus the unauthenticated read API for the dashboard (Ruling R14):
+ * CredETH MCP server: an OAuth 2.1 resource server (RFC 9728 metadata, audience-bound bearer tokens) exposing the
+ * CredETH tools over stateless Streamable HTTP, plus the unauthenticated read API for the dashboard (Ruling R14):
  * `GET /events`, `GET /agents`, `GET /lenders`, `GET /receivables/:id`, `GET /invoices/:keccak`, `GET /health`, and the
- * Cash2ETH reads `GET /officer/decisions`, `GET /holds`, `GET /treasury`, and the bridge's `POST /operator/events`.
+ * CredETH reads `GET /officer/decisions`, `GET /holds`, `GET /treasury`, and the bridge's `POST /operator/events`.
  */
-import { ALL_SCOPES } from "@casheth/shared";
+import { ALL_SCOPES } from "@credeth/shared";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthMetadataRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
@@ -27,7 +27,7 @@ export { createVerifier, callerFrom, requireRoleAndScope, InsufficientScopeError
 export { registerTools } from "./tools.js";
 export type * from "./orchestrator/types.js";
 
-export const SERVER_INFO = { name: "casheth-mcp", version: "0.1.0" } as const;
+export const SERVER_INFO = { name: "credeth-mcp", version: "0.1.0" } as const;
 
 export interface McpAppDeps {
   orchestrator: Orchestrator;
@@ -38,9 +38,9 @@ export interface McpAppDeps {
   verifier: OAuthTokenVerifier;
   /** Origins allowed to read the read API from a browser (`*` allows any). */
   corsOrigins: string[];
-  /** Cash2ETH: the bridge app's `GET /status` (WP8), proxied as `GET /treasury`; absent or failing means unavailable. */
+  /** CredETH: the bridge app's `GET /status` (WP8), proxied as `GET /treasury`; absent or failing means unavailable. */
   treasuryStatus?: () => Promise<unknown>;
-  /** Cash2ETH: `MCP_OPERATOR_TOKEN`, the bearer the bridge posts treasury events with; unset disables the endpoint. */
+  /** CredETH: `MCP_OPERATOR_TOKEN`, the bearer the bridge posts treasury events with; unset disables the endpoint. */
   operatorToken?: string;
 }
 
@@ -136,7 +136,7 @@ export function createMcpApp(deps: McpAppDeps): express.Express {
       sendError(res, err, o);
     }
   });
-  // Cash2ETH: the credit officer's decisions, active facility holds and the governed treasury (via the bridge).
+  // CredETH: the credit officer's decisions, active facility holds and the governed treasury (via the bridge).
   read.get("/officer/decisions", (req, res) => {
     const raw = Number(req.query.limit ?? 50);
     const limit = Number.isInteger(raw) && raw > 0 ? Math.min(raw, 500) : 50;
@@ -178,7 +178,7 @@ export function createMcpApp(deps: McpAppDeps): express.Express {
   });
   app.use(read);
 
-  // Cash2ETH bridge events (operator token, not an agent token); same record path as the tools.
+  // CredETH bridge events (operator token, not an agent token); same record path as the tools.
   app.post("/operator/events", operatorAuth(deps.operatorToken), express.json({ limit: "64kb" }), async (req, res) => {
     try {
       const { event, duplicate } = await recordTreasuryEvent(o, req.body);
@@ -190,10 +190,10 @@ export function createMcpApp(deps: McpAppDeps): express.Express {
 
   // RFC 9728 protected resource metadata (path-specific, plus the root alias some clients probe first).
   const scopesSupported = [...ALL_SCOPES];
-  app.use(mcpAuthMetadataRouter({ oauthMetadata, resourceServerUrl: resource, scopesSupported, resourceName: "CashETH MCP" }));
+  app.use(mcpAuthMetadataRouter({ oauthMetadata, resourceServerUrl: resource, scopesSupported, resourceName: "CredETH MCP" }));
   if (resource.pathname !== "/") {
     app.get("/.well-known/oauth-protected-resource", (_req, res) => {
-      res.json({ resource: resource.href, authorization_servers: [oauthMetadata.issuer], scopes_supported: scopesSupported, resource_name: "CashETH MCP" });
+      res.json({ resource: resource.href, authorization_servers: [oauthMetadata.issuer], scopes_supported: scopesSupported, resource_name: "CredETH MCP" });
     });
   }
 

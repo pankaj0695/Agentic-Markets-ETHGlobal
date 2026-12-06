@@ -2,7 +2,7 @@
  * Observe step: one `get_officer_context` call, the unauthenticated read API (`/events`, `/agents`,
  * `/officer/decisions`) and the latest paid price sample from the officer's state, turned into signals.
  */
-import type { OfficerContext, OfficerMandate } from "@casheth/engine";
+import type { OfficerContext, OfficerMandate } from "@credeth/engine";
 import type { ToolCaller } from "../mcpClient.js";
 import { extractSignals } from "./signals.js";
 import type { OfficerState } from "./state.js";

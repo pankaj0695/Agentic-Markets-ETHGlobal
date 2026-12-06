@@ -1,4 +1,4 @@
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { startMerchant } from "./server.js";
 
 const env = loadEnv();

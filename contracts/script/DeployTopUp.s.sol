@@ -4,9 +4,9 @@ pragma solidity 0.8.30;
 import { Script, console } from "forge-std/Script.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import { Cash2EthTopUp } from "../src/treasury/Cash2EthTopUp.sol";
+import { CredEthTopUp } from "../src/treasury/CredEthTopUp.sol";
 
-/// @notice Cash2ETH: deploys `Cash2EthTopUp` on Base Sepolia for the lender's Bloxchain treasury account, which
+/// @notice CredETH: deploys `CredEthTopUp` on Base Sepolia for the lender's Bloxchain treasury account, which
 ///         must exist first (`pnpm treasury:provision`), and writes
 ///         `deployments/base-sepolia/topup.json`.
 ///
@@ -33,7 +33,7 @@ contract DeployTopUp is Script {
         uint256 large = parseUsdc(vm.envOr("TOPUP_LARGE_CAP_USDC", string("20")));
 
         vm.startBroadcast();
-        Cash2EthTopUp topUp = new Cash2EthTopUp(IERC20(usdc), account, reserve, hederaRecipient, small, daily, large);
+        CredEthTopUp topUp = new CredEthTopUp(IERC20(usdc), account, reserve, hederaRecipient, small, daily, large);
         vm.stopBroadcast();
 
         string memory caps = "caps";
@@ -50,7 +50,7 @@ contract DeployTopUp is Script {
         vm.serializeString(j, "caps", caps);
         j = vm.serializeUint(j, "deployedBlock", block.number);
         vm.writeJson(j, OUT);
-        console.log("Cash2EthTopUp", address(topUp));
+        console.log("CredEthTopUp", address(topUp));
     }
 
     /// @dev Decimal USDC ("2", "0.5") to 6-decimal units.

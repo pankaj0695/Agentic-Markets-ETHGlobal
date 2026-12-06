@@ -1,5 +1,5 @@
-/** `pnpm -F @casheth/bridge start`: the Cash2ETH bridge (broadcaster API + Base Sepolia -> Hedera relayer). */
-import { listenHost, loadEnv } from "@casheth/shared";
+/** `pnpm -F @credeth/bridge start`: the CredETH bridge (broadcaster API + Base Sepolia -> Hedera relayer). */
+import { listenHost, loadEnv } from "@credeth/shared";
 import { loadBridgeConfig } from "./config.js";
 import { liveBridge } from "./live.js";
 import { createBridgeApp } from "./server.js";

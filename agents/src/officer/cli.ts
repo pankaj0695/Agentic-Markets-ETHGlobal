@@ -1,13 +1,13 @@
 /**
- * `pnpm officer [--once] [--watch 60] [--dry-run]` (root) / `pnpm -F @casheth/agents officer ...`.
+ * `pnpm officer [--once] [--watch 60] [--dry-run]` (root) / `pnpm -F @credeth/agents officer ...`.
  * Acts for `OFFICER_ACCOUNT` (default lenderA) with that lender's `.env.accounts` key; `--dry-run` observes, proposes
  * and applies the policy, prints the decision, and executes and records nothing.
  */
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { usdcString, type Verdict } from "@casheth/engine";
-import { evmClients, hieroClient, publishProfile } from "@casheth/hedera";
-import type { Env } from "@casheth/shared";
+import { usdcString, type Verdict } from "@credeth/engine";
+import { evmClients, hieroClient, publishProfile } from "@credeth/hedera";
+import type { Env } from "@credeth/shared";
 import type { Account, Address, Chain, Hex, Transport, WalletClient } from "viem";
 import { mandateHashFor } from "../demoAccount.js";
 import { createModel, selectProvider } from "../llm/provider.js";
@@ -25,7 +25,7 @@ export const USAGE = `usage: pnpm officer [--once] [--watch <seconds>] [--dry-ru
   --once            run one cycle now (default), even without new signals
   --watch <sec>     run a cycle every <sec> seconds (default OFFICER_INTERVAL_SEC or 60) until Ctrl-C
   --dry-run         observe, propose and check only: nothing is executed or recorded
-env: OFFICER_ACCOUNT (default lenderA), OFFICER_* mandate, CASHETH_LLM_PROVIDER, MCP_RESOURCE_URL,
+env: OFFICER_ACCOUNT (default lenderA), OFFICER_* mandate, CREDETH_LLM_PROVIDER, MCP_RESOURCE_URL,
      OFFICER_DATA_URL (x402 price feed), TOPUP_ADDRESS / TREASURY_OFFICER_KEY (governed treasury)`;
 
 export type OfficerArgs = { mode: "once" | "watch"; intervalSec?: number; dryRun: boolean; help: boolean };

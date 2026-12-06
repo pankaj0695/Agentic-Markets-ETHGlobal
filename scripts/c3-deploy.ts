@@ -25,8 +25,8 @@ import {
   hashscan,
   loadAddresses,
   type Addresses,
-} from "@casheth/shared";
-import { mirror } from "@casheth/hedera";
+} from "@credeth/shared";
+import { mirror } from "@credeth/hedera";
 import { formatEther, getAddress, isAddressEqual, type Abi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {

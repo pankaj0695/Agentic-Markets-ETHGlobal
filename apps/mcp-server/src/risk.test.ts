@@ -1,5 +1,5 @@
-/** Cash2ETH risk tools: holds on the spend path, place/release hold, mark_overdue, the officer context and decisions. */
-import { CreditFacilityAbi } from "@casheth/shared";
+/** CredETH risk tools: holds on the spend path, place/release hold, mark_overdue, the officer context and decisions. */
+import { CreditFacilityAbi } from "@credeth/shared";
 import request from "supertest";
 import { decodeFunctionData, getAddress, keccak256, toHex, type Hex } from "viem";
 import { describe, expect, it } from "vitest";

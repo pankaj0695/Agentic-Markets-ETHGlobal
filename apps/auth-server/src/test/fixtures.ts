@@ -3,7 +3,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Env, loadEnv } from "@casheth/shared";
+import { type Env, loadEnv } from "@credeth/shared";
 import { base64url } from "jose";
 import { keccak256, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -36,7 +36,7 @@ export function testEnv(extra: Record<string, string> = {}): Env {
 }
 
 export async function tempKeys() {
-  const dir = await mkdtemp(join(tmpdir(), "casheth-as-"));
+  const dir = await mkdtemp(join(tmpdir(), "credeth-as-"));
   return loadOrCreateSigningKey(join(dir, "as-keys.json"));
 }
 

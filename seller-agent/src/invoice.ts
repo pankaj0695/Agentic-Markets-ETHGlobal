@@ -1,5 +1,5 @@
 /** A fresh invoice per run: a buyer reference never used before, so the receivable registers instead of `DUPLICATE_RECEIVABLE`. */
-import { renderInvoicePdf } from "@casheth/agents";
+import { renderInvoicePdf } from "@credeth/agents";
 import { parseUnits } from "viem";
 import type { RunInvoice } from "./prompt.js";
 

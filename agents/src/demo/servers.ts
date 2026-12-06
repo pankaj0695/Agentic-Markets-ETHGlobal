@@ -1,6 +1,6 @@
 /** Starts the merchant, authorization server and MCP server as child processes and waits until they are healthy. */
 import { spawn, type ChildProcess } from "node:child_process";
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { poll, type PollOptions } from "./poll.js";
 
 export interface ServerSpec {
@@ -25,9 +25,9 @@ export const mcpResourceUrl = (env: Env): string => setting(env, "MCP_RESOURCE_U
 export function demoServers(env: Env): { merchant: ServerSpec; auth: ServerSpec; mcp: ServerSpec } {
   const authUrl = setting(env, "AUTH_ISSUER", `http://localhost:${setting(env, "AUTH_PORT", "4020")}`);
   return {
-    merchant: { name: "merchant", pkg: "@casheth/merchant", healthUrl: `http://localhost:${merchantPort(env)}/health` },
-    auth: { name: "auth-server", pkg: "@casheth/auth", healthUrl: new URL("/health", authUrl).href },
-    mcp: { name: "mcp-server", pkg: "@casheth/mcp", healthUrl: new URL("/health", mcpResourceUrl(env)).href },
+    merchant: { name: "merchant", pkg: "@credeth/merchant", healthUrl: `http://localhost:${merchantPort(env)}/health` },
+    auth: { name: "auth-server", pkg: "@credeth/auth", healthUrl: new URL("/health", authUrl).href },
+    mcp: { name: "mcp-server", pkg: "@credeth/mcp", healthUrl: new URL("/health", mcpResourceUrl(env)).href },
   };
 }
 

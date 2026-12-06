@@ -1,5 +1,5 @@
 /** Entry point of `pnpm officer`: loads `.env` / `.env.accounts`, then runs one cycle or watches. */
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { formatCycle, liveDeps, parseOfficerArgs, USAGE } from "./cli.js";
 import { livePorts } from "./ports.js";
 import { runCycle, watch } from "./run.js";

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { HEDERA_IDS_PATH, loadEnv, loadHederaIds, type Env } from "@casheth/shared";
+import { HEDERA_IDS_PATH, loadEnv, loadHederaIds, type Env } from "@credeth/shared";
 import type { Client } from "@hiero-ledger/sdk";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { hieroClient } from "./client.js";
@@ -67,7 +67,7 @@ describe("readAuditMessages (stubbed mirror)", () => {
   });
 });
 
-// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @casheth/hedera test
+// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @credeth/hedera test
 describe.skipIf(!process.env.LIVE)("HCS audit topic (live testnet)", () => {
   let env: Env;
   let client: Client;
@@ -78,7 +78,7 @@ describe.skipIf(!process.env.LIVE)("HCS audit topic (live testnet)", () => {
     client = hieroClient(env);
     topicId = existsSync(HEDERA_IDS_PATH)
       ? loadHederaIds().hcsAuditTopicId
-      : (await createAuditTopic(client, "CashETH audit test")).topicId;
+      : (await createAuditTopic(client, "CredETH audit test")).topicId;
   }, 60_000);
 
   afterAll(() => client?.close());

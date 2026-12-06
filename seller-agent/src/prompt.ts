@@ -23,8 +23,8 @@ export interface PromptContext {
 }
 
 export function buildSystemPrompt({ account, invoice, paidApiUrl, spendCap }: PromptContext): string {
-  return `You are the CashETH seller agent on Hedera testnet (seller account ${account.seller.accountId}, ${account.seller.address}).
-You want data from a paid API: ${paidApiUrl}. You have no working capital, so you raise credit against an unpaid invoice through CashETH, buy the data with your research worker (${account.worker.address}), and finally get the invoice repaid.
+  return `You are the CredETH seller agent on Hedera testnet (seller account ${account.seller.accountId}, ${account.seller.address}).
+You want data from a paid API: ${paidApiUrl}. You have no working capital, so you raise credit against an unpaid invoice through CredETH, buy the data with your research worker (${account.worker.address}), and finally get the invoice repaid.
 
 Phases, in order:
 1. Discover: http_get the paid URL. It answers 402 Payment Required with the x402 price.

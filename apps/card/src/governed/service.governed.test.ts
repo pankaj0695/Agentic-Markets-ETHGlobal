@@ -2,7 +2,7 @@
  * `JobService` in governed mode (`governed` deps wired): every step goes through the card stack's fakes
  * (`test/governedFakes.ts`) and the signer quorums, and nothing in ledger or vault mode changes.
  */
-import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, verdictsDomain } from "@credeth/shared";
 import { keccak256, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

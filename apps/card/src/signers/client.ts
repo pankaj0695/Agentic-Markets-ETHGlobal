@@ -10,7 +10,7 @@
  * lowest addresses) are returned, ascending, so `SignerSet.isQuorum` never sees more than it needs. The tokens are
  * sent, never logged or thrown; what a signer sends back is bounded in size.
  */
-import { cardTypedDataFromJson, hashCardTypedData, sortSignatures, type CardDomain, type CardPrimaryType, type CardTypedData } from "@casheth/shared";
+import { cardTypedDataFromJson, hashCardTypedData, sortSignatures, type CardDomain, type CardPrimaryType, type CardTypedData } from "@credeth/shared";
 import { recoverTypedDataAddress, type Address, type Hex } from "viem";
 
 export const DEFAULT_SIGNER_TIMEOUT_MS = 15_000;

@@ -1,4 +1,4 @@
-import { type AccessTokenClaims, ROLE_SCOPES, signAgentAssertion } from "@casheth/shared";
+import { type AccessTokenClaims, ROLE_SCOPES, signAgentAssertion } from "@credeth/shared";
 import type { Application } from "express";
 import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify, SignJWT, type JSONWebKeySet } from "jose";
 import { keccak256 } from "viem";

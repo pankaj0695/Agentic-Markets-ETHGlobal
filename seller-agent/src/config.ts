@@ -47,7 +47,7 @@ export function configFrom(env: EnvLike, argv: string[]): SellerAgentConfig {
   });
   return {
     ollamaBaseUrl: pick(env, "OLLAMA_BASE_URL", "http://localhost:11434"),
-    model: values.model ?? pick(env, "CASHETH_LLM_MODEL", "qwen3:8b"),
+    model: values.model ?? pick(env, "CREDETH_LLM_MODEL", pick(env, "CASHETH_LLM_MODEL", "qwen3:8b")),
     numCtx: Number(pick(env, "SELLER_AGENT_NUM_CTX", "16384")),
     paidApiUrl: values["paid-url"] ?? pick(env, "SELLER_AGENT_PAID_URL", `${LIVE_PAID_API}/price-feed?symbols=HBAR`),
     maxSteps: positiveInt(values["max-steps"] ?? pick(env, "SELLER_AGENT_MAX_STEPS", "30")),

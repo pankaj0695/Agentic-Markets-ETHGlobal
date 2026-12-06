@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { longZeroEvmAddress } from "@casheth/hedera";
-import { ROLES } from "@casheth/shared";
+import { longZeroEvmAddress } from "@credeth/hedera";
+import { ROLES } from "@credeth/shared";
 import { getAddress, keccak256, toHex, type Address } from "viem";
 import { AgentClient, ToolCallError, type ToolCaller } from "./mcpClient.js";
 import { createWorkerAgent, pickOffer, PurchaseError } from "./worker.js";

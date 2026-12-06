@@ -1,9 +1,9 @@
 /** What the wrapper adds to an approved call: the idempotency key, the pinned account arguments and stored facts. */
-import { longZeroEvmAddress } from "@casheth/hedera";
+import { longZeroEvmAddress } from "@credeth/hedera";
 import type { Facts } from "./facts.js";
 import { stepKey } from "./keys.js";
 
-/** CashETH tools that take an `idempotencyKey` (every mutating one the agent uses). */
+/** CredETH tools that take an `idempotencyKey` (every mutating one the agent uses). */
 const MUTATING = new Set(["upload_invoice_document", "upload_receivable", "open_facility", "set_budgets", "reserve_spend", "pay_x402", "commit_spend"]);
 
 export interface WrapperContext {

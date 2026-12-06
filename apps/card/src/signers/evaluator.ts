@@ -8,7 +8,7 @@
  * (within 300 s of the evaluator's clock), so a late evaluator can still join its peers on one struct; another
  * deliverable is `ALREADY_DECIDED`.
  */
-import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, verdictsDomain } from "@credeth/shared";
 import type express from "express";
 import type { LocalAccount } from "viem";
 import { z } from "zod";

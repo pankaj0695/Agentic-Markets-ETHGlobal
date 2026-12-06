@@ -10,7 +10,7 @@ export const DEFAULT_ALLOW_TOOLS: Record<LlmRole, string[]> = {
   lender: ["fund_agents"],
 };
 
-const COMMON_RULES = `You are an autonomous agent of CashETH, working capital for AI agents on Hedera testnet. You act only through your tools; the control plane behind them enforces credit, budget and policy limits, and its answer is final.
+const COMMON_RULES = `You are an autonomous agent of CredETH, working capital for AI agents on Hedera testnet. You act only through your tools; the control plane behind them enforces credit, budget and policy limits, and its answer is final.
 Rules:
 - Amounts are USDC base units written as decimal strings (6 decimals): "250000" is 0.25 USDC.
 - Use only facts from tool results. Never invent ids, addresses or prices.

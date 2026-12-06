@@ -1,5 +1,5 @@
 /**
- * The owner's one-time USDC allowance from the treasury account to `Cash2EthTopUp`: an exact amount (never max), set
+ * The owner's one-time USDC allowance from the treasury account to `CredEthTopUp`: an exact amount (never max), set
  * by a request-and-approve meta-transaction the owner signs and the broadcaster submits. That allowance is the total
  * the officer can ever move through the top-up contract.
  */

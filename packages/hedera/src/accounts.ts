@@ -21,7 +21,7 @@ export async function createEcdsaAccount(
     .setECDSAKeyWithAlias(key)
     .setInitialBalance(new Hbar(initialHbar))
     .setMaxAutomaticTokenAssociations(10)
-    .setAccountMemo(`casheth:${label}`)
+    .setAccountMemo(`credeth:${label}`)
     .execute(client);
   const receipt = await response.getReceipt(client);
   if (!receipt.accountId) throw new Error(`Account creation for ${label} returned no account id`);
@@ -53,7 +53,7 @@ export async function createThresholdAccount(
     .setKeyWithoutAlias(new KeyList(publicKeys, threshold))
     .setInitialBalance(new Hbar(initialHbar))
     .setMaxAutomaticTokenAssociations(10)
-    .setAccountMemo(`casheth:${label}`);
+    .setAccountMemo(`credeth:${label}`);
   const { receipt, txId } = await executeForReceipt(client, tx);
   if (!receipt.accountId) throw new Error(`Account creation for ${label} returned no account id`);
   return { accountId: receipt.accountId.toString(), txId };

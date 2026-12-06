@@ -1,4 +1,4 @@
-import type { OfficerContext, OfficerMandate } from "@casheth/engine";
+import type { OfficerContext, OfficerMandate } from "@credeth/engine";
 import { describe, expect, it } from "vitest";
 import { extractSignals } from "./signals.js";
 import type { AuditEventLike } from "./types.js";

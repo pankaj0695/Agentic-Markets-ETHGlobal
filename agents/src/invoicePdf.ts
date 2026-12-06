@@ -21,7 +21,7 @@ export async function renderInvoicePdf(inv: InvoiceFields): Promise<Uint8Array> 
   pdf.setCreationDate(EPOCH);
   pdf.setModificationDate(EPOCH);
   pdf.setTitle(`Invoice ${inv.invoiceNumber}`);
-  pdf.setProducer("CashETH demo fixture");
+  pdf.setProducer("CredETH demo fixture");
 
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -39,7 +39,7 @@ export async function renderInvoicePdf(inv: InvoiceFields): Promise<Uint8Array> 
     "Description: Research API credits (demo)",
   ];
   lines.forEach((line, i) => page.drawText(line, { x: 56, y: 710 - i * 26, size: 13, font: regular }));
-  page.drawText("Payable on Hedera testnet through the CashETH RepaymentRouter.", { x: 56, y: 470, size: 10, font: regular });
+  page.drawText("Payable on Hedera testnet through the CredETH RepaymentRouter.", { x: 56, y: 470, size: 10, font: regular });
 
   return pdf.save({ useObjectStreams: false });
 }

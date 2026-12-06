@@ -8,7 +8,7 @@ import {
   CashEthSwapVMRouterAbi,
   CreditFacilityAbi,
   ReceivableRegistryAbi,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import {
   createPublicClient,
   createWalletClient,

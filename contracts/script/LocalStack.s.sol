@@ -18,7 +18,7 @@ import { CashEthOrderBuilder } from "../src/aqua/CashEthOrderBuilder.sol";
 import { MockUSDC } from "../test/mocks/MockUSDC.sol";
 import { MockHSS } from "../test/mocks/MockHSS.sol";
 
-/// @notice Full CashETH stack on a local anvil node, for the TypeScript integration tests of `@casheth/aqua`
+/// @notice Full CredETH stack on a local anvil node, for the TypeScript integration tests of `@credeth/aqua`
 ///         (packages/aqua/test/anvil.globalSetup.ts runs it). Never broadcast this to a real network: the USDC and
 ///         tUSDT are open-mint mocks.
 ///
@@ -32,7 +32,7 @@ import { MockHSS } from "../test/mocks/MockHSS.sol";
 /// deployed runtime code there with `anvil_setCode` (a script cannot set code on a live node).
 /// Prints one `LOCALSTACK <key> <address>` line per contract for the caller to parse.
 contract LocalStack is Script {
-    /// @dev WHBAR on Hedera testnet; the router only stores it (no native-token unwrapping in CashETH orders).
+    /// @dev WHBAR on Hedera testnet; the router only stores it (no native-token unwrapping in CredETH orders).
     address internal constant WETH = 0xb1F616b8134F602c3Bb465fB5b5e6565cCAd37Ed;
 
     uint256 internal constant LENDER_USDC = 100_000_000; // 100 USDC

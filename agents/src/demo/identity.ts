@@ -1,6 +1,6 @@
 /** The demo agents' identities, as `scripts/c2-register-demo.ts` registered them and the MCP server lists them. */
-import type { DemoAccount, Env } from "@casheth/shared";
-import { buildUaid } from "@casheth/hedera";
+import type { DemoAccount, Env } from "@credeth/shared";
+import { buildUaid } from "@credeth/hedera";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { AgentRole } from "../mcpClient.js";

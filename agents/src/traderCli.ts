@@ -1,12 +1,12 @@
 /**
- * `pnpm -F @casheth/agents trader`: runs the scripted volume against every base-yield strategy in
+ * `pnpm -F @credeth/agents trader`: runs the scripted volume against every base-yield strategy in
  * `deployments/testnet/strategies.json` from the operator's wallet, and writes the swaps (with HashScan links) to
  * `deployments/testnet/trades.json`. Addresses are read at run time from `deployments/testnet/addresses.json`.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { evmClients } from "@casheth/hedera";
-import { loadAddresses, loadEnv } from "@casheth/shared";
+import { evmClients } from "@credeth/hedera";
+import { loadAddresses, loadEnv } from "@credeth/shared";
 import type { Hex } from "viem";
 import { baseStrategies, collectTrades, serializeTrades, TradeError } from "./trader.js";
 import { createTraderChain, type TraderChainClients } from "./traderChain.js";

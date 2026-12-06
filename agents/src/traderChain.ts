@@ -1,6 +1,6 @@
 /** The trader's chain access on Hedera testnet: the operator's wallet, the `CashEthTaker` and the SwapVM router. */
-import { BASE_FEE_BPS, buildBaseYieldOrder, type Order } from "@casheth/aqua";
-import { CashEthSwapVMRouterAbi, CashEthTakerAbi } from "@casheth/shared";
+import { BASE_FEE_BPS, buildBaseYieldOrder, type Order } from "@credeth/aqua";
+import { CashEthSwapVMRouterAbi, CashEthTakerAbi } from "@credeth/shared";
 import {
   erc20Abi,
   keccak256,

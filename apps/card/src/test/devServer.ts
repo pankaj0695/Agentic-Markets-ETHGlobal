@@ -1,5 +1,5 @@
 /**
- * `pnpm -F @casheth/card dev:fake`: the card service's real HTTP app and `JobService` in financing-only mode, over the
+ * `pnpm -F @credeth/card dev:fake`: the card service's real HTTP app and `JobService` in financing-only mode, over the
  * in-memory fakes the tests use (no Stripe, no Hedera, no keys, nothing moves). For building and checking the frontend
  * against the live code paths when the testnet stack is not running. Every id, hash and amount it serves is fake.
  *

@@ -16,7 +16,7 @@ describe("configFrom", () => {
   });
 
   it("reads the environment, and command-line flags win over it", () => {
-    const env = { OLLAMA_BASE_URL: "http://gpu:11434", CASHETH_LLM_MODEL: "qwen2.5:7b", SELLER_AGENT_MAX_STEPS: "12", SELLER_AGENT_SPEND_CAP: "600000", SELLER_AGENT_NUM_CTX: "32768" };
+    const env = { OLLAMA_BASE_URL: "http://gpu:11434", CREDETH_LLM_MODEL: "qwen2.5:7b", SELLER_AGENT_MAX_STEPS: "12", SELLER_AGENT_SPEND_CAP: "600000", SELLER_AGENT_NUM_CTX: "32768" };
     const config = configFrom(env, ["--model", "llama3.1:8b", "--start-servers", "--paid-url", "http://localhost:8080/price-feed?symbols=HBAR"]);
     expect(config).toMatchObject({
       ollamaBaseUrl: "http://gpu:11434",

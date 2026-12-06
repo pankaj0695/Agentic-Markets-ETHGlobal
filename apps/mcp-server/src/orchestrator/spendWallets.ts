@@ -4,7 +4,7 @@
  * key (mirror node) is a 2-of-2 threshold key over the worker and the configured policy co-signer. Only then does
  * every payment out of it need the co-signer, which signs nothing but the reserved merchant payment.
  */
-import type { DecodedKey } from "@casheth/hedera";
+import type { DecodedKey } from "@credeth/hedera";
 import type { Address } from "viem";
 
 export type SpendWalletProblem =

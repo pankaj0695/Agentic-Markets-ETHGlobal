@@ -1,5 +1,5 @@
 /**
- * The officer's two ways to move USDC out of the treasury, both into `Cash2EthTopUp` only:
+ * The officer's two ways to move USDC out of the treasury, both into `CredEthTopUp` only:
  *
  * - instant (<= SMALL_CAP, DAILY_CAP a day): the officer signs a request-and-approve meta-transaction for
  *   `topUpInstant(amount, ref)` and the broadcaster submits it (the bridge's `POST /meta/submit`);

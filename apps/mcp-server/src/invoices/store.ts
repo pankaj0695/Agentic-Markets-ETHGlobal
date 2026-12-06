@@ -1,5 +1,5 @@
 /** Uploaded invoice documents on disk: `<dir>/<keccak256>.<ext>` holds the bytes, `<dir>/<keccak256>.json` the metadata. */
-import type { InvoiceFields } from "@casheth/engine";
+import type { InvoiceFields } from "@credeth/engine";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";

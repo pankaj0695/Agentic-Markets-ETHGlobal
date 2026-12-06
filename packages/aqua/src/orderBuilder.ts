@@ -2,7 +2,7 @@
  * Thin wrappers over `CashEthOrderBuilder` (eth_call only). Every SwapVM byte comes from the contract,
  * which uses the pinned SwapVM libraries; nothing here encodes programs or traits by hand.
  */
-import { CashEthOrderBuilderAbi } from "@casheth/shared";
+import { CashEthOrderBuilderAbi } from "@credeth/shared";
 import type { Address, Hex, PublicClient } from "viem";
 import type { CreditArgs, Order } from "./types.js";
 

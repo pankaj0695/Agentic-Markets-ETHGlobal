@@ -32,7 +32,7 @@ describe("isErrorCode", () => {
     for (const code of ["KYA_FAIL", "KYA_LEVEL_TOO_LOW", "UAID_MISMATCH"]) expect(isErrorCode(code), code).toBe(true);
   });
 
-  it("knows the Cash2ETH hold and officer codes", () => {
+  it("knows the CredETH hold and officer codes", () => {
     for (const code of ["FACILITY_ON_HOLD", "HOLD_NOT_ALLOWED", "OFFICER_POLICY_REJECTED"]) {
       expect(isErrorCode(code), code).toBe(true);
     }

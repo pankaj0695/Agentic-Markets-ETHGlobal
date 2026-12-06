@@ -6,8 +6,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evmClients, mirror } from "@casheth/hedera";
-import { loadEnv } from "@casheth/shared";
+import { evmClients, mirror } from "@credeth/hedera";
+import { loadEnv } from "@credeth/shared";
 import { getAddress, type Abi, type Address, type Hex, type PublicClient, type WalletClient } from "viem";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));

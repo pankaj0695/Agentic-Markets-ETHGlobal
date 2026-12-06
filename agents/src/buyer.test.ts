@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { hashReceivableConfirmation, receivableConfirmationTypedData, receivableDomain, ROLES } from "@casheth/shared";
+import { hashReceivableConfirmation, receivableConfirmationTypedData, receivableDomain, ROLES } from "@credeth/shared";
 import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { confirmationMessage, createBuyerAgent, signConfirmation } from "./buyer.js";

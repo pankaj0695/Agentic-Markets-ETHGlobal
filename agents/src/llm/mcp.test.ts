@@ -1,6 +1,6 @@
 /** The LLM loop over the real auth server and MCP app (fake orchestrator): real `tools/list` schemas, real token scopes. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLES } from "@casheth/shared";
+import { ROLES } from "@credeth/shared";
 import { AgentClient } from "../mcpClient.js";
 import { startStack, type Stack } from "../test/stack.js";
 import { LlmAgent } from "./agent.js";

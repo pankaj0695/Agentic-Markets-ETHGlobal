@@ -4,10 +4,10 @@
  * lenders through the `RepaymentRouter`). `vaultStake` is the viem implementation; the service is the vault's
  * controller. Every write reads the chain first, so repeating one after a crash or a lost response is safe.
  */
-import { mirrorContractLogs, type MirrorGet } from "@casheth/aqua";
+import { mirrorContractLogs, type MirrorGet } from "@credeth/aqua";
 import { withSignerTurn } from "./relayerLock.js";
-import { StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
-import type { ChargebackNotice } from "@casheth/shared";
+import { StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@credeth/shared";
+import type { ChargebackNotice } from "@credeth/shared";
 import {
   BaseError,
   ContractFunctionRevertedError,

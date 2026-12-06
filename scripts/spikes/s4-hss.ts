@@ -12,8 +12,8 @@
  *   3. cancel - probe.schedule(600), then probe.cancel(schedule); the mirror shows `deleted: true`.
  */
 import { existsSync } from "node:fs";
-import { mirror } from "@casheth/hedera";
-import { hashscan } from "@casheth/shared";
+import { mirror } from "@credeth/hedera";
+import { hashscan } from "@credeth/shared";
 import { decodeEventLog, parseAbi, parseEventLogs, type Address, type Hex } from "viem";
 import { env, forgeDeploy, mirrorGet, pub, readJson, ROOT, send, wallet, writeJson, type Deployed, type Gas, type TxRecord } from "./lib.js";
 

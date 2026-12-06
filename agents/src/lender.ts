@@ -4,7 +4,7 @@
  * holds the lender key it ships itself; otherwise it returns the exact-amount approvals and ship calls, and the
  * lender signs and sends them from its own wallet.
  */
-import type { RiskSlab } from "@casheth/aqua";
+import type { RiskSlab } from "@credeth/aqua";
 import type { Address, Hex } from "viem";
 import { idempotencyKey, type ToolCaller } from "./mcpClient.js";
 import { sendInOrder, type CallSender, type Calldata } from "./sendCalls.js";

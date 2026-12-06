@@ -2,8 +2,8 @@
  * An external x402 merchant (`casheth-paid-apis`) through reserve -> pay -> commit: its payee and origin are admitted
  * by `MERCHANT_ORIGINS`, and its `/premium-data`, whose 402 names a different payee, is refused by the co-signer.
  */
-import { longZeroEvmAddress } from "@casheth/hedera";
-import type { Env } from "@casheth/shared";
+import { longZeroEvmAddress } from "@credeth/hedera";
+import type { Env } from "@credeth/shared";
 import { getAddress, keccak256, toHex } from "viem";
 import { describe, expect, it } from "vitest";
 import { merchantOrigins } from "./config.js";

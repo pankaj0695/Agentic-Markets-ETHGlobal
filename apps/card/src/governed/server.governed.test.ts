@@ -1,5 +1,5 @@
 /** The HTTP routes governed mode adds or changes: `POST /jobs/:id/dispute` and the delivery's `deliverySignature`. */
-import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, verdictsDomain } from "@credeth/shared";
 import request from "supertest";
 import { keccak256, toHex } from "viem";
 import { describe, expect, it } from "vitest";

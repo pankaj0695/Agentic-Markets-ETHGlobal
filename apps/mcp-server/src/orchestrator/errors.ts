@@ -2,7 +2,7 @@
  * Tool errors carry a machine-readable `code`: either a shared error name (`ErrorCode`, BUILD.md section 12.2,
  * the names the contracts revert with) or one of the MCP-side orchestration codes below.
  */
-import type { ErrorCode } from "@casheth/shared";
+import type { ErrorCode } from "@credeth/shared";
 
 export const MCP_ERROR_CODES = [
   "NOT_FOUND",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coreConsensusPluginToolNames, coreTokenPluginToolNames, type Tool } from "hedera-agent-kit";
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { agentKitFromEnv, createAgentKit, kitTools } from "./kit.js";
 
 const TOPIC = "0.0.7777";

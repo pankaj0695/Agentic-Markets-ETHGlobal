@@ -2,7 +2,7 @@
  * The demo consent page (`GET /authorize` with `AUTH_DEMO_GRANT=true`). Claude Code signs in as the seller agent only,
  * so the page is one approval card: the client, the seller it will act as, and that seller's permissions in plain words.
  */
-import { scopesForRole } from "@casheth/shared";
+import { scopesForRole } from "@credeth/shared";
 
 export const SELLER_ROLE = 1;
 
@@ -61,7 +61,7 @@ function body(input: ConsentPageInput): string {
   const list = scopes.map((s) => `<li><span>${escapeHtml(SCOPE_TEXT[s] ?? s)}</span><code>${escapeHtml(s)}</code></li>`).join("");
   return (
     `<h1>Sign in as your seller agent</h1>` +
-    `<p class="lead"><b>${client}</b> wants to act as this seller on CashETH.</p>` +
+    `<p class="lead"><b>${client}</b> wants to act as this seller on CredETH.</p>` +
     `<form method="post" action="${escapeHtml(input.action)}">${hidden}` +
     `<fieldset>${input.sellers.map((s, i) => sellerOption(s, i === 0)).join("")}</fieldset>` +
     `<h2>It will be able to</h2><ul class="scopes">${list}</ul>` +
@@ -102,7 +102,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 export function consentPage(input: ConsentPageInput): string {
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<title>CashETH sign-in</title><style>${STYLE}</style></head><body><main>` +
+    `<title>CredETH sign-in</title><style>${STYLE}</style></head><body><main>` +
     `<div class="brand">Cash<span>ETH</span></div>${body(input)}` +
     `<p class="demo">Demo sign-in on Hedera testnet: there is no owner login, so keep this server on localhost.</p>` +
     `</main></body></html>`

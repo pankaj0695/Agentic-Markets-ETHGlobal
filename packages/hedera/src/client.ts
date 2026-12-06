@@ -1,4 +1,4 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { Client, PrivateKey } from "@hiero-ledger/sdk";
 import {
   createPublicClient,

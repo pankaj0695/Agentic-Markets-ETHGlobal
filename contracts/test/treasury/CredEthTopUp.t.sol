@@ -4,11 +4,11 @@ pragma solidity 0.8.30;
 import { Test } from "forge-std/Test.sol";
 import { IERC20Errors } from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 
-import { Cash2EthTopUp } from "../../src/treasury/Cash2EthTopUp.sol";
+import { CredEthTopUp } from "../../src/treasury/CredEthTopUp.sol";
 import { MockUSDC } from "../mocks/MockUSDC.sol";
 import { DeployTopUp } from "../../script/DeployTopUp.s.sol";
 
-contract Cash2EthTopUpTest is Test {
+contract CredEthTopUpTest is Test {
     event TopUp(bytes32 indexed ref, address indexed hederaRecipient, uint256 amount, bool reviewed);
 
     uint256 internal constant SMALL = 2e6;
@@ -22,12 +22,12 @@ contract Cash2EthTopUpTest is Test {
     address internal officer = makeAddr("officer");
 
     MockUSDC internal usdc;
-    Cash2EthTopUp internal topUp;
+    CredEthTopUp internal topUp;
 
     function setUp() public {
         vm.warp(1_800_000_000);
         usdc = new MockUSDC();
-        topUp = new Cash2EthTopUp(usdc, account, reserve, hederaRecipient, SMALL, DAILY, LARGE);
+        topUp = new CredEthTopUp(usdc, account, reserve, hederaRecipient, SMALL, DAILY, LARGE);
         usdc.mint(account, 100e6);
         vm.prank(account);
         usdc.approve(address(topUp), BUDGET);
@@ -44,24 +44,24 @@ contract Cash2EthTopUpTest is Test {
     }
 
     function test_constructorRejectsZeroAddressesAndBadCaps() public {
-        vm.expectRevert(Cash2EthTopUp.ZERO_ADDRESS.selector);
-        new Cash2EthTopUp(usdc, address(0), reserve, hederaRecipient, SMALL, DAILY, LARGE);
-        vm.expectRevert(Cash2EthTopUp.ZERO_ADDRESS.selector);
-        new Cash2EthTopUp(usdc, account, reserve, address(0), SMALL, DAILY, LARGE);
-        vm.expectRevert(Cash2EthTopUp.BAD_CAPS.selector);
-        new Cash2EthTopUp(usdc, account, reserve, hederaRecipient, 0, DAILY, LARGE);
-        vm.expectRevert(Cash2EthTopUp.BAD_CAPS.selector);
-        new Cash2EthTopUp(usdc, account, reserve, hederaRecipient, SMALL, SMALL - 1, LARGE);
-        vm.expectRevert(Cash2EthTopUp.BAD_CAPS.selector);
-        new Cash2EthTopUp(usdc, account, reserve, hederaRecipient, SMALL, DAILY, SMALL - 1);
+        vm.expectRevert(CredEthTopUp.ZERO_ADDRESS.selector);
+        new CredEthTopUp(usdc, address(0), reserve, hederaRecipient, SMALL, DAILY, LARGE);
+        vm.expectRevert(CredEthTopUp.ZERO_ADDRESS.selector);
+        new CredEthTopUp(usdc, account, reserve, address(0), SMALL, DAILY, LARGE);
+        vm.expectRevert(CredEthTopUp.BAD_CAPS.selector);
+        new CredEthTopUp(usdc, account, reserve, hederaRecipient, 0, DAILY, LARGE);
+        vm.expectRevert(CredEthTopUp.BAD_CAPS.selector);
+        new CredEthTopUp(usdc, account, reserve, hederaRecipient, SMALL, SMALL - 1, LARGE);
+        vm.expectRevert(CredEthTopUp.BAD_CAPS.selector);
+        new CredEthTopUp(usdc, account, reserve, hederaRecipient, SMALL, DAILY, SMALL - 1);
     }
 
     function test_onlyTheAccountMayCall() public {
         vm.prank(officer);
-        vm.expectRevert(Cash2EthTopUp.NOT_ACCOUNT.selector);
+        vm.expectRevert(CredEthTopUp.NOT_ACCOUNT.selector);
         topUp.topUpInstant(1e6, "r1");
         vm.prank(officer);
-        vm.expectRevert(Cash2EthTopUp.NOT_ACCOUNT.selector);
+        vm.expectRevert(CredEthTopUp.NOT_ACCOUNT.selector);
         topUp.topUpReviewed(1e6, "r2");
     }
 
@@ -87,22 +87,22 @@ contract Cash2EthTopUpTest is Test {
 
     function test_zeroAmountReverts() public {
         vm.startPrank(account);
-        vm.expectRevert(Cash2EthTopUp.ZERO_AMOUNT.selector);
+        vm.expectRevert(CredEthTopUp.ZERO_AMOUNT.selector);
         topUp.topUpInstant(0, "z1");
-        vm.expectRevert(Cash2EthTopUp.ZERO_AMOUNT.selector);
+        vm.expectRevert(CredEthTopUp.ZERO_AMOUNT.selector);
         topUp.topUpReviewed(0, "z2");
         vm.stopPrank();
     }
 
     function test_instantAboveSmallCapReverts() public {
         vm.prank(account);
-        vm.expectRevert(Cash2EthTopUp.OVER_SMALL_CAP.selector);
+        vm.expectRevert(CredEthTopUp.OVER_SMALL_CAP.selector);
         topUp.topUpInstant(SMALL + 1, "big");
     }
 
     function test_reviewedAboveLargeCapReverts() public {
         vm.prank(account);
-        vm.expectRevert(Cash2EthTopUp.OVER_LARGE_CAP.selector);
+        vm.expectRevert(CredEthTopUp.OVER_LARGE_CAP.selector);
         topUp.topUpReviewed(LARGE + 1, "huge");
     }
 
@@ -111,7 +111,7 @@ contract Cash2EthTopUpTest is Test {
         topUp.topUpInstant(SMALL, "d1");
         topUp.topUpInstant(SMALL, "d2");
         topUp.topUpInstant(SMALL, "d3");
-        vm.expectRevert(Cash2EthTopUp.OVER_DAILY_CAP.selector);
+        vm.expectRevert(CredEthTopUp.OVER_DAILY_CAP.selector);
         topUp.topUpInstant(1, "d4");
         vm.warp(block.timestamp + 1 days);
         topUp.topUpInstant(SMALL, "d5");
@@ -132,9 +132,9 @@ contract Cash2EthTopUpTest is Test {
     function test_refReplayReverts() public {
         vm.startPrank(account);
         topUp.topUpInstant(1e6, "same");
-        vm.expectRevert(Cash2EthTopUp.REF_USED.selector);
+        vm.expectRevert(CredEthTopUp.REF_USED.selector);
         topUp.topUpInstant(1e6, "same");
-        vm.expectRevert(Cash2EthTopUp.REF_USED.selector);
+        vm.expectRevert(CredEthTopUp.REF_USED.selector);
         topUp.topUpReviewed(1e6, "same");
         vm.stopPrank();
     }
@@ -155,7 +155,7 @@ contract Cash2EthTopUpTest is Test {
         for (uint256 i = 0; i < amounts.length; i++) {
             uint256 amount = bound(amounts[i], 1, SMALL);
             if (topUp.instantSpent(day) + amount > DAILY) {
-                vm.expectRevert(Cash2EthTopUp.OVER_DAILY_CAP.selector);
+                vm.expectRevert(CredEthTopUp.OVER_DAILY_CAP.selector);
             }
             topUp.topUpInstant(amount, bytes32(i + 1));
         }

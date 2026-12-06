@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/bridge",
+  "name": "@credeth/bridge",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@casheth/hedera": "workspace:*",
-    "@casheth/shared": "workspace:*",
-    "@casheth/treasury": "workspace:*",
+    "@credeth/hedera": "workspace:*",
+    "@credeth/shared": "workspace:*",
+    "@credeth/treasury": "workspace:*",
     "express": "^5.3.0",
     "viem": "^2.57.16",
     "zod": "^4.6.7"

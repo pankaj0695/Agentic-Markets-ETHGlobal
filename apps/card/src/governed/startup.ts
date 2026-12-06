@@ -4,8 +4,8 @@
  * and to each other, as the spec says), and the configured signers, whose `/health` addresses must be members of
  * their set (a signer that is down is a warning; one that is not a member stops the start).
  */
-import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@casheth/shared";
-import { ACCEPT_WINDOW_SEC } from "@casheth/engine";
+import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi } from "@credeth/shared";
+import { ACCEPT_WINDOW_SEC } from "@credeth/engine";
 import { zeroAddress, type Address, type PublicClient } from "viem";
 import type { SignerEndpoint } from "../signers/client.js";
 import { loadCardStack, type CardStack } from "../signers/stack.js";

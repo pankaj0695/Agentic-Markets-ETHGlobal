@@ -7,8 +7,8 @@
  *   pnpm -r build && pnpm tsx scripts/c5-allowance.ts
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { approveFacilityAllowance, hieroClient, mirror, PrivateKey, resolveContractId } from "@casheth/hedera";
-import { hashscan, loadAddresses } from "@casheth/shared";
+import { approveFacilityAllowance, hieroClient, mirror, PrivateKey, resolveContractId } from "@credeth/hedera";
+import { hashscan, loadAddresses } from "@credeth/shared";
 import { erc20Abi, type Address } from "viem";
 import { env, mirrorGet, pub, ROOT } from "./spikes/lib.js";
 

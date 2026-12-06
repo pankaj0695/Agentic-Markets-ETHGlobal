@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLES } from "@casheth/shared";
+import { ROLES } from "@credeth/shared";
 import { AgentClient, ToolCallError, freshKey, idempotencyKey } from "./mcpClient.js";
 import { startStack, type Stack } from "./test/stack.js";
 

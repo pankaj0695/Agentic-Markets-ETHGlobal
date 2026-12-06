@@ -20,7 +20,7 @@
  * exists.
  */
 import { existsSync, rmSync } from "node:fs";
-import { loadAddresses } from "@casheth/shared";
+import { loadAddresses } from "@credeth/shared";
 import { accountBalances, archiveFile, clearAquaAllowances, dockOldStrategies, ensureCoordinatorHbar, printBalances, writeArchive, type OldStrategy } from "./lib/redeploy.js";
 import { loadDeployment } from "./lib/c4.js";
 import { readC4, writeC4, C4_FILE, type C4State } from "./c4-state.js";

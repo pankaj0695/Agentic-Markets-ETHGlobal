@@ -1,6 +1,6 @@
 /**
  * Which model backend a run uses. Ollama (local, no key) is the default; Anthropic is used when `ANTHROPIC_API_KEY` is
- * set, or when `CASHETH_LLM_PROVIDER` asks for either one. `CASHETH_LLM_MODEL` overrides the model of whichever is chosen.
+ * set, or when `CREDETH_LLM_PROVIDER` asks for either one. `CREDETH_LLM_MODEL` overrides the model of whichever is chosen.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { anthropicModel, DEFAULT_ANTHROPIC_MODEL } from "./anthropic.js";
@@ -27,24 +27,27 @@ export class NoProviderError extends Error {
 type Env = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
 
+/** `CREDETH_LLM_<name>`, or the pre-rename `CASHETH_LLM_<name>` so an older `.env` keeps working. */
+const llmEnv = (env: Env, name: "PROVIDER" | "MODEL") => env[`CREDETH_LLM_${name}`] ?? env[`CASHETH_LLM_${name}`];
+
 const isProvider = (value: string): value is ProviderName => value === "ollama" || value === "anthropic";
 const hasModel = (pulled: string[], model: string) => pulled.some((name) => name === model || name === `${model}:latest`);
 
 export async function selectProvider(env: Env, fetchImpl: FetchLike = fetch): Promise<ProviderChoice> {
-  const requested = env.CASHETH_LLM_PROVIDER?.trim() || undefined;
+  const requested = llmEnv(env, "PROVIDER")?.trim() || undefined;
   if (requested !== undefined && !isProvider(requested)) {
-    throw new NoProviderError(`CASHETH_LLM_PROVIDER must be "ollama" or "anthropic", got "${requested}"`);
+    throw new NoProviderError(`CREDETH_LLM_PROVIDER must be "ollama" or "anthropic", got "${requested}"`);
   }
   const hasKey = Boolean(env.ANTHROPIC_API_KEY);
   const provider: ProviderName = requested ?? (hasKey ? "anthropic" : "ollama");
 
   if (provider === "anthropic") {
-    if (!hasKey) throw new NoProviderError("CASHETH_LLM_PROVIDER=anthropic needs ANTHROPIC_API_KEY (or unset it to use local Ollama)");
-    return { provider, model: env.CASHETH_LLM_MODEL || DEFAULT_ANTHROPIC_MODEL };
+    if (!hasKey) throw new NoProviderError("CREDETH_LLM_PROVIDER=anthropic needs ANTHROPIC_API_KEY (or unset it to use local Ollama)");
+    return { provider, model: llmEnv(env, "MODEL") || DEFAULT_ANTHROPIC_MODEL };
   }
 
   const baseUrl = env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_URL;
-  const model = env.CASHETH_LLM_MODEL || DEFAULT_OLLAMA_MODEL;
+  const model = llmEnv(env, "MODEL") || DEFAULT_OLLAMA_MODEL;
   const pulled = await listOllamaModels(baseUrl, fetchImpl);
   if (!pulled) {
     throw new NoProviderError(

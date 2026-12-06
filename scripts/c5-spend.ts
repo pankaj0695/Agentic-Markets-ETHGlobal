@@ -18,9 +18,9 @@
  */
 import { existsSync } from "node:fs";
 import { createWorkerAgent, AgentClient, ToolCallError } from "../agents/src/index.js";
-import { approvePayment } from "@casheth/engine";
-import { contracts, hieroClient, longZeroEvmAddress, mirror, readAuditMessages } from "@casheth/hedera";
-import { CreditFacilityAbi, hashscan, loadAddresses, loadHederaIds } from "@casheth/shared";
+import { approvePayment } from "@credeth/engine";
+import { contracts, hieroClient, longZeroEvmAddress, mirror, readAuditMessages } from "@credeth/hedera";
+import { CreditFacilityAbi, hashscan, loadAddresses, loadHederaIds } from "@credeth/shared";
 import { getAddress, keccak256, toHex, zeroHash, type Address, type Hex } from "viem";
 import { publishAuditOnce, proveRevert, walletFor } from "./lib/c4.js";
 import type { Rejection, Step } from "./c4-state.js";
