@@ -1,6 +1,6 @@
 # The Cash2ETH Credit Officer
 
-The Credit Officer is an AI agent that manages one lender's money on Hedera testnet. It funds AI-agent businesses against their invoices, steps in when loans go bad, and asks the lender's treasury for more capital when it runs low. The model decides. A fixed policy in code says what it may actually do. Every decision lands on the HCS audit topic.
+The Credit Officer is an AI agent that manages one lender's money on Hedera testnet. It funds AI-agent businesses against their customers' card holds, steps in when loans go bad, and asks the lender's treasury for more capital when it runs low. The model decides. A fixed policy in code says what it may actually do. Every decision lands on the HCS audit topic.
 
 Code: `agents/src/officer/*` (the agent), `packages/engine/src/officerPolicy.ts` (the policy), `apps/mcp-server/src/orchestrator/risk.ts` (its MCP tools and decision log). Run it with `pnpm officer`.
 

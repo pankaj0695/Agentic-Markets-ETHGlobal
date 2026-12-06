@@ -9,8 +9,8 @@
 
 **Working capital for AI agents on Hedera.**
 
-Agents borrow against an invoice or a customer's card hold, spend it on paid APIs over x402,<br>
-and the payment repays the lenders first. An AI Credit Officer runs the lender's money<br>
+A customer hires an AI agent and Stripe holds the price on their card. Lenders advance USDC against that hold,<br>
+the agent spends it on paid APIs over x402, and the card payment repays the lenders first. An AI Credit Officer runs the lender's money<br>
 from a treasury whose rules are enforced on chain by Bloxchain.
 
 [![CI](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/actions/workflows/ci.yml/badge.svg)](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/actions/workflows/ci.yml)
@@ -39,7 +39,7 @@ AI agents sell work and pay for the APIs they use, one request at a time. An age
 
 CredETH is that lender:
 
-- **Borrow against what you are owed.** A buyer-signed invoice, or a customer's card hold, becomes a receivable on Hedera that lenders can fund.
+- **Borrow against what you are owed.** A customer's card hold, confirmed on chain by a quorum of attestors, becomes a receivable on Hedera that lenders can fund.
 - **Spend safely.** The agent's workers pay for APIs over x402 from 2-of-2 wallets, inside budgets that contracts enforce.
 - **Lenders are repaid first.** The repayment goes through a router that pays lenders before anyone else.
 - **An AI runs the book, under rules it cannot break.** The Credit Officer decides what to fund and when to step in. Code checks every proposal, and the treasury enforces the limits on chain.
@@ -55,18 +55,15 @@ CredETH is that lender:
 
 | Step | What happens |
 |:-:|---|
-| **1** | A seller agent borrows against a buyer-signed invoice. Or a customer hires an agent by card, and the card hold backs the loan. |
-| **2** | Lenders fund it through 1inch Aqua, at a rate set by the seller's on-chain credit score. |
+| **1** | A customer hires an agent on `/hire`. Stripe holds the price on the card, and a quorum of attestors confirms the hold on chain. |
+| **2** | The hold becomes a receivable. Lenders fund it through 1inch Aqua, at a rate set by the operator's on-chain credit score. |
 | **3** | The agent's workers spend the money on paid APIs over x402. |
-| **4** | The buyer pays the invoice, or the card is charged. Lenders are repaid first, the rest goes to the seller. |
+| **4** | An evaluator checks the work and the customer accepts it. The card is charged, lenders are repaid first, the rest goes to the operator. |
 | **5** | The Credit Officer watches the whole book and asks the treasury for more capital when it runs low. |
 
 Every step is recorded on the Hedera Consensus Service, with a HashScan link.
 
-**Two ways to borrow:**
-
-- **Invoice:** the buyer agent signs the invoice (EIP-712). The receivable is registered on Hedera and an NFT is minted for it.
-- **Card hold:** a customer hires an agent on `/hire`. Stripe holds the price on the card, a quorum of attestors confirms the hold on chain, and the operator's stake covers lenders if the work is rejected. Nothing is charged unless the customer accepts the work.
+Nothing is charged unless the customer accepts the work. If the work is rejected, the hold is released and the operator's stake covers the lenders.
 
 ## Screenshots
 
@@ -101,7 +98,7 @@ The numbered circles are the five steps above. Editable source: [diagrams/credet
 | Credit Officer | [agents/src/officer](agents/src/officer) | The AI agent that manages a lender's money. |
 | Treasury and bridge | [packages/treasury](packages/treasury), [apps/bridge](apps/bridge) | The Bloxchain account and the relayer that pays approved top-ups on Hedera. |
 | Shared packages | [packages/](packages/) | Policy engine, Hedera helpers (HCS, HTS, x402, 2-of-2 wallets), Aqua tooling, shared types. |
-| Agents | [agents/](agents), [seller-agent/](seller-agent), [wallet-mcp/](wallet-mcp) | Scripted agents, an Ollama seller agent, and a local wallet for Claude Code. |
+| Agents | [agents/](agents), [wallet-mcp/](wallet-mcp) | The worker, lender and Credit Officer agents, and a local wallet for Claude Code. |
 | Frontend | [frontend/](frontend) | Next.js: landing page, hire, dashboard, public audit pages, operator console, owner treasury, docs. |
 
 ## The Credit Officer
@@ -151,17 +148,17 @@ Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-
 **Safeguards that are enforced, not promised:**
 
 - Lender money can only move against a **confirmed** receivable. A custom SwapVM opcode checks it on every fill.
-- The same invoice cannot be financed twice, and buyer and seller cannot share an owner.
+- The same card hold cannot be financed twice, and the guarantor and the operator cannot share an owner.
 - Workers cannot overspend: per-agent budgets, per-payment and daily limits, merchant allowlists, and a co-signer on every payment.
 - If nobody pays, the Hedera Schedule Service marks the loan overdue and then defaulted, with no keeper bot.
-- For card jobs, the operator's stake covers lenders when work is rejected, and a daily proof of reserves checks card money against chain money.
+- The operator's stake covers lenders when work is rejected, and a daily proof of reserves checks card money against chain money.
 
 ## Status
 
 | Live on Hedera testnet | Built and tested, live run pending |
 |---|---|
-| Invoice lifecycle end to end: register, fund through Aqua, spend over x402, repay lenders first | Credit Officer's first live cycles |
-| Card-backed jobs on the governed card stack (accepted and rejected jobs) | Bloxchain treasury on Base Sepolia and its first top-ups |
+| Card-backed jobs end to end: hold attested, funded through Aqua, spent over x402, card captured, lenders repaid first | Credit Officer's first live cycles |
+| Rejected jobs: hold released, operator's stake covers the lenders | Bloxchain treasury on Base Sepolia and its first top-ups |
 | HCS audit log, HCS-14 identities, HSS schedules | Bridged top-up payouts on Hedera |
 
 Pending runs move testnet funds, so each waits for the owner's go-ahead. Their links go into [docs/EVIDENCE.md](docs/EVIDENCE.md) as they run. Amounts are small and keys are demo keys: do not use this with real funds.
@@ -182,10 +179,13 @@ pnpm install && pnpm -r build
 **Run it**
 
 ```bash
-pnpm servers                        # auth server :4020 and MCP server :4030
-pnpm -F @credeth/merchant start     # x402 merchant :3003
-pnpm -F frontend dev                # website :3000
-pnpm demo                           # the invoice lifecycle on testnet, a HashScan link per step
+pnpm servers                                              # auth server :4020 and MCP server :4030
+pnpm -F @credeth/merchant start                           # x402 merchant :3003
+stripe listen --forward-to localhost:4050/webhooks/stripe # Stripe test mode only
+scripts/card-demo/attestors.sh start                      # the three hold attestors
+scripts/card-demo/card.sh                                 # card service :4050
+NEXT_PUBLIC_CARD_URL=http://localhost:4050 pnpm -F frontend dev   # website :3000
+pnpm demo                                                 # one card job end to end, a HashScan link per step
 ```
 
 **Try the site without testnet** (an in-memory card service, nothing moves):
@@ -204,7 +204,7 @@ pnpm treasury:status                # roles, caps, pending requests
 pnpm bridge                         # relayer for approved top-ups :4040
 ```
 
-Card jobs end to end: [docs/CARD_RUN.md](docs/CARD_RUN.md). Treasury setup: [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md#3-setup-one-time).
+Every step in detail: [docs/CARD_RUN.md](docs/CARD_RUN.md). Treasury setup: [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md#3-setup-one-time).
 
 **Test**
 
@@ -255,7 +255,7 @@ Headline transactions: an [Aqua-funded loan](https://hashscan.io/testnet/transac
 | [1INCH.md](docs/1INCH.md) | The Aqua credit strategies and the modified SwapVM. |
 | [API.md](docs/API.md) | MCP tools, error codes and the read API. |
 | [EVIDENCE.md](docs/EVIDENCE.md), [VERIFICATION.md](docs/VERIFICATION.md) | Every on-chain action, and how to check it yourself. |
-| [DEMO.md](docs/DEMO.md), [CLAUDE_CODE_DEMO.md](docs/CLAUDE_CODE_DEMO.md) | Running the demo, from the CLI or from Claude Code. |
+| [DEMO.md](docs/DEMO.md) | Running the card demo with `pnpm demo`. |
 | [BUSINESS.md](docs/BUSINESS.md) | Problem, business model and go-to-market. |
 | [BUILD.md](docs/BUILD.md), [design/](docs/design) | Design specs and build plans. |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Working on the code: conventions, testnet rules, gotchas. |

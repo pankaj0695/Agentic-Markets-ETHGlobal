@@ -2,7 +2,7 @@
 
 How CredETH uses Hedera, mapped to the requirements of the Hedera track *AI Agents That Pay: x402 on Hedera* at ETHGlobal Mumbai. Every claim links to a Hedera testnet transaction or to the code that makes it.
 
-**In one line:** AI agents borrow USDC against a buyer-signed invoice, and their worker agents spend that credit on paid APIs over x402. Payments settle in HTS USDC on Hedera testnet, under budgets that a contract and a co-signer both enforce, and each step is logged to an HCS topic.
+**In one line:** AI agents borrow USDC against a customer's card hold, and their worker agents spend that credit on paid APIs over x402. Payments settle in HTS USDC on Hedera testnet, under budgets that a contract and a co-signer both enforce, and each step is logged to an HCS topic.
 
 <p align="center">
   <img src="../diagrams/credeth-architecture.png" alt="CredETH on Hedera: agents, MCP server, contracts, x402 merchants and Hedera services" width="100%">
@@ -54,11 +54,11 @@ A second payment came from the full lifecycle driven by Claude Code as the selle
 |---|---|---|---|
 | Spending controls: budgets, per-merchant limits, allowlists, human approval above an amount | **Done** | Per-agent budget, per-transaction and daily limits, a merchant allowlist, a facility-wide ceiling, and one open reservation per wallet. A 2-of-2 wallet whose co-signer signs only a payment that matches the reservation. The limits are checked twice, in the engine and in the contract. | [Section 5](#5-spending-controls) |
 | Agent identity and reputation (HCS-14 or ERC-8004) | **Done** | Each agent has an HCS-14 UAID, built with `@hashgraphonline/standards-sdk` and published on the audit topic. `KYARegistry` (shaped like ERC-8004) holds the KYA level, owner group and repayment record (on time, late, defaults). That record sets the seller's credit score and rate. | [EVIDENCE.md, "C2: HCS topic, HCS-14 profiles"](EVIDENCE.md#c2-hcs-topic-hcs-14-profiles-and-receivable-nft-collection) |
-| HCS topic as a tamper-evident audit log of agent spending | **Done** | Topic [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) (no admin key; the operator holds the submit key) logs `SpendReserved`, `SpendCommitted`, `SpendRejected`, `SpendReleased` and every receivable event. Only hashes go on it, never invoice contents. | `SpendRejected` seq 46 and 47, `SpendReleased` seq 53 |
+| HCS topic as a tamper-evident audit log of agent spending | **Done** | Topic [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) (no admin key; the operator holds the submit key) logs `SpendReserved`, `SpendCommitted`, `SpendRejected`, `SpendReleased` and every receivable event. Only hashes go on it, never job or card details. | `SpendRejected` seq 46 and 47, `SpendReleased` seq 53 |
 | Settling in an HTS token such as USDC | **Done** | Every payment, credit line and repayment is in HTS USDC [0.0.429274](https://hashscan.io/testnet/token/0.0.429274), through its EVM facade `0x…068cDa`. | All the transactions above |
 | Hedera Agent Kit or Hedera Network MCP | **Done (Agent Kit)** | `agents/src/kit.ts` gives each agent a `hedera-agent-kit` 3.8.2 instance that runs as the agent's own account. Agents use the kit's `submit_topic_message_tool` (notes on an agent-notes topic) and `associate_token_tool` (HTS association). | [seller note signed by the seller account](https://hashscan.io/testnet/transaction/0.0.11337987@1793989248.358470711) |
 | Scheduled Transactions | **Done (contract-scheduled lifecycle, not subscriptions)** | The credit facility schedules its own overdue and default checks through the Hedera Schedule Service system contract (`0x16b`, HIP-1215), so no keeper bot is needed. | Schedule [0.0.11342318](https://hashscan.io/testnet/schedule/0.0.11342318); spike: [executed by the network](https://hashscan.io/testnet/schedule/0.0.11338268), [deleted](https://hashscan.io/testnet/schedule/0.0.11338283) |
-| Multi-agent negotiation (A2A or ACP) before payment | **Partial** | The seller and buyer agents agree on terms through MCP: the seller uploads, and the buyer signs an EIP-712 confirmation that fixes amount, due date and payee. The worker compares merchant prices before it buys. We do not use the A2A or ACP protocols. | `request_buyer_confirmation`, `confirm_receivable` in [API.md](API.md) |
+| Multi-agent negotiation (A2A or ACP) before payment | **Partial** | The operator's seller identity and the card guarantor agree on terms through MCP: the seller uploads the card hold as a receivable, and the guarantor signs an EIP-712 confirmation that fixes amount, due date and payee. The worker compares merchant prices before it buys. We do not use the A2A or ACP protocols. | `request_buyer_confirmation`, `confirm_receivable` in [API.md](API.md) |
 | HTS custom fees to split revenue | **Not used** | Revenue is split by `RepaymentRouter` instead: lenders get principal plus fee first, and the seller gets the rest. | [repayment](https://hashscan.io/testnet/transaction/0x21e99be537f5673a192c6be9236aa533c699825dd4c223d161cdaab50d03c92c) |
 
 ## 3. The payment flow
@@ -101,7 +101,7 @@ What the co-signer checks before it signs (`packages/engine` `approvePayment`, `
 
 The spend wallet holds no balance between payments. The facility funds it just in time, so a leaked worker key alone cannot move money: the facilitator refuses a payment signed by one key ([spike S3](EVIDENCE.md#spike-s3-x402-payment-of-025-usdc-single-key-then-2-of-2-co-signed): `invalid_exact_hedera_payload_signature_invalid`, and no USDC moved).
 
-The credit behind the payment comes from a buyer-signed invoice. The whole lifecycle (upload, confirm, fund through 1inch Aqua, spend, repay) is in the [README](../README.md#how-it-works). The Aqua side is in [1INCH.md](1INCH.md).
+The credit behind the payment comes from a customer's card hold, confirmed on chain by an attestor quorum. The whole lifecycle (hold, attest, fund through 1inch Aqua, spend, capture, repay) is in the [README](../README.md#how-it-works). The Aqua side is in [1INCH.md](1INCH.md).
 
 ## 4. Hedera services we use
 
@@ -111,7 +111,6 @@ The credit behind the payment comes from a buyer-signed invoice. The whole lifec
 | **HTS (Token Service)** | USDC `0.0.429274` as the currency of every credit line, x402 payment and repayment. Receivable NFTs (collection [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934)) as a handle for each confirmed receivable. Contracts associate through `IHRC719`. | `packages/hedera/src/tokens.ts`, `nft.ts` |
 | **HCS (Consensus Service)** | Audit topic [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) for every receivable and spend event. HCS-14 agent profiles. An agent-notes topic [0.0.11343403](https://hashscan.io/testnet/topic/0.0.11343403) for Agent Kit messages. | `packages/hedera/src/hcs.ts`, `hcs14.ts` |
 | **HSS (Schedule Service, HIP-1215)** | `openAndFund` schedules `markOverdue`; when that runs, it schedules `markDefaulted` | `contracts/src/core/CreditFacility.sol`, `contracts/src/hedera/IHederaScheduleService.sol` |
-| **HFS (File Service)** | Optional: stores the invoice PDF whose keccak256 is the receivable's `detailsCommitment` | `packages/hedera/src/hfs.ts` |
 | **Accounts with threshold keys** | `KeyList([worker, cosigner], 2)` spend wallets | `packages/hedera/src/spendWallet.ts` |
 | **Mirror node** | Settlement checks, log scans, balances (the public `/dashboard` reads wallet balances here), `pnpm verify:evidence` | `packages/hedera/src/mirror.ts` |
 | **x402 (`@x402/hedera`, `@x402/core`, `@x402/fetch`, `@x402/express` 2.30.0)** | Merchant middleware, client payment, co-signed signer | `apps/merchant`, `packages/hedera/src/x402/` |
@@ -133,7 +132,7 @@ The engine (`packages/engine` `checkSpend`) and the contract (`CreditFacility.re
 | Reservation expiry | `RESERVATION_EXPIRED`, then `release_spend` | [release](https://hashscan.io/testnet/transaction/0.0.7314364@1793987537.265152144), HCS seq 53 |
 | Co-signature on every payment | Facilitator refuses a single-key signature | Spike S3 |
 
-For the client, the LLM seller agent (`seller-agent/`) adds a hard spend cap, reservation and origin checks, and idempotency keys owned by its wrapper. As a result, a model can choose a service, but it cannot overspend.
+For the client, the card service's research worker only buys inside its reserved budget, with origin checks and idempotency keys owned by the service. As a result, a model can choose a service, but it cannot overspend.
 
 ## 6. Run it yourself
 
@@ -149,11 +148,11 @@ pnpm -F @credeth/merchant start # x402 merchant :3003
 # one paid request by the worker agent (reserve -> x402 pay -> commit)
 pnpm -F @credeth/agents buy
 
-# or the whole lifecycle, with a HashScan link per step
+# or one card job end to end, with a HashScan link per step (start the card services first: CARD_RUN.md)
 pnpm demo
 ```
 
-The demo accounts (`.env.accounts`) are not in the repo. Ask the project owner for them. To drive the flow from Claude Code, see [CLAUDE_CODE_DEMO.md](CLAUDE_CODE_DEMO.md). To watch an agent's payments live, start the frontend (`cd frontend && npm run dev`) and open `/dashboard`.
+The demo accounts (`.env.accounts`) are not in the repo. Ask the project owner for them. To run card jobs, see [CARD_RUN.md](CARD_RUN.md). To watch an agent's payments live, start the frontend (`cd frontend && npm run dev`) and open `/dashboard`.
 
 ## 7. Where the code is
 

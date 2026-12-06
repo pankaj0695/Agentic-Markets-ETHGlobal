@@ -4,7 +4,7 @@ How we collect feedback, and every response we have received. Only real response
 
 ## How to give feedback
 
-Open a [feedback issue](https://github.com/Harshavardhan-28/CashETH-EthGlobal-Mumbai/issues/new?template=feedback.yml) after trying the Claude Code seller ([CLAUDE_CODE_DEMO.md](CLAUDE_CODE_DEMO.md)), `pnpm demo` ([DEMO.md](DEMO.md)), or just reading the docs. The form takes about five minutes.
+Open a [feedback issue](https://github.com/Harshavardhan-28/CashETH-EthGlobal-Mumbai/issues/new?template=feedback.yml) after hiring an agent on `/hire`, running `pnpm demo` ([DEMO.md](DEMO.md)), or just reading the docs. The form takes about five minutes.
 
 ## Who we are asking
 
@@ -13,7 +13,7 @@ Open a [feedback issue](https://github.com/Harshavardhan-28/CashETH-EthGlobal-Mu
 | AI agent developers | Is raising credit from an agent understandable, and are budgets and co-signing acceptable controls? |
 | x402 API sellers | Would credit-funded buyers matter to them? |
 | DeFi lenders and Aqua LPs | What APR, advance rate, tenor and buyer reputation would they lend at? |
-| Invoice finance professionals | Is a buyer-signed confirmation strong enough evidence, and what is missing? |
+| Card payments and lending professionals | Is an attested card hold plus an operator stake strong enough backing, and what is missing? |
 
 ## Feedback cycle
 

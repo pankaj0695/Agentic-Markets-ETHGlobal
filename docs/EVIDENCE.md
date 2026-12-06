@@ -1,6 +1,6 @@
 # CredETH on-chain evidence
 
-Every link below is a Hedera testnet (chain 296) HashScan link for activity produced by this repo's code and scripts.
+Every link below is a Hedera testnet (chain 296) HashScan link for activity produced by this repo's code and scripts. Sections before "Card-only redeploy 2026-12-06" record the invoice-era build (receivables such as PO-1002 and PO-1003); CredETH now finances card-backed jobs only.
 
 ## Accounts
 

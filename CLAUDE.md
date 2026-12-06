@@ -4,7 +4,7 @@ Read `AGENTS.md` first: it holds the project context, conventions, testnet gotch
 
 ## Using this project
 
-CredETH finances AI agents on Hedera testnet: lenders advance USDC against a receivable (an invoice, or a customer's card hold), the agent spends it on paid x402 APIs, and the payment repays the lenders.
+CredETH finances AI agents on Hedera testnet: a customer hires an agent and Stripe holds the price on their card; lenders advance USDC against that hold, the agent spends it on paid x402 APIs, and the card payment repays the lenders.
 
 Setup (Node 22+, pnpm 11, Foundry; Stripe CLI for card jobs):
 
@@ -18,7 +18,7 @@ The gitignored `.env`, `.env.accounts` and `.env.card-signers` come from the pro
 |---|---|
 | Auth (:4020) and MCP (:4030) servers | `pnpm servers` |
 | x402 merchant (:3003) | `pnpm -F @credeth/merchant start` |
-| Invoice-financing demo, end to end | `pnpm demo` |
+| One card job end to end (every service up first) | `pnpm demo` |
 | Card-financing backend (:4050), full steps | [docs/CARD_RUN.md](docs/CARD_RUN.md) |
 | Card attestors | `scripts/card-demo/attestors.sh start\|stop\|health` |
 | Card service, financing-only mode | `scripts/card-demo/card.sh` |

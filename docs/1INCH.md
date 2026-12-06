@@ -2,7 +2,7 @@
 
 How CredETH uses 1inch Aqua and SwapVM, mapped to the requirements of the 1inch track *Build an Aqua App* at ETHGlobal Mumbai.
 
-**In one line:** CredETH turns a lender's idle USDC into a **receivable-backed credit line**, written as a SwapVM program on Aqua. A new SwapVM instruction, `ReceivableCredit`, lets lender capital move only to the CredETH credit facility. It moves only against an invoice that a buyer has signed on-chain, and only at the rate the seller's on-chain credit score sets. The same wallet balance also backs a regular constant-product strategy that earns swap fees.
+**In one line:** CredETH turns a lender's idle USDC into a **receivable-backed credit line**, written as a SwapVM program on Aqua. A new SwapVM instruction, `ReceivableCredit`, lets lender capital move only to the CredETH credit facility. It moves only against a receivable its guarantor has signed on-chain (a customer's card hold, attested by a quorum), and only at the rate the operator's on-chain credit score sets. The same wallet balance also backs a regular constant-product strategy that earns swap fees.
 
 Powered by Aqua — © Degensoft Ltd 2025
 

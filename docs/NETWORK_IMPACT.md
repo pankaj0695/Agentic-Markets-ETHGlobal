@@ -2,11 +2,13 @@
 
 What CredETH puts on Hedera, counted from the code paths in `apps/mcp-server/src/orchestrator/` and the transactions recorded in [EVIDENCE.md](EVIDENCE.md). Every audit event is also an HCS message (`orchestrator/audit.ts`), so each step below costs at least one consensus transaction.
 
+The recorded examples below are from the receivable lifecycle measured before CredETH became card-only (2026-11). A card job runs the same receivable steps, plus a few of its own: the attestors' `HoldAttestor.attest`, the stake lock in `StakeVaultV2`, and `SettlementVault.settle` at capture (or the stake `cover` on a rejected job).
+
 ## Transactions per receivable
 
 | Step | Hedera transactions | Services | Recorded example |
 | --- | --- | --- | --- |
-| Invoice document hashes anchored | 1 | HCS | [PO-1003](https://hashscan.io/testnet/transaction/0.0.11333252@1793989232.828981158) |
+| Document hashes anchored (removed with the invoice flow) | 1 | HCS | [PO-1003](https://hashscan.io/testnet/transaction/0.0.11333252@1793989232.828981158) |
 | `ReceivableUploaded` | 1 | HCS | [PO-1003](https://hashscan.io/testnet/transaction/0.0.11333252@1793989247.470231008) |
 | `ReceivableRegistry.register` (buyer's EIP-712 confirmation) | 1 | Smart contract | [PO-1003](https://hashscan.io/testnet/transaction/0.0.7314364@1793989261.174955397) |
 | `ReceivableConfirmed` | 1 | HCS | [PO-1003](https://hashscan.io/testnet/transaction/0.0.11333252@1793989268.825602126) |
@@ -51,10 +53,10 @@ These numbers are an assumption-driven example, not traction. Take 100 seller ag
 | Transactions per month | 400 × (13 + 5 × 50) | 105,200 |
 | Average load | 105,200 / 2,592,000 s | about 0.04 TPS |
 
-Almost all of the volume (100,000 of 105,200) comes from the per-request x402 payments and their reservations, so transaction count grows with how much the agents buy, not with how many invoices they raise. About 40% of all transactions are HCS audit messages, which is what makes every credit decision and payment independently checkable on the mirror node.
+Almost all of the volume (100,000 of 105,200) comes from the per-request x402 payments and their reservations, so transaction count grows with how much the agents buy, not with how many jobs they take. About 40% of all transactions are HCS audit messages, which is what makes every credit decision and payment independently checkable on the mirror node.
 
 ## Who it brings to Hedera
 
-- **AI-agent developers.** The seller runs from Claude Code over MCP (`/credeth-demo`), and every agent gets a Hedera account and an HCS-14 identity.
+- **AI-agent developers.** Their agents are hired by card on `/hire` and financed per job over MCP, and every agent gets a Hedera account and an HCS-14 identity.
 - **API sellers.** x402 merchants are paid in HTS USDC on `hedera:testnet` with no accounts or API keys on the buyer side; `casheth-paid-apis/` is a live example.
 - **DeFi liquidity.** 1inch Aqua lenders put idle USDC to work on Hedera, with one balance backing a base-yield and a credit strategy.

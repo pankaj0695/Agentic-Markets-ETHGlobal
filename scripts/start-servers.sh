@@ -58,7 +58,7 @@ run mcp 35 env \
 wait_for http://127.0.0.1:4030/health "MCP server"
 
 echo
-echo "Both servers are up. Wait for '[mcp] read API ready' before running /credeth-demo; Ctrl+C stops both."
+echo "Both servers are up. Wait for '[mcp] read API ready' before starting the card service; Ctrl+C stops both."
 # Exit (and stop the other) as soon as either server dies.
 while kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do sleep 2; done
 echo "a server exited; stopping the other." >&2

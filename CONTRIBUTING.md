@@ -85,7 +85,7 @@ cd frontend && npm ci && npm run dev # http://localhost:3000
 | `contracts/` | Foundry project: `src/core`, `src/aqua`, `src/hedera`, `test/`, `script/` |
 | `packages/shared`, `hedera`, `engine`, `aqua` | Shared TypeScript libraries (pnpm workspace) |
 | `apps/auth-server`, `mcp-server`, `merchant` | The three servers |
-| `agents/`, `seller-agent/`, `wallet-mcp/` | Agent clients and the local wallet |
+| `agents/`, `wallet-mcp/` | Agent clients and the local wallet |
 | `frontend/` | Next.js app. It uses **npm** and is not part of the pnpm workspace. |
 | `scripts/` | One-off testnet scripts, ABI sync, evidence verification |
 | `deployments/testnet/` | Live addresses and run records |
@@ -126,7 +126,7 @@ cd frontend && npm ci && npm run dev # http://localhost:3000
 We use conventional prefixes with a scope:
 
 ```
-feat(mcp): add upload_invoice_document tool
+feat(card): release the hold when the evaluator fails the work
 fix(contracts): schedule only markOverdue at funding
 docs(readme): rewrite overview and add architecture diagram
 perf(read-api): cache /agents rows stale-while-revalidate
