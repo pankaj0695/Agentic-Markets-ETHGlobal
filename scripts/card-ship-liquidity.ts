@@ -113,7 +113,11 @@ type StrategyRecord = {
 };
 type StrategiesFile = { network: "testnet"; chainId: 296; strategies: StrategyRecord[]; topUps?: unknown[] };
 
-const { aqua, fromBlock } = loadDeployment();
+const deployment = loadDeployment();
+const { aqua } = deployment;
+// AQUA_FROM_BLOCK starts the log scan later than the Aqua deployment (a full scan is about 1.3M blocks, 10+ min).
+// Only safe at or before the first ship of every strategy still open (e.g. the block of the latest redeploy's ships).
+const fromBlock = process.env.AQUA_FROM_BLOCK ? BigInt(process.env.AQUA_FROM_BLOCK) : deployment.fromBlock;
 const maker = accountEvm(`LENDER_${cli.lender}`);
 
 if (!existsSync(STRATEGIES_FILE)) fail(`${STRATEGIES_FILE} does not exist`);
