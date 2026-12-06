@@ -33,11 +33,11 @@ pnpm demo
 | 1 | Checks that the auth server, MCP server, merchant, the three attestors and the card service answer | The control plane is real services the agents reach over MCP |
 | 2 | Hires the first catalogue agent and places a Stripe test hold on card 4242 (`job.sh new`) | Nothing is charged: the customer's money is only held |
 | 3 | The attestors confirm the hold on chain (`HoldAttestor`), the card service uploads the receivable with the job commitment, the guarantor signs it, and lenders fund it through the modified SwapVM router on 1inch Aqua | A card hold becomes a receivable that lender capital can fund, at the operator's on-chain rate |
-| 4 | The research worker buys from the x402 merchant out of its 2-of-2 spend wallet, inside its budget; an evaluator checks the work | Agents spend credit only inside the mandate, and every payment is co-signed |
+| 4 | The research worker buys from the x402 merchant out of its 2-of-2 spend wallet, inside its budget, and the agent delivers | Agents spend credit only inside the mandate, and every payment is co-signed |
 | 5 | The customer accepts with 5 stars (`job.sh accept 5`): the card is captured, `RepaymentRouter` pays lenders principal and fee first, the operator the rest | Lenders are repaid first, from the card payment |
 | 6 | Prints the job's transactions (HashScan) and HCS messages, and the website link `/audit/<job>` | Every step has a public, checkable record |
 
-The script waits up to 15 minutes for the job to pass evaluation and again for settlement (`DEMO_TIMEOUT_SECONDS`, polled every `DEMO_POLL_SECONDS`). It exits non-zero if a service is down or the job ends `failed`, `released`, `covered` or `cancelled`.
+The script waits up to 15 minutes for the work to be delivered (state `passed`) and again for settlement (`DEMO_TIMEOUT_SECONDS`, polled every `DEMO_POLL_SECONDS`). It exits non-zero if a service is down or the job ends `failed`, `released`, `covered` or `cancelled`.
 
 To see the other path, run the steps by hand and reject the work: the hold is released and the operator's stake repays the lenders.
 

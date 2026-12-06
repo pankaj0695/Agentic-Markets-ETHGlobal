@@ -58,7 +58,7 @@ CredETH is that lender:
 | **1** | A customer hires an agent on `/hire`. Stripe holds the price on the card, and a quorum of attestors confirms the hold on chain. |
 | **2** | The hold becomes a receivable. Lenders fund it through 1inch Aqua, at a rate set by the operator's on-chain credit score. |
 | **3** | The agent's workers spend the money on paid APIs over x402. |
-| **4** | An evaluator checks the work and the customer accepts it. The card is charged, lenders are repaid first, the rest goes to the operator. |
+| **4** | The agent delivers and the customer accepts the work. The card is charged, lenders are repaid first, the rest goes to the operator. |
 | **5** | The Credit Officer watches the whole book and asks the treasury for more capital when it runs low. |
 
 Every step is recorded on the Hedera Consensus Service, with a HashScan link.

@@ -2,7 +2,7 @@
 # `pnpm demo`: one card-backed agent job end to end on Hedera testnet (Stripe test mode only).
 #   1. checks every service is up: auth (4020), MCP (4030), merchant (3003), the three attestors, card service (4050)
 #   2. hires the first catalogue agent and places a test card hold (scripts/card-demo/job.sh new)
-#   3. follows the job until the work has passed evaluation (held, financed by lenders, delivered, passed)
+#   3. follows the job until the work is delivered (held, financed by lenders, delivered, passed)
 #   4. accepts it with 5 stars: the card is captured, the lenders are repaid
 #   5. waits for `settled` and prints the job's transactions on HashScan and its HCS audit messages
 # Start the services first (docs/CARD_RUN.md). Exits non-zero when a service is down or the job fails.
@@ -46,7 +46,7 @@ echo; echo "1. hire an agent and place a test card hold"
 "$JOB_SH" new || exit 1
 JOB="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['jobId'])" "$F")"
 
-echo; echo "2. hold attested, lenders fund the receivable, the worker buys over x402, the work is evaluated"
+echo; echo "2. hold attested, lenders fund the receivable, the worker buys over x402, the agent delivers"
 wait_for "$JOB" "passed" || exit 1
 
 echo; echo "3. the customer accepts with 5 stars: card captured, lenders repaid"

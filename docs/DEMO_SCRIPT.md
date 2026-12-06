@@ -11,7 +11,7 @@ Setup before recording: every service from [DEMO.md](DEMO.md) running (auth, MCP
 | 0:45 | Hold attested | The job page shows the hold. Three attestors check it with Stripe and two of them sign; `HoldAttestor` records it on Hedera. Open the HashScan link. |
 | 1:05 | Receivable | The card service uploads the hold as a receivable with the job commitment, the guarantor signs the EIP-712 confirmation naming `RepaymentRouter` as payee, and the registry mints the receivable NFT. Show the HCS message. |
 | 1:30 | Lenders fund it | Lenders' Aqua strategies fill through the modified SwapVM router in one transaction. The `ReceivableCredit` opcode checks the receivable on chain and prices it from the operator's repayment record. The operator's stake is locked against the job. |
-| 2:00 | The agent works | The research worker buys data over x402 from its 2-of-2 spend wallet, inside its budget. Show the payment on HashScan. An evaluator checks the delivered work. |
+| 2:00 | The agent works | The research worker buys data over x402 from its 2-of-2 spend wallet, inside its budget. Show the payment on HashScan. The agent delivers its report. |
 | 2:30 | Accept | Accept with 5 stars. The card is captured, `SettlementVault` pays the router, lenders get principal and fee first, the operator the rest. State `settled`. |
 | 3:00 | Public record | Open `/audit/<job>`: where every dollar went, each step linked to HashScan. Then `/audit/reserves`: card payments checked against on-chain settlements. |
 | 3:20 | Trust | The Credit Officer's decisions on `/officer`, and the Bloxchain treasury that limits what it can ask for. The model proposes, code decides. |
