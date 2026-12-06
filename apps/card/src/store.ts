@@ -42,7 +42,8 @@ export type Job = {
   workerAttempts?: number;
   /** When the last worker run failed; the attempt failed if this is not before `workerStartedAt`. */
   workerFailedAt?: number;
-  deliverable?: { text: string; hash: Hex; deliveredAt: number };
+  /** `preview`: what the customer sees before the card is charged (the operator's, or `previewOf(text)`); absent on older records. */
+  deliverable?: { text: string; hash: Hex; deliveredAt: number; preview?: string };
   evaluation?: {
     verdict: "pass" | "fail";
     checks: { name: string; ok: boolean; detail: string }[];
@@ -232,6 +233,12 @@ export class JobStore {
       .prepare(`SELECT data FROM jobs WHERE card_fingerprint = ? AND state IN (${marks}) ORDER BY created_at, id`)
       .all(fingerprint, ...OPEN_STATES) as { data: string }[];
     return rows.map((r) => parse(r)!).filter((j) => isJobOpen(j.state));
+  }
+
+  /** Every job paid with the card `fingerprint`, oldest first: the facts behind the card's record. */
+  byFingerprint(fingerprint: string): Job[] {
+    const rows = this.db.sql.prepare("SELECT data FROM jobs WHERE card_fingerprint = ? ORDER BY created_at, id").all(fingerprint) as { data: string }[];
+    return rows.map((r) => parse(r)!);
   }
 
   seenEvent(eventId: string): boolean {

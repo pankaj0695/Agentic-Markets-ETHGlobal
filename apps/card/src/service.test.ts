@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig, OperatorConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
+import { previewOf } from "@credeth/engine";
 import { RELAY_REQUEST_MAX_MS } from "@credeth/hedera";
 import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService, MIRROR_FRESHNESS_MARGIN_SEC } from "./service.js";
 import { OperatorRegistry, OperatorUnavailable } from "./operators.js";
@@ -910,7 +911,7 @@ describe("deliver, accept and the capture path", () => {
     h.clock.advance(600);
     const delivered = await h.service.deliver(jobId, GOOD);
     expect(delivered.state).toBe("passed");
-    expect(delivered.deliverable).toEqual({ text: GOOD, hash: keccak256(toHex(GOOD)), deliveredAt: T0 + 600 });
+    expect(delivered.deliverable).toEqual({ text: GOOD, hash: keccak256(toHex(GOOD)), deliveredAt: T0 + 600, preview: previewOf(GOOD) });
     expect(delivered.evaluation?.verdict).toBe("pass");
 
     if (c.rating === null) {
@@ -1350,7 +1351,7 @@ describe("hold lost, sweep and view", () => {
     expect(owed).toHaveBeenCalledTimes(2);
   });
 
-  it("view hides the deliverable before passed and never exposes secret fields", async () => {
+  it("view hides the deliverable before passed, shows only its preview until the card is charged, and never exposes secret fields", async () => {
     const judge = new FakeJudge();
     const h = setup({ judge });
     const { jobId, token, pi } = await hire(h);
@@ -1364,7 +1365,7 @@ describe("hold lost, sweep and view", () => {
 
     await h.service.sweep();
     const passed = h.service.view(jobId);
-    expect(passed.deliverable).toEqual({ text: GOOD });
+    expect(passed.deliverable).toEqual({ preview: previewOf(GOOD), hash: keccak256(toHex(GOOD)), chars: GOOD.length, unlocked: false });
     expect(passed.evaluation).toEqual({ verdict: "pass", checks: expect.any(Array) });
     expect(passed.history.every((e) => Object.keys(e).sort().join() === "at,event")).toBe(true);
     await h.service.accept(jobId, 5);
@@ -1373,7 +1374,7 @@ describe("hold lost, sweep and view", () => {
     expect(settled).toMatchObject({ id: jobId, agentId: "research-bot", state: "settled", priceCents: 2_000, maxTipCents: 600, capturedCents: 2_600, rating: 5 });
     expect(settled.tipCents).toBe(600);
     expect(settled.tipSplit).toEqual({ operator: 480, lenders: 60, reserve: 60 });
-    expect(settled.deliverable).toEqual({ text: GOOD });
+    expect(settled.deliverable).toEqual({ preview: previewOf(GOOD), hash: keccak256(toHex(GOOD)), chars: GOOD.length, unlocked: true, text: GOOD });
     const j = job(h, jobId);
     const json = JSON.stringify(settled);
     for (const secret of [token, j.tokenHash, pi, "fp_card_1", TOKEN_ACME, j.receivableId!, "judge"]) expect(json).not.toContain(secret);
@@ -2510,6 +2511,7 @@ describe("operators", () => {
         criteria: agent.criteria,
         fundedUsdc: "8000000",
         failure: "EVALUATION_FAILED",
+        customer: { decided: 0, accepted: 0, rejected: 0, chargebacks: 0 },
       },
     ]);
     expect(h.service.operatorJobs("big").map((j) => j.id)).toEqual([b.jobId]);

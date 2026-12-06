@@ -33,7 +33,7 @@ export const agent: AgentOffer = {
 export const GOOD = "A report on Hedera stablecoin payments, see https://example.com/hedera-usdc for details.";
 export const BRIEF = "Summarise USDC payments on Hedera";
 
-export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint; sellerWaitMs?: number; financingOnly?: boolean } = {}) {
+export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint; sellerWaitMs?: number; financingOnly?: boolean; agent?: Partial<AgentOffer> } = {}) {
   let t = T0;
   const clock = { now: () => t, advance: (s: number) => void (t += s) };
   const config: CardConfig = {
@@ -46,7 +46,7 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint;
     createRatePerMin: 6,
     maxUnpaidPerClient: 5,
     trustProxy: false,
-    agents: [agent],
+    agents: [o.agent ? { ...agent, ...o.agent } : agent],
     operators,
   };
   const store = new JobStore();
@@ -107,9 +107,9 @@ export function setup(o: { allowance?: bigint; stake?: bigint; reserve?: bigint;
 }
 export type H = ReturnType<typeof setup>;
 
-export async function hire(h: H, o: { captureBefore?: number } = {}) {
+export async function hire(h: H, o: { captureBefore?: number; fingerprint?: string } = {}) {
   const created = await h.service.createJob({ agentId: agent.id, brief: BRIEF, maxTipCents: 600 });
-  const event = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: o.captureBefore ?? T0 + 7 * DAY, fingerprint: "fp_card_1" });
+  const event = h.stripe.placeHold(created.jobId, { amountCents: 2_600, captureBefore: o.captureBefore ?? T0 + 7 * DAY, fingerprint: o.fingerprint ?? "fp_card_1" });
   if (event.type !== "hold_placed") throw new Error("expected a hold_placed event");
   await h.service.onCardEvent(event);
   await h.service.idle();

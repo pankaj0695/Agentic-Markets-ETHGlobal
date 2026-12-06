@@ -49,3 +49,6 @@ export {
   USDC_PER_CENT,
 } from "./jobPolicy.js";
 export type { LimitsResult, TermsResult, WindowResult } from "./jobPolicy.js";
+export { isDeliverableUnlocked, MAX_PREVIEW_CHARS, previewOf } from "./unlock.js";
+export { checkCustomerRules, customerRecordOf } from "./customerRecord.js";
+export type { CustomerJobFact, CustomerOutcome, CustomerRecord, CustomerRuleCode, CustomerRules, CustomerRulesResult } from "./customerRecord.js";

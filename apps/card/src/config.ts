@@ -1,6 +1,7 @@
 /** Card service settings from the environment. Secrets are passed on, never logged. */
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import type { CustomerRules } from "@credeth/engine";
 import type { Address } from "viem";
 import { z } from "zod";
 
@@ -40,6 +41,8 @@ export type AgentOffer = {
   operatorToken?: string;
   /** Decimal base units; seeds the operator's stake in the off-chain ledger (ignored in vault mode). */
   stakeUsdc: string;
+  /** Who the agent works for, by the card's record (`CustomerRules`); rules the operator sets through its API replace these. */
+  customerRules?: CustomerRules;
 };
 
 export type CardConfig = {
@@ -104,6 +107,19 @@ const operatorSchema = z.object({
   token: z.string().min(24, "must be at least 24 characters"),
 });
 
+/** An operator's rules for its agent (`CustomerRules`): every field optional, `{}` welcomes everyone. */
+export const customerRulesSchema = z
+  .object({
+    maxRejects: z
+      .object({ rejects: z.number().int().min(1).max(50), ofLast: z.number().int().min(1).max(50) })
+      .strict()
+      .refine((r) => r.rejects <= r.ofLast, "rejects must be at most ofLast")
+      .optional(),
+    newCustomerMaxCents: z.number().int().min(500).max(1_000_000).optional(),
+    maxChargebacks: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+
 const agentSchema = z.object({
   id: slug,
   name: z.string().min(1),
@@ -120,6 +136,7 @@ const agentSchema = z.object({
   }),
   operatorToken: z.string().min(24).optional(),
   stakeUsdc: baseUnits,
+  customerRules: customerRulesSchema.optional(),
 });
 
 const fail = (name: string, detail: string): never => {

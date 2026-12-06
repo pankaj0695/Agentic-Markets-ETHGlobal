@@ -4,8 +4,9 @@
  * against the live code paths when the testnet stack is not running. Every id, hash and amount it serves is fake.
  *
  * It seeds four jobs: one settled (accepted with 5 stars), one rejected and covered from stake, one waiting for the
- * customer, one still being worked on; runs a sweep so the agent ledger and the proof-of-reserves report exist; and
- * prints each job's customer link and the operator token.
+ * customer (who sees only the preview until the card is charged), one still being worked on; gives the agent example
+ * customer rules; runs a sweep so the agent ledger and the proof-of-reserves report exist; and prints each job's
+ * customer link and the operator token.
  */
 import { createCardApp } from "../server.js";
 import { GOOD, TOKEN_ACME, T0, hire, setup } from "./governedHarness.js";
@@ -13,7 +14,27 @@ import { GOOD, TOKEN_ACME, T0, hire, setup } from "./governedHarness.js";
 const port = Number(process.env.CARD_FAKE_PORT ?? 4051);
 const frontend = process.env.CARD_FAKE_FRONTEND ?? "http://localhost:3000";
 
-const h = setup({ financingOnly: true, stake: 400_000_000n, allowance: 600_000_000n });
+const h = setup({
+  financingOnly: true,
+  stake: 400_000_000n,
+  allowance: 600_000_000n,
+  // Example operator rules: refuse cards that rejected 3 of their last 5 jobs; a first job holds at most $50.
+  agent: { customerRules: { maxRejects: { rejects: 3, ofLast: 5 }, newCustomerMaxCents: 5_000 } },
+});
+const REPORT = [
+  "Research report: Summarise USDC payments on Hedera",
+  "",
+  "USDC on Hedera is a native HTS token, so transfers settle in about three seconds with fees fixed in US dollars, a fraction of a cent each.",
+  "",
+  "Fees: a token transfer costs about $0.001, set by the network schedule rather than an auction, so a payment app can quote costs in advance.",
+  "",
+  "Speed: finality is reached in seconds and never reorganised, which suits point-of-sale and agent-to-agent payments that cannot wait for confirmations.",
+  "",
+  "Adoption: wallets, exchanges and payment processors support USDC on Hedera, and Circle mints and redeems it directly.",
+  "",
+  "Sources:",
+  "- https://example.com/hedera-usdc",
+].join("\n");
 // Run on the wall clock, so the frontend's countdowns read sensibly.
 h.clock.advance(Math.floor(Date.now() / 1000) - T0);
 h.config.corsOrigins = [frontend];
@@ -27,7 +48,7 @@ await h.service.deliver(rejected.jobId, GOOD);
 await h.service.reject(rejected.jobId);
 
 const waiting = await hire(h);
-await h.service.deliver(waiting.jobId, GOOD);
+await h.service.deliver(waiting.jobId, REPORT);
 
 const working = await hire(h);
 

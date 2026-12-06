@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 export const MEMORY = ":memory:";
 
 export type LegacyFiles = { jobsFile?: string; reserveFile?: string };
@@ -92,6 +92,15 @@ CREATE TABLE card_events (
 CREATE INDEX card_events_job ON card_events (job_id);
 `;
 
+/** Schema 8: the rules an operator set for its agent through `PUT /operator/agents/:id/rules` (`CustomerRules` as JSON). */
+const AGENT_RULES = `
+CREATE TABLE agent_rules (
+  agent_id TEXT PRIMARY KEY,
+  rules TEXT NOT NULL CHECK (json_valid(rules)),
+  updated_at INTEGER NOT NULL
+);
+`;
+
 /** Each step takes a database at version `from` to `from + 1`. */
 const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 1, sql: OPERATORS },
@@ -100,6 +109,7 @@ const MIGRATIONS: { from: number; sql: string }[] = [
   { from: 4, sql: REPORTS },
   { from: 5, sql: HCS_PENDING },
   { from: 6, sql: CARD_EVENTS },
+  { from: 7, sql: AGENT_RULES },
 ];
 
 const SCHEMA = `
@@ -133,7 +143,8 @@ ${OPERATORS_REMOVED}
 ${AGENT_LEDGER}
 ${REPORTS}
 ${HCS_PENDING}
-${CARD_EVENTS}`;
+${CARD_EVENTS}
+${AGENT_RULES}`;
 
 /** The row of a job: indexed columns beside the whole record as JSON. */
 export type JobRow = { id: string; state: string; paymentIntentId?: string; cardFingerprint?: string; createdAt: number };
@@ -301,6 +312,18 @@ export class CardDb {
           `to start empty instead, move the legacy files and their markers away`,
       );
     }
+  }
+
+  /** The rules an operator set for `agentId`, or undefined when it never set any (the configuration's then apply). */
+  agentRules(agentId: string): unknown {
+    const row = this.sql.prepare("SELECT rules FROM agent_rules WHERE agent_id = ?").get(agentId) as { rules: string } | undefined;
+    return row ? JSON.parse(row.rules) : undefined;
+  }
+
+  setAgentRules(agentId: string, rules: object, at: number): void {
+    this.sql
+      .prepare("INSERT INTO agent_rules (agent_id, rules, updated_at) VALUES (?, ?, ?) ON CONFLICT (agent_id) DO UPDATE SET rules = excluded.rules, updated_at = excluded.updated_at")
+      .run(agentId, JSON.stringify(rules), at);
   }
 
   /** Brings an older schema up to `SCHEMA_VERSION`, one step per transaction. */

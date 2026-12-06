@@ -7,8 +7,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
-import type { JobState } from "@credeth/engine";
-import type { CardConfig } from "./config.js";
+import { MAX_PREVIEW_CHARS, type CustomerRules, type JobState } from "@credeth/engine";
+import { customerRulesSchema, type CardConfig } from "./config.js";
 import { TokenBucket } from "./ratelimit.js";
 import { JobError, type JobService } from "./service.js";
 import type { StripePort } from "./stripe.js";
@@ -75,7 +75,12 @@ const CreateJobBody = z.object({
 });
 const AcceptBody = z.object({ rating: z.number().int().min(1).max(5).nullable() });
 /** `deliverySignature`: governed mode's seller signature over `Delivery(id, deliverableHash)` (65-byte hex); ignored otherwise. */
-const DeliverBody = z.object({ text: z.string().min(1), deliverySignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/, "must be a 65-byte hex signature").optional() });
+/** `preview`: what the customer sees before the card is charged (default: the opening of `text`, `previewOf`). */
+const DeliverBody = z.object({
+  text: z.string().min(1),
+  preview: z.string().min(1).max(MAX_PREVIEW_CHARS).optional(),
+  deliverySignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/, "must be a 65-byte hex signature").optional(),
+});
 
 class Unauthorized extends Error {}
 class BadRequest extends Error {}
@@ -98,7 +103,7 @@ function cors(origins: string[]): RequestHandler {
     if (origin && origins.includes(origin)) {
       res.set("Access-Control-Allow-Origin", origin);
       res.set("Vary", "Origin");
-      res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
       res.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
     }
     if (req.method === "OPTIONS") {
@@ -176,6 +181,9 @@ export function createCardApp(d: CardAppDeps): express.Express {
         priceCents: a.priceCents,
         maxDurationSec: a.maxDurationSec,
         maxTipCentsLimit: Math.floor((a.priceCents * 30) / 100),
+        // Reputation on both sides: the agent's own record, and the operator's rules for which cards it works for.
+        record: d.service.agentRecord(a.id),
+        customerRules: d.service.agentRules(a.id),
       })),
     );
   });
@@ -335,12 +343,40 @@ export function createCardApp(d: CardAppDeps): express.Express {
     }),
   );
 
+  // The operator's rules for one of its own agents: which cards it works for, by their record. `{}` welcomes everyone.
+  const operatorOf = (req: Request) => {
+    const op = d.service.operatorByToken(bearer(req));
+    if (!op) throw new Unauthorized();
+    return op;
+  };
+  app.get("/operator/agents", operatorJobsLimit, (req, res) => {
+    res.json(d.service.operatorAgents(operatorOf(req).id));
+  });
+  app.get(
+    "/operator/agents/:id/rules",
+    operatorJobsLimit,
+    wrap((req, res) => {
+      const agentId = String(req.params.id);
+      res.json({ agentId, rules: d.service.operatorAgentRules(operatorOf(req).id, agentId) });
+    }),
+  );
+  app.put(
+    "/operator/agents/:id/rules",
+    operatorJobsLimit,
+    wrap((req, res) => {
+      const op = operatorOf(req);
+      const agentId = String(req.params.id);
+      const rules = parse(customerRulesSchema, req.body) as CustomerRules;
+      res.json({ agentId, rules: d.service.setAgentRules(op.id, agentId, rules) });
+    }),
+  );
+
   app.post(
     "/jobs/:id/deliver",
     operator,
     wrap(async (req, res) => {
-      const { text, deliverySignature } = parse(DeliverBody, req.body);
-      const job = await d.service.deliver(String(req.params.id), text, { external: true, ...(deliverySignature ? { deliverySignature: deliverySignature as `0x${string}` } : {}) });
+      const { text, preview, deliverySignature } = parse(DeliverBody, req.body);
+      const job = await d.service.deliver(String(req.params.id), text, { external: true, ...(preview ? { preview } : {}), ...(deliverySignature ? { deliverySignature: deliverySignature as `0x${string}` } : {}) });
       res.json({ state: job.state, verdict: job.evaluation?.verdict });
     }),
   );

@@ -117,8 +117,8 @@ describe("GET /health and /agents", () => {
     const res = await request(setup().app).get("/agents");
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
-      { id: "research-bot", name: "Research Bot", description: "researches things", priceCents: 2_000, maxDurationSec: 3_600, maxTipCentsLimit: 600 },
-      { id: "other-bot", name: "Research Bot", description: "researches things", priceCents: 2_000, maxDurationSec: 3_600, maxTipCentsLimit: 600 },
+      { id: "research-bot", name: "Research Bot", description: "researches things", priceCents: 2_000, maxDurationSec: 3_600, maxTipCentsLimit: 600, record: { decided: 0, accepted: 0, rejected: 0 }, customerRules: {} },
+      { id: "other-bot", name: "Research Bot", description: "researches things", priceCents: 2_000, maxDurationSec: 3_600, maxTipCentsLimit: 600, record: { decided: 0, accepted: 0, rejected: 0 }, customerRules: {} },
     ]);
     const text = JSON.stringify(res.body);
     for (const secret of ["operatorToken", "seller", "stakeUsdc", "operatorId", "worker", agent.operatorToken!, seller]) expect(text).not.toContain(secret);

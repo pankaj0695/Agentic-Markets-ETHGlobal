@@ -8,12 +8,18 @@ import {
   captureAmount,
   centsToUsdc,
   checkCustomerLimits,
+  checkCustomerRules,
   checkHoldWindow,
   checkJobTerms,
+  customerRecordOf,
+  isDeliverableUnlocked,
   isJobTerminal,
   nextJobState,
+  previewOf,
   splitTip,
   MAX_ADVANCE_BPS,
+  type CustomerRecord,
+  type CustomerRules,
   type JobEvent,
   type JobState,
 } from "@credeth/engine";
@@ -130,12 +136,27 @@ export type PublicJob = GovernedView & {
   /** How the tip was split (cents), once the job is settled. */
   tipSplit?: { operator: number; lenders: number; reserve: number };
   history: { event: string; at: number }[];
-  deliverable?: { text: string };
+  /**
+   * Pay to unlock: from `passed` (and after a reject) the preview, the keccak256 of the full text and its length;
+   * `text` only once the card is charged (`unlocked`).
+   */
+  deliverable?: DeliverableView;
+  /** The record of the card that paid for this job (`CardRecord`): what operators see of this customer. */
+  customerRecord?: CardRecord;
   /** Vault mode: the operator stake locked for the job. */
   stakeLock?: { amountUsdc: string; tx?: Hex };
   /** Vault mode, once covered: how the lenders were paid, and the transaction that paid them. */
   cover?: { owedUsdc: string; fromStake: string; fromReserve: string; lenderLoss: string; fromGuarantor?: string; tx?: Hex };
 };
+
+/** What the customer sees of the delivered work: a preview and the hash before the card is charged, the full text after. */
+export type DeliverableView = { preview: string; hash: Hex; chars: number; unlocked: boolean; text?: string };
+
+/** A card's record as served (`CustomerRecord` without the per-job list): never the card itself. */
+export type CardRecord = Omit<CustomerRecord, "recent">;
+
+/** An agent's own record in the catalogue: the jobs its customers decided, and how. */
+export type AgentRecord = { decided: number; accepted: number; rejected: number };
 
 /** The public audit view (`GET /audit/jobs/:id`): only facts that are safe to publish, never the brief, the deliverable or a customer secret. */
 export type AuditJob = GovernedView & {
@@ -178,6 +199,8 @@ export type OperatorJob = {
   capturedCents?: number;
   fundedUsdc?: string;
   failure?: string;
+  /** The record of the card that paid for the job, once its hold was confirmed; never the card itself. */
+  customer?: CardRecord;
 };
 
 /**
@@ -246,6 +269,7 @@ function governedView(j: Job): GovernedView {
   return out;
 }
 
+/** States in which the customer sees the delivered work's preview (the full text only once `isDeliverableUnlocked`). */
 const SHOWS_DELIVERABLE: ReadonlySet<JobState> = new Set(["passed", "accepted", "captured", "settled"]);
 const HOLD_LOSABLE: ReadonlySet<JobState> = new Set(["held", "financed", "delivered", "passed", "accepted"]);
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -256,6 +280,18 @@ const coverExpiresAt = (p: NonNullable<Job["coverPending"]>): number =>
 /** What a lookup after an unconfirmed finance attempt established. */
 type Reconciled = "funded" | "absent" | "unknown";
 const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
+/** How the customer decided a job, if they did: a reject, or an acceptance (silence until `acceptBy` included). */
+const outcomeOf = (j: Job): "accepted" | "rejected" | undefined =>
+  j.failure === "CUSTOMER_REJECTED" ? "rejected" : j.history.some((e) => e.event === "accepted") ? "accepted" : undefined;
+const cardRecord = ({ recent: _recent, ...rest }: CustomerRecord): CardRecord => rest;
+/** Pay to unlock: the preview (an older record without one gets the default) and the hash; the text only when unlocked. */
+const deliverableView = (d: NonNullable<Job["deliverable"]>, unlocked: boolean): DeliverableView => ({
+  preview: d.preview ?? previewOf(d.text),
+  hash: d.hash,
+  chars: d.text.length,
+  unlocked,
+  ...(unlocked ? { text: d.text } : {}),
+});
 const withoutTokenHash = (job: Job): AdminJob => {
   const { tokenHash: _tokenHash, ...rest } = job;
   return rest;
@@ -513,7 +549,7 @@ export class JobService {
    * send `deliverySignature`, the service's own worker path is signed by the operator's seller key; the evaluators'
    * quorum then judges it.
    */
-  async deliver(jobId: string, text: string, o: { deliverySignature?: Hex; external?: boolean } = {}): Promise<Job> {
+  async deliver(jobId: string, text: string, o: { deliverySignature?: Hex; external?: boolean; preview?: string } = {}): Promise<Job> {
     return this.serial(jobId, async () => {
       const job = this.load(jobId);
       if (job.state !== "financed") throw new JobError("BAD_STATE", 409, `job is ${job.state}, not financed`);
@@ -523,7 +559,8 @@ export class JobService {
         throw new JobError("DEADLINE_PASSED", 409, "the job's deadline has passed");
       }
       const signature = this.gov ? await this.gov.deliverySignature(job, text, o.deliverySignature, o.external === true) : undefined;
-      this.advance(job, "delivered", { deliverable: { text, hash: keccak256(toHex(text)), deliveredAt: now }, ...(signature ? { deliverySignature: signature } : {}) });
+      const preview = o.preview?.trim() || previewOf(text);
+      this.advance(job, "delivered", { deliverable: { text, hash: keccak256(toHex(text)), deliveredAt: now, preview }, ...(signature ? { deliverySignature: signature } : {}) });
       await this.evaluateDelivery(job);
       return job;
     });
@@ -755,7 +792,8 @@ export class JobService {
     if (j.disputed !== undefined) out.disputed = j.disputed;
     if (j.capturedCents !== undefined) out.tipCents = Math.max(0, j.capturedCents - j.priceCents);
     if (j.tip) out.tipSplit = { ...j.tip };
-    if (j.deliverable && SHOWS_DELIVERABLE.has(j.state)) out.deliverable = { text: j.deliverable.text };
+    if (j.deliverable && (SHOWS_DELIVERABLE.has(j.state) || j.rejected)) out.deliverable = deliverableView(j.deliverable, isDeliverableUnlocked(j.state));
+    if (j.cardFingerprint) out.customerRecord = cardRecord(this.customerRecord(j.cardFingerprint));
     if (j.stakeLock) out.stakeLock = { amountUsdc: j.stakeLock.amountUsdc, ...(j.stakeLock.tx ? { tx: j.stakeLock.tx } : {}) };
     if (this.d.stake && j.state === "covered" && j.cover) {
       const { owedUsdc, fromStake, fromReserve, lenderLoss, fromGuarantor, repayTx } = j.cover;
@@ -933,8 +971,54 @@ export class JobService {
         if (j.capturedCents !== undefined) out.capturedCents = j.capturedCents;
         if (j.fundedUsdc !== undefined) out.fundedUsdc = j.fundedUsdc;
         if (j.failure !== undefined) out.failure = j.failure;
+        if (j.cardFingerprint) out.customer = cardRecord(this.customerRecord(j.cardFingerprint));
         return out;
       });
+  }
+
+  /** A card's record from every job it paid for (`customerRecordOf`). */
+  customerRecord(fingerprint: string): CustomerRecord {
+    return customerRecordOf(this.d.store.byFingerprint(fingerprint).map((j) => {
+      const outcome = outcomeOf(j);
+      return { at: j.createdAt, chargeback: j.chargeback !== undefined, ...(outcome ? { outcome } : {}) };
+    }));
+  }
+
+  /** An agent's own record: how its customers decided its jobs. */
+  agentRecord(agentId: string): AgentRecord {
+    const outcomes = this.d.store.list().filter((j) => j.agentId === agentId).map(outcomeOf);
+    const accepted = outcomes.filter((o) => o === "accepted").length;
+    const rejected = outcomes.filter((o) => o === "rejected").length;
+    return { decided: accepted + rejected, accepted, rejected };
+  }
+
+  /** The rules that apply to `agentId`'s next hold: the operator's own (`setAgentRules`), else the configuration's, else none. */
+  agentRules(agentId: string): CustomerRules {
+    const stored = this.d.store.db.agentRules(agentId) as CustomerRules | undefined;
+    return stored ?? this.d.config.agents.find((a) => a.id === agentId)?.customerRules ?? {};
+  }
+
+  /** The operator sets the rules for one of its own agents (`NOT_FOUND` for any other); `{}` welcomes everyone. */
+  setAgentRules(operatorId: string, agentId: string, rules: CustomerRules): CustomerRules {
+    const agent = this.d.config.agents.find((a) => a.id === agentId);
+    if (!agent || agent.operatorId !== operatorId) throw new JobError("NOT_FOUND", 404, `operator ${operatorId} has no agent ${agentId}`);
+    this.d.store.db.setAgentRules(agentId, rules, this.d.now());
+    this.audit({ type: "agent_rules_set", jobId: "", at: this.d.now(), fields: { operatorId, agentId, rules } });
+    return this.agentRules(agentId);
+  }
+
+  /** `GET /operator/agents`: the operator's own agents, each with its rules and its record. */
+  operatorAgents(operatorId: string): { agentId: string; name: string; priceCents: number; rules: CustomerRules; record: AgentRecord }[] {
+    return this.d.config.agents
+      .filter((a) => a.operatorId === operatorId)
+      .map((a) => ({ agentId: a.id, name: a.name, priceCents: a.priceCents, rules: this.agentRules(a.id), record: this.agentRecord(a.id) }));
+  }
+
+  /** `GET /operator/agents/:id/rules`: the rules that apply to one of the operator's own agents. */
+  operatorAgentRules(operatorId: string, agentId: string): CustomerRules {
+    const agent = this.d.config.agents.find((a) => a.id === agentId);
+    if (!agent || agent.operatorId !== operatorId) throw new JobError("NOT_FOUND", 404, `operator ${operatorId} has no agent ${agentId}`);
+    return this.agentRules(agentId);
   }
 
   /**
@@ -1100,6 +1184,12 @@ export class JobService {
       newExposureCents: BigInt(total),
     });
     if (!limits.ok) return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], limits.code);
+    // The operator's rules for its agent, against the card's record: refused before anything is financed.
+    const rules = checkCustomerRules({ record: this.customerRecord(hold.cardFingerprint), rules: this.agentRules(job.agentId), newExposureCents: BigInt(total) });
+    if (!rules.ok) {
+      this.d.log?.("card job: refused by the agent's customer rules", { jobId: job.id, agentId: job.agentId, code: rules.code, detail: rules.detail });
+      return this.refuse(job, paymentIntentId, ["holdConfirmed", "limitsExceeded"], rules.code);
+    }
     const now = this.d.now();
     const deadline = now + maxDurationSec;
     const window = checkHoldWindow({ now: BigInt(now), deadline: BigInt(deadline), captureBefore: BigInt(hold.captureBefore) });
