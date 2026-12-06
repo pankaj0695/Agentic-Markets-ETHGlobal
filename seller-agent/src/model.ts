@@ -1,5 +1,5 @@
 /** The local chat model: Ollama through LangChain's `ChatOllama`. */
-import { listOllamaModels } from "@casheth/agents";
+import { listOllamaModels } from "@credeth/agents";
 import { ChatOllama } from "@langchain/ollama";
 
 /** Fails with the command that fixes it when Ollama is down or the model is not pulled. */

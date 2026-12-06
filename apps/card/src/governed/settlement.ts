@@ -4,8 +4,8 @@
  * the signed transaction's hash to `onSigned` before broadcasting it (write-ahead), returns the `Settled` event's
  * split, and after a failure reads `settled(id)` again (with the receipt of the hash for the split).
  */
-import { SettlementVaultAbi } from "@casheth/shared";
-import type { Capture } from "@casheth/shared";
+import { SettlementVaultAbi } from "@credeth/shared";
+import type { Capture } from "@credeth/shared";
 import { decodeEventLog, encodeEventTopics, TransactionReceiptNotFoundError, type Address, type Hex, type Log } from "viem";
 import { CALL_GAS, HTS_GAS, contractWriter, type ChainClients } from "./chain.js";
 

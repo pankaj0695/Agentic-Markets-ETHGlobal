@@ -9,8 +9,8 @@
  * `GET /receivables/:id` reports. Exit code 0 when VERIFIED, 1 otherwise.
  */
 import { createHash } from "node:crypto";
-import { hederaTestnet } from "@casheth/hedera";
-import { loadAddresses, ReceivableRegistryAbi } from "@casheth/shared";
+import { hederaTestnet } from "@credeth/hedera";
+import { loadAddresses, ReceivableRegistryAbi } from "@credeth/shared";
 import { createPublicClient, http, isHex, keccak256, type Hex } from "viem";
 
 const baseUrl = process.env.MCP_BASE_URL ?? "http://localhost:4030";

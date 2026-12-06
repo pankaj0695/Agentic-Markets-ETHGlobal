@@ -1,4 +1,4 @@
-import { AquaRouterAbi } from "@casheth/shared";
+import { AquaRouterAbi } from "@credeth/shared";
 import { describe, expect, it } from "vitest";
 import {
   ContractFunctionRevertedError,

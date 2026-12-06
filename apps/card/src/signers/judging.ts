@@ -4,7 +4,7 @@
  * deliverable (the deterministic checks, then the judge when one is configured). They never take a verdict from the
  * caller.
  */
-import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, verdictsDomain } from "@credeth/shared";
 import { keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { z } from "zod";
 import { jobCommitment } from "../commitment.js";

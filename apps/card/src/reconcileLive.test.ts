@@ -1,6 +1,6 @@
 /** The reconciliation's chain and Stripe reads over a viem public client: which contract answers which part, per mode. */
 import { encodeEventTopics, encodeAbiParameters, getAddress, type Hex } from "viem";
-import { SettlementVaultAbi } from "@casheth/shared";
+import { SettlementVaultAbi } from "@credeth/shared";
 import { describe, expect, it } from "vitest";
 import { reconcileReads } from "./reconcileLive.js";
 

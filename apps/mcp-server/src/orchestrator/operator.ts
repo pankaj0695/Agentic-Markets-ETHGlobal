@@ -1,11 +1,11 @@
 /**
- * Cash2ETH treasury events from the bridge (WP8): the bridge is not a KYA agent, so it cannot hold an MCP access
+ * CredETH treasury events from the bridge (WP8): the bridge is not a KYA agent, so it cannot hold an MCP access
  * token; it posts to `POST /operator/events` with the operator token instead, and the event goes through the same
  * `record` path (local store + HCS) as every tool. Each event carries a `key` (e.g. `baseTx:logIndex`); a repeated key
  * returns the stored event instead of recording it twice.
  */
 import { z } from "zod";
-import type { AuditEvent } from "@casheth/engine";
+import type { AuditEvent } from "@credeth/engine";
 import { record } from "./audit.js";
 import { ToolError } from "./errors.js";
 import type { Orchestrator } from "./types.js";

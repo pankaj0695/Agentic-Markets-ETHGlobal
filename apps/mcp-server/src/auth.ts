@@ -3,7 +3,7 @@
  * authorization server, verified against its JWKS with the exact issuer (`new URL(AUTH_ISSUER).href`, trailing
  * slash included) and this server's resource URL as audience. Tokens are never forwarded anywhere.
  */
-import type { AccessTokenClaims } from "@casheth/shared";
+import type { AccessTokenClaims } from "@credeth/shared";
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";

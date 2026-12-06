@@ -2,9 +2,9 @@
  * Credit: the seller's price and the lender preview (Aqua discovery + the solver, no transaction), funding through
  * `CreditFacility.openAndFund` with the coordinator key, and the seller's worker budgets.
  */
-import { slabsOf, type LenderStrategy, type Plan, type RiskSlab } from "@casheth/aqua";
-import { aprBpsFor, creditScore, slabOf } from "@casheth/engine";
-import { CreditFacilityAbi } from "@casheth/shared";
+import { slabsOf, type LenderStrategy, type Plan, type RiskSlab } from "@credeth/aqua";
+import { aprBpsFor, creditScore, slabOf } from "@credeth/engine";
+import { CreditFacilityAbi } from "@credeth/shared";
 import { encodeFunctionData, type Address, type Hex } from "viem";
 import { record } from "./audit.js";
 import { actor, addr, bytes32, requireParty, STATE, STATE_NAMES, txLink, units } from "./common.js";

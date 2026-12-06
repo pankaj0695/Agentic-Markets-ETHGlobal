@@ -1,5 +1,5 @@
 /**
- * Starts anvil, deploys the full CashETH stack with contracts/script/LocalStack.s.sol, installs MockHSS at the
+ * Starts anvil, deploys the full CredETH stack with contracts/script/LocalStack.s.sol, installs MockHSS at the
  * Hedera Schedule Service address 0x16b, and registers one buyer-confirmed receivable (signed here with
  * `signReceivableConfirmation`). Provides the addresses to the tests as `inject("localStack")` and writes them
  * to a JSON file. Nothing here touches a real network.
@@ -10,7 +10,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { computeReceivableId, ReceivableRegistryAbi, receivableDomain, signReceivableConfirmation } from "@casheth/shared";
+import { computeReceivableId, ReceivableRegistryAbi, receivableDomain, signReceivableConfirmation } from "@credeth/shared";
 import { createPublicClient, createWalletClient, getAddress, http, keccak256, toHex, type Address, type Hex } from "viem";
 import type { TestProject } from "vitest/node";
 import { account, ANVIL_PORT, ANVIL_RPC, anvilChain, type LocalStack } from "./localStack.js";
@@ -152,7 +152,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     const state = await pub.readContract({ address: registry, abi: ReceivableRegistryAbi, functionName: "state", args: [id] });
     if (state !== 1) throw new Error(`receivable ${id} is in state ${state}, expected Confirmed (1)`);
 
-    const path = join(mkdtempSync(join(tmpdir(), "casheth-localstack-")), "stack.json");
+    const path = join(mkdtempSync(join(tmpdir(), "credeth-localstack-")), "stack.json");
     const stack: LocalStack = {
       rpc: ANVIL_RPC,
       chainId: anvilChain.id,

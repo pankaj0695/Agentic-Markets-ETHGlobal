@@ -37,11 +37,11 @@ export const ERROR_CODES = [
   "NOT_DUE",
   "NOT_FINANCED",
   "ZERO_AMOUNT",
-  /** Cash2ETH: a lender's hold blocks new spend reservations on the facility. */
+  /** CredETH: a lender's hold blocks new spend reservations on the facility. */
   "FACILITY_ON_HOLD",
-  /** Cash2ETH: only a lender with a position in the facility (or the lender that placed it) may place or release a hold. */
+  /** CredETH: only a lender with a position in the facility (or the lender that placed it) may place or release a hold. */
   "HOLD_NOT_ALLOWED",
-  /** Cash2ETH: the credit officer's action broke its mandate. */
+  /** CredETH: the credit officer's action broke its mandate. */
   "OFFICER_POLICY_REJECTED",
 ] as const;
 

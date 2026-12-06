@@ -3,8 +3,8 @@
  * the hold first (a hold already attested, void or closed is success, not a second transaction) and, when the write
  * fails, reads it again: a write that landed with only its response lost is success too.
  */
-import { HoldAttestorAbi } from "@casheth/shared";
-import type { Hold } from "@casheth/shared";
+import { HoldAttestorAbi } from "@credeth/shared";
+import type { Hold } from "@credeth/shared";
 import type { Address, Hex } from "viem";
 import { CALL_GAS, contractWriter, type ChainClients } from "./chain.js";
 

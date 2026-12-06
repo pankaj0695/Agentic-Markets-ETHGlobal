@@ -1,5 +1,5 @@
 /** Fakes for the seller-agent tests: MCP sessions, buyer, chat model. No network, no Ollama, no testnet. */
-import { ToolCallError, type LlmToolClient, type McpToolDefinition } from "@casheth/agents";
+import { ToolCallError, type LlmToolClient, type McpToolDefinition } from "@credeth/agents";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ChatResult } from "@langchain/core/outputs";
@@ -7,7 +7,7 @@ import type { ChatResult } from "@langchain/core/outputs";
 const schema = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)) => ({ type: "object", properties, required });
 const str = { type: "string" };
 
-/** A `tools/list` shaped like the CashETH MCP server's (docs/API.md section 3), trimmed to the fields the agent uses. */
+/** A `tools/list` shaped like the CredETH MCP server's (docs/API.md section 3), trimmed to the fields the agent uses. */
 export const TOOL_LIST: McpToolDefinition[] = [
   { name: "upload_invoice_document", description: "Store the invoice file", inputSchema: schema({ receivableRef: str, filename: str, mime: str, content: str, idempotencyKey: str }) },
   { name: "upload_receivable", description: "Upload a receivable", inputSchema: schema({ seller: str, buyer: str, amount: str, dueDate: { type: "number" }, buyerRef: str, documentKeccak: str, idempotencyKey: str }, ["buyer", "amount", "dueDate", "buyerRef", "idempotencyKey"]) },

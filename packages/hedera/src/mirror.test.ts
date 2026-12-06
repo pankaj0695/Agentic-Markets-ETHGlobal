@@ -1,8 +1,8 @@
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mirror } from "./mirror.js";
 
-// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @casheth/hedera test
+// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @credeth/hedera test
 describe.skipIf(!process.env.LIVE)("mirror (live testnet)", () => {
   it("reads the operator account and reports an ECDSA key", async () => {
     const env = loadEnv();

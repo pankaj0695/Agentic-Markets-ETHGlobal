@@ -131,7 +131,7 @@ export function LedgerView({ agentId, deps = defaultDeps }: { agentId: string; d
         </p>
         <h1 className={hire.title}>{agent?.name ?? agentId}</h1>
         <p className={styles.lede}>
-          {agent ? `${agent.description} ` : ""}Does this agent make money? Each job below lists what it earned and what it cost, and every line links to the Hedera transaction that proves it.
+          {agent ? `${agent.description} ` : ""}Every line links to the Hedera transaction that proves it.
         </p>
         {agent && (
           <p className={hire.muted}>

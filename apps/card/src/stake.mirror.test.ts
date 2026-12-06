@@ -3,7 +3,7 @@
  * unreachable or more than `MIRROR_STALE_SEC` behind the clock, the cover's view of the chain comes from the JSON-RPC
  * node: its latest block's time, and `Covered` logs read with `eth_getLogs` in ranges of at most 1,000 blocks.
  */
-import { StakeVaultAbi } from "@casheth/shared";
+import { StakeVaultAbi } from "@credeth/shared";
 import { createPublicClient, createWalletClient, encodeFunctionData, getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

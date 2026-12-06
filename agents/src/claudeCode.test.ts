@@ -4,7 +4,7 @@
  * authorization server and MCP app, with the consent page "clicked" over HTTP.
  */
 import { readFileSync } from "node:fs";
-import { ROLE_SCOPES } from "@casheth/shared";
+import { ROLE_SCOPES } from "@credeth/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { type OAuthClientProvider, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -19,15 +19,15 @@ const MCP_JSON = JSON.parse(readFileSync(new URL("../../.mcp.json", import.meta.
 };
 
 describe(".mcp.json", () => {
-  it("declares one CashETH server, casheth-seller, pinned to exactly the seller's scopes", () => {
-    expect(Object.keys(MCP_JSON.mcpServers)).toEqual(["casheth-seller"]);
-    const seller = MCP_JSON.mcpServers["casheth-seller"]!;
+  it("declares one CredETH server, credeth-seller, pinned to exactly the seller's scopes", () => {
+    expect(Object.keys(MCP_JSON.mcpServers)).toEqual(["credeth-seller"]);
+    const seller = MCP_JSON.mcpServers["credeth-seller"]!;
     expect(seller).toMatchObject({ type: "http", url: "http://localhost:4030/mcp" });
     expect(seller.oauth?.scopes?.split(" ").sort()).toEqual([...ROLE_SCOPES[1]!].sort());
   });
 
-  it("gives CashETH tools ten minutes: buy_with_credit sends two Hedera transactions and an x402 settlement", () => {
-    expect((MCP_JSON.mcpServers["casheth-seller"] as { timeout?: number }).timeout).toBe(600_000);
+  it("gives CredETH tools ten minutes: buy_with_credit sends two Hedera transactions and an x402 settlement", () => {
+    expect((MCP_JSON.mcpServers["credeth-seller"] as { timeout?: number }).timeout).toBe(600_000);
   });
 });
 
@@ -41,7 +41,7 @@ class ClaudeCodeLikeProvider implements OAuthClientProvider {
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: "Claude Code (casheth)",
+      client_name: "Claude Code (credeth)",
       redirect_uris: [this.redirectUrl],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -137,7 +137,7 @@ describe("Claude Code as a remote MCP client (AUTH_DEMO_GRANT=true)", () => {
     expect(claims).toMatchObject({ agent: seller.address, role: 1 });
   });
 
-  it("grants exactly the scopes .mcp.json pins for casheth-seller", async () => {
+  it("grants exactly the scopes .mcp.json pins for credeth-seller", async () => {
     stack = await startStack({ authEnv: { AUTH_DEMO_GRANT: "true" } });
     stack.registerAgent(1);
     const provider = new ClaudeCodeLikeProvider();

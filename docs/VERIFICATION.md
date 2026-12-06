@@ -17,14 +17,14 @@ Everything below can be reproduced with one command per row:
 | --- | --- | --- |
 | Foundry (`forge test`) | 181 passed, 0 failed | **Not re-run here.** Cited from `.superpowers/sdd/2026-11-06-casheth-build/task-4.5L-fix-report.md` (run on main at the CreditFacility one-schedule fix, commit `b2a4ab1`; the only contract changes since are license-header comments and a deploy script). This worktree has empty `contracts/lib` submodules, so contracts cannot be built in it. Includes the fuzz and invariant suites described in `docs/EVIDENCE.md`. |
 | `pnpm -r build` | green (8 projects) | `shared`, `engine`, `aqua`, `hedera`, `merchant`, `auth-server`, `mcp-server`, `agents`. |
-| `@casheth/shared` | 20 passed | |
-| `@casheth/engine` | 41 passed | |
-| `@casheth/hedera` | 46 passed | Includes every test the package has; none is gated behind a live flag. |
-| `@casheth/aqua` unit project | 18 passed, 1 skipped | `vitest run --project unit`. The skipped test is `discover.live.test.ts` (reads live testnet; opt-in). |
-| `@casheth/aqua` anvil project | not run here | Needs Foundry (`anvil`, `forge`) and a built `contracts/out`, neither available in this worktree, so `pnpm -r test` stops at this package with `Foundry not found`. The 4.5L report records the full aqua run on main as 25 passed, 1 skipped (18 unit plus 7 anvil). |
-| `@casheth/merchant` | 1 passed | |
-| `@casheth/auth-server` | 26 passed | |
-| `@casheth/mcp-server` | 55 passed | |
+| `@credeth/shared` | 20 passed | |
+| `@credeth/engine` | 41 passed | |
+| `@credeth/hedera` | 46 passed | Includes every test the package has; none is gated behind a live flag. |
+| `@credeth/aqua` unit project | 18 passed, 1 skipped | `vitest run --project unit`. The skipped test is `discover.live.test.ts` (reads live testnet; opt-in). |
+| `@credeth/aqua` anvil project | not run here | Needs Foundry (`anvil`, `forge`) and a built `contracts/out`, neither available in this worktree, so `pnpm -r test` stops at this package with `Foundry not found`. The 4.5L report records the full aqua run on main as 25 passed, 1 skipped (18 unit plus 7 anvil). |
+| `@credeth/merchant` | 1 passed | |
+| `@credeth/auth-server` | 26 passed | |
+| `@credeth/mcp-server` | 55 passed | |
 | `agents` | 45 passed | |
 | `scripts/` (evidence parser) | 10 passed | `pnpm test:scripts`. |
 

@@ -3,7 +3,7 @@
  * `pnpm card:reconcile`: per mode, only the parts that exist (governed: the SettlementVault, StakeVaultV2, HoldAttestor
  * and VerdictRegistry; vault: the StakeVault; ledger: neither). Reads only.
  */
-import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultAbi, VerdictRegistryAbi } from "@casheth/shared";
+import { HoldAttestorAbi, RepaymentRouterAbi, SettlementVaultAbi, StakeVaultAbi, VerdictRegistryAbi } from "@credeth/shared";
 import { erc20Abi, TransactionReceiptNotFoundError, type Address, type PublicClient } from "viem";
 import { settledSplit } from "./governed/settlement.js";
 import type { ReconcileReads } from "./reconcile.js";

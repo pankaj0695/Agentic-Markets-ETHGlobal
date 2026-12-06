@@ -1,4 +1,4 @@
-# CashETH demo: one command, the whole lifecycle
+# CredETH demo: one command, the whole lifecycle
 
 `pnpm demo` runs the full story of BUILD.md section 16 on Hedera testnet. Every action goes through the four agents (`agents/src`), which are MCP clients of the control plane (`apps/mcp-server`); the runner never sends a chain call itself. It prints a HashScan link per step, appends a dated `## Demo run` section to `docs/EVIDENCE.md`, and exits non-zero if any step failed or lacks a Hedera transaction id.
 
@@ -14,15 +14,15 @@ pnpm demo
 
 | Server | Package | Default port |
 |---|---|---|
-| x402 merchant (`/catalog`, `/research`) | `@casheth/merchant` | `MERCHANT_PORT` or 3003 |
-| authorization server | `@casheth/auth` | `AUTH_PORT` or 4020 |
-| MCP server (tools and read API) | `@casheth/mcp` | `MCP_PORT` or 4030 |
+| x402 merchant (`/catalog`, `/research`) | `@credeth/merchant` | `MERCHANT_PORT` or 3003 |
+| authorization server | `@credeth/auth` | `AUTH_PORT` or 4020 |
+| MCP server (tools and read API) | `@credeth/mcp` | `MCP_PORT` or 4030 |
 
 The servers run with `AGENT_KEYS_IN_PROCESS=true` and `LENDER_KEYS_IN_PROCESS=true` (demo only: the server signs as the seller, buyer, workers and lenders with their `.env.accounts` keys). Set `DEMO_SERVERS=external` to use servers you started yourself; then set those two flags (and `MERCHANT_PORT` to the merchant's port) in their environment.
 
 ### Environment
 
-`.env` and `.env.accounts` at the repo root, read with `loadEnv()` from `@casheth/shared`: the Hedera network and operator, the merchant account, USDC ids, the x402 facilitator, and the demo accounts (`SELLER`, `BUYER`, `WORKER_RESEARCH`, `WORKER_COMPUTE`, `LENDER_A` to `LENDER_D`, `COORDINATOR`, `COSIGNER`, `KYA_ISSUER`). Also needed: the deployed contracts in `deployments/testnet/addresses.json`, the registered spend wallets in `deployments/testnet/spend-wallets.json`, and the agents registered with `keccak256("mandate-v1-<label>")` mandates (`scripts/c2-register-demo.ts`).
+`.env` and `.env.accounts` at the repo root, read with `loadEnv()` from `@credeth/shared`: the Hedera network and operator, the merchant account, USDC ids, the x402 facilitator, and the demo accounts (`SELLER`, `BUYER`, `WORKER_RESEARCH`, `WORKER_COMPUTE`, `LENDER_A` to `LENDER_D`, `COORDINATOR`, `COSIGNER`, `KYA_ISSUER`). Also needed: the deployed contracts in `deployments/testnet/addresses.json`, the registered spend wallets in `deployments/testnet/spend-wallets.json`, and the agents registered with `keccak256("mandate-v1-<label>")` mandates (`scripts/c2-register-demo.ts`).
 
 Setup step 0: if `AGENT_NOTES_TOPIC_ID` is not set, the runner creates the agents' HCS notes topic (without a submit key, so every agent account may post) and appends its id to `.env.accounts`; later runs reuse it.
 
@@ -53,4 +53,4 @@ Each row of the `## Demo run <ISO date>` table in `docs/EVIDENCE.md` is `step | 
 
 ## Tests
 
-`agents/src/demo.test.ts` covers the pure parts (step order, evidence format, exit-code rule, lender top-up arithmetic, quote-plan check, servers and notes topic setup) and runs all the steps against fake agents. Run `pnpm -F @casheth/agents test`.
+`agents/src/demo.test.ts` covers the pure parts (step order, evidence format, exit-code rule, lender top-up arithmetic, quote-plan check, servers and notes topic setup) and runs all the steps against fake agents. Run `pnpm -F @credeth/agents test`.

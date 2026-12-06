@@ -1,24 +1,25 @@
 .logo {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   color: var(--ink);
 }
-.dark,
-.light {
-  object-fit: contain;
+.logo:hover {
+  color: var(--ink);
 }
-.dark {
-  display: var(--show-dark);
-}
-.light {
-  display: var(--show-light);
+.mark {
+  flex: none;
+  background: url("/credeth-logo-white.png") center / contain no-repeat;
+  filter: drop-shadow(0 0 10px rgb(255 106 31 / 0.45));
 }
 .word {
   font-family: var(--font-sans);
-  font-weight: 600;
-  letter-spacing: -0.04em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
 }
 .word span {
-  color: var(--accent);
+  background: var(--grad-ember);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }

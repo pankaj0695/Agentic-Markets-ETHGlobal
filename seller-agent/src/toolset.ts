@@ -1,14 +1,14 @@
 /**
- * The tool set the model sees: the seller's and the research worker's CashETH tools, generated from each session's
+ * The tool set the model sees: the seller's and the research worker's CredETH tools, generated from each session's
  * `tools/list`, plus three local tools (the free `http_get` and the two requests to the buyer). The model-facing
  * schemas leave out every argument the wrapper owns; the executors forward whatever the guard node approved.
  */
-import { toolDefFor, ToolCallError, type LlmToolClient, type McpToolDefinition } from "@casheth/agents";
+import { toolDefFor, ToolCallError, type LlmToolClient, type McpToolDefinition } from "@credeth/agents";
 import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 
 type Args = Record<string, unknown>;
 
-/** Which session runs each CashETH tool the model may use. Everything else on the server is not offered. */
+/** Which session runs each CredETH tool the model may use. Everything else on the server is not offered. */
 export const MCP_TOOL_SESSIONS = {
   upload_invoice_document: "seller",
   upload_receivable: "seller",

@@ -1,9 +1,9 @@
 {
-  "name": "@casheth/wallet-mcp",
+  "name": "@credeth/wallet-mcp",
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Local stdio MCP server that holds the demo agents' keys for Claude Code: signs the buyer's receivable confirmation and sends allowlisted CashETH calldata.",
+  "description": "Local stdio MCP server that holds the demo agents' keys for Claude Code: signs the buyer's receivable confirmation and sends allowlisted CredETH calldata.",
   "main": "./dist/server.js",
   "types": "./dist/server.d.ts",
   "exports": {
@@ -19,9 +19,9 @@
   },
   "dependencies": {
     "@1inch/aqua-sdk": "0.4.0",
-    "@casheth/agents": "workspace:*",
-    "@casheth/hedera": "workspace:*",
-    "@casheth/shared": "workspace:*",
+    "@credeth/agents": "workspace:*",
+    "@credeth/hedera": "workspace:*",
+    "@credeth/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "viem": "^2.57.16",
     "zod": "^4.6.7"

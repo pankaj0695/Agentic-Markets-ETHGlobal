@@ -2,7 +2,7 @@
 
 Powered by Aqua — © Degensoft Ltd 2025
 
-CashETH builds on two components published by Degensoft Ltd (1inch). This file records how each is used.
+CredETH builds on two components published by Degensoft Ltd (1inch). This file records how each is used.
 
 ## 1. SwapVM, modified router
 
@@ -31,7 +31,7 @@ The router keeps the upstream base contracts (`Simulator`, `SwapVM`, `AquaOpcode
 | Use | Redeployed on Hedera testnet only, with no source changes |
 | Deployed | `0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c` ([0.0.11339989](https://hashscan.io/testnet/contract/0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c), kept across the core redeploy) |
 
-Aqua is not deployed on Hedera by 1inch. This registry is a separate CashETH deployment for the ETHGlobal Mumbai hackathon and is not production use.
+Aqua is not deployed on Hedera by 1inch. This registry is a separate CredETH deployment for the ETHGlobal Mumbai hackathon and is not production use.
 
 ## Attribution
 

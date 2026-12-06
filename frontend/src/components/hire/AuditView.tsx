@@ -199,7 +199,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
   return (
     <HireChrome>
       <h1 className={styles.title}>Public record of a job</h1>
-      <p className={styles.muted}>Anyone can read this page without signing in. It shows how the job was financed and what happened to the money, with every transaction on HashScan. It never shows the brief, the work or any card details.</p>
+      <p className={styles.muted}>How this job was financed and where the money went. It never shows the brief, the work or card details.</p>
 
       {view.kind === "loading" && <p className={styles.muted}>Loading…</p>}
       {view.kind === "notFound" && <p className={styles.notice}>There is no job with this id. Check the link, or ask whoever sent it for the right one.</p>}
@@ -330,7 +330,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
         </section>
       )}
       {job && stackError && <p className={styles.muted}>Could not load the contract list.</p>}
-      <p className={styles.hint}>Hedera testnet and Stripe test mode: no real money moves. The attestors are run by the Cash2ETH team today, so the page shows that several signers agreed, not that they are independent.</p>
+      <p className={styles.hint}>Hedera testnet and Stripe test mode: no real money moves. The attestors are run by the CredETH team today, so the page shows that several signers agreed, not that they are independent.</p>
     </HireChrome>
   );
 }

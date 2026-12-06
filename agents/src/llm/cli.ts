@@ -1,11 +1,11 @@
 /**
- * `pnpm -F @casheth/agents llm -- --role worker --receivable <id> --goal "..."`
+ * `pnpm -F @credeth/agents llm -- --role worker --receivable <id> --goal "..."`
  * Runs one LLM-driven agent against the MCP server as a demo account (`<ACCOUNT>_KEY` / `_UAID` / `_EVM` in `.env.accounts`).
  */
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { EventStore } from "@casheth/engine";
-import { longZeroEvmAddress } from "@casheth/hedera";
+import { EventStore } from "@credeth/engine";
+import { longZeroEvmAddress } from "@credeth/hedera";
 import { parseUnits, type Address, type Hex } from "viem";
 import { mandateHashFor, spendWalletOf } from "../demoAccount.js";
 import { AgentClient } from "../mcpClient.js";
@@ -39,7 +39,7 @@ interface ConnectOptions {
   mcpUrl?: string;
 }
 
-const USAGE = `usage: pnpm -F @casheth/agents llm -- --role worker|seller|lender --goal "<what to achieve>" [options]
+const USAGE = `usage: pnpm -F @credeth/agents llm -- --role worker|seller|lender --goal "<what to achieve>" [options]
   --receivable <id>     receivable (facility) id; pinned on every tool that takes an id
   --account <PREFIX>    demo account to act as (default: WORKER_RESEARCH / SELLER / LENDER_A by role)
   --allow a,b           side-effecting tools the model may use (default: the role's tools, see docs/LLM_AGENTS.md)
@@ -47,7 +47,7 @@ const USAGE = `usage: pnpm -F @casheth/agents llm -- --role worker|seller|lender
   --max-steps <n>       model turns before stopping (default 12)
   --catalog <url>       merchant /catalog URL, repeatable (default http://localhost:3003/catalog)
   --dry-run             fake model, one read-only call: checks the wiring without a model server
-env: CASHETH_LLM_PROVIDER (ollama|anthropic), CASHETH_LLM_MODEL, OLLAMA_BASE_URL, ANTHROPIC_API_KEY, MCP_RESOURCE_URL`;
+env: CREDETH_LLM_PROVIDER (ollama|anthropic), CREDETH_LLM_MODEL, OLLAMA_BASE_URL, ANTHROPIC_API_KEY, MCP_RESOURCE_URL`;
 
 const DEFAULT_ACCOUNT: Record<LlmRole, string> = { worker: "WORKER_RESEARCH", seller: "SELLER", lender: "LENDER_A" };
 /** A read-only tool each role can call on its own, used by `--dry-run`. */

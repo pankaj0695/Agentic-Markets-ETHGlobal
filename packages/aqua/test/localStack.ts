@@ -7,7 +7,7 @@ export const ANVIL_RPC = `http://127.0.0.1:${ANVIL_PORT}`;
 
 export const anvilChain: Chain = defineChain({
   id: 31337,
-  name: "Anvil (CashETH local stack)",
+  name: "Anvil (CredETH local stack)",
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: [ANVIL_RPC] } },
   testnet: true,

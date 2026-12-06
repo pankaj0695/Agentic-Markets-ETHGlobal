@@ -4,7 +4,7 @@
  * best-effort: a failed publish is recorded on the local event as `hcsError` and never fails the tool. Appends are
  * serialised so `seq` / `prevSeq` on HCS match the local store.
  */
-import type { AuditEvent, AuditEventInput, EventStore } from "@casheth/engine";
+import type { AuditEvent, AuditEventInput, EventStore } from "@credeth/engine";
 import { enqueue } from "./queue.js";
 import type { Orchestrator } from "./types.js";
 
@@ -15,13 +15,13 @@ export function jsonSafe<T>(value: T): T {
 
 const queues = new WeakMap<EventStore, Promise<unknown>>();
 
-/** One HCS message holds at most 1024 bytes (`@casheth/hedera` `MAX_AUDIT_MESSAGE_BYTES`). */
+/** One HCS message holds at most 1024 bytes (`@credeth/hedera` `MAX_AUDIT_MESSAGE_BYTES`). */
 export const HCS_MAX_BYTES = 1024;
 /** Derived or caller-context fields dropped from the HCS copy, in this order, only when it would not fit. */
 export const HCS_TRIM_ORDER = ["hashscan", "paymentHashscan", "decisionInputs", "jti", "agentUaid"] as const;
 
 /**
- * Fields that never go to HCS (Cash2ETH officer decisions): the full rationale, proposals, verdicts with reasons and
+ * Fields that never go to HCS (CredETH officer decisions): the full rationale, proposals, verdicts with reasons and
  * signals stay in the local store; HCS carries counts, tx hashes and `rationaleHash` instead.
  */
 export const LOCAL_ONLY_KEYS = ["rationale", "proposals", "verdicts", "signals", "executed"] as const;

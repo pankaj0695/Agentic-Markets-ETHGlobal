@@ -85,7 +85,7 @@ const PAID_APIS = "https://paid.example.run.app/";
 
 /** The `GET /` of `casheth-paid-apis` (a teammate's merchant), trimmed to the fields that matter. */
 const paidApisCatalogue = {
-  name: "CashETH demo paid APIs",
+  name: "CredETH demo paid APIs",
   protocol: "x402 v2",
   network: "hedera:testnet",
   asset: { id: "0.0.429274", symbol: "USDC", decimals: 6 },

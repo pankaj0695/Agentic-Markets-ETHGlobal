@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EventStore } from "@casheth/engine";
+import { EventStore } from "@credeth/engine";
 import type { LlmToolClient } from "./agent.js";
 import { eventStoreSink } from "./audit.js";
 import { main, type CliIo } from "./cli.js";

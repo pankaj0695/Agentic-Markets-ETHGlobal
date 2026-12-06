@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { Logo } from "../Logo";
-import { ThemeToggle } from "../ThemeToggle";
 import styles from "./Docs.module.css";
 
 export function DocsHeader() {
@@ -18,7 +17,6 @@ export function DocsHeader() {
           <a href="#mcp">MCP tools</a>
           <a href="#read-api">Read API</a>
           <a href="#errors">Error codes</a>
-          <ThemeToggle />
           <span className="pill">Hedera testnet · 296</span>
         </nav>
       </div>

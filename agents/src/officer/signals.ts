@@ -3,7 +3,7 @@
  * latest paid price sample) into signals with the numbers behind them. The model sees these; it is not told what
  * to do about them.
  */
-import { usdcString, type OfficerContext, type OfficerMandate } from "@casheth/engine";
+import { usdcString, type OfficerContext, type OfficerMandate } from "@credeth/engine";
 import type { AgentRow, AuditEventLike, PriceSample, Signal } from "./types.js";
 
 const DAY = 86_400;

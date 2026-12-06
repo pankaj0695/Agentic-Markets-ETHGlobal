@@ -1,5 +1,5 @@
 /** Buyer agent: confirms an uploaded receivable with its own EIP-712 signature and repays financed ones. */
-import { receivableDomain, signReceivableConfirmation, type ReceivableConfirmation } from "@casheth/shared";
+import { receivableDomain, signReceivableConfirmation, type ReceivableConfirmation } from "@credeth/shared";
 import { getAddress, type Hex, type LocalAccount } from "viem";
 import { idempotencyKey, type ToolCaller } from "./mcpClient.js";
 import type { UploadResult, WireTypedData } from "./seller.js";

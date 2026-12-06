@@ -1,4 +1,4 @@
-import { hashscan } from "@casheth/shared";
+import { hashscan } from "@credeth/shared";
 import { getAddress, isAddress, isHex, keccak256, toHex, type Address, type Hex } from "viem";
 import { fail } from "./errors.js";
 import type { Caller } from "./types.js";

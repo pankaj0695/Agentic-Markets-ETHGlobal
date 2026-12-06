@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CashEthTakerAbi } from "@casheth/shared";
+import { CashEthTakerAbi } from "@credeth/shared";
 import { encodeAbiParameters, encodeEventTopics, keccak256, type Address, type Hex } from "viem";
 import type { BaseStrategy } from "./trader.js";
 import { createTraderChain, type TraderChainClients } from "./traderChain.js";

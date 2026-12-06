@@ -1,6 +1,6 @@
 /** Wires the bridge to Base Sepolia (treasury, broadcaster, TopUp logs), Hedera (reserve payouts) and the MCP server. */
-import { hieroClient, mirror, transferUsdc } from "@casheth/hedera";
-import type { Env } from "@casheth/shared";
+import { hieroClient, mirror, transferUsdc } from "@credeth/hedera";
+import type { Env } from "@credeth/shared";
 import {
   TOPUP_ABI,
   TOPUP_INSTANT_SELECTOR,
@@ -23,7 +23,7 @@ import {
   txStatusName,
   walletFor,
   type TreasuryStatus,
-} from "@casheth/treasury";
+} from "@credeth/treasury";
 import { getAddress, type Hex } from "viem";
 import type { BridgeConfig } from "./config.js";
 import type { BridgeAppDeps, BuildRequest, SignedMetaTx } from "./server.js";

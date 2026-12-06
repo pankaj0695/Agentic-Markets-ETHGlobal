@@ -1,5 +1,5 @@
 /**
- * The CashETH MCP tool set (BUILD.md section 5.3 plus plan Addendum A). Every tool checks its scope and role from
+ * The CredETH MCP tool set (docs/BUILD.md section 5.3 plus plan Addendum A). Every tool checks its scope and role from
  * the access token; every mutating tool takes an `idempotencyKey` and replays the first successful result for the
  * same (tool, agent, key). Results and errors are JSON text content; errors set `isError` and carry a `code`.
  */
@@ -123,7 +123,7 @@ function register<S extends Shape>(server: McpServer, o: Orchestrator, spec: Too
 }
 
 
-/** Registers every tool on `server` (24 CashETH tools plus the 5 Cash2ETH risk and officer tools). */
+/** Registers every tool on `server` (24 CredETH tools plus the 5 CredETH risk and officer tools). */
 export function registerTools(server: McpServer, o: Orchestrator): void {
   const add = <S extends Shape>(spec: ToolSpec<S>) => register(server, o, spec);
 
@@ -443,7 +443,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
   add({
     name: "place_hold",
     description:
-      "Lender (Cash2ETH): put a spending hold on a facility you funded. While held, every new reserve_spend on it fails with FACILITY_ON_HOLD; worker payments already need a reservation, so spending stops. Needs a position in the facility (HOLD_NOT_ALLOWED otherwise) and evidence (tx hashes, receivable ids, HCS sequence numbers).",
+      "Lender (CredETH): put a spending hold on a facility you funded. While held, every new reserve_spend on it fails with FACILITY_ON_HOLD; worker payments already need a reservation, so spending stops. Needs a position in the facility (HOLD_NOT_ALLOWED otherwise) and evidence (tx hashes, receivable ids, HCS sequence numbers).",
     roles: ["lender"],
     scope: "risk:write",
     mutating: true,
@@ -458,7 +458,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
 
   add({
     name: "release_hold",
-    description: "Lender (Cash2ETH): release a hold you placed; new reserve_spend calls go through again.",
+    description: "Lender (CredETH): release a hold you placed; new reserve_spend calls go through again.",
     roles: ["lender"],
     scope: "risk:write",
     mutating: true,
@@ -469,7 +469,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
   add({
     name: "mark_overdue",
     description:
-      "Lender (Cash2ETH): call CreditFacility.markOverdue for a Financed receivable from its due date + 7 days: it becomes Overdue and the facility freezes. Sent with your own key when the server holds it, else with the coordinator's. NOT_DUE before then.",
+      "Lender (CredETH): call CreditFacility.markOverdue for a Financed receivable from its due date + 7 days: it becomes Overdue and the facility freezes. Sent with your own key when the server holds it, else with the coordinator's. NOT_DUE before then.",
     roles: ["lender"],
     scope: "risk:write",
     mutating: true,
@@ -480,7 +480,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
   add({
     name: "get_officer_context",
     description:
-      "Lender (Cash2ETH credit officer): one situation report: wallet USDC, USDC committed to open credit strategies, idle, lent, capital, open strategies, outstanding principal per facility and per seller, receivables eligible for mark_overdue, holds, actions in the last hour, data spend today, base/credit/blended APR. USDC amounts are 6-decimal unit strings.",
+      "Lender (CredETH credit officer): one situation report: wallet USDC, USDC committed to open credit strategies, idle, lent, capital, open strategies, outstanding principal per facility and per seller, receivables eligible for mark_overdue, holds, actions in the last hour, data spend today, base/credit/blended APR. USDC amounts are 6-decimal unit strings.",
     roles: ["lender"],
     scope: "stats:read",
     mutating: false,
@@ -492,7 +492,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
   add({
     name: "record_officer_decision",
     description:
-      "Lender (Cash2ETH credit officer): record one officer cycle (signals, proposals, policy verdicts, executed transactions, rationale). The full record stays in the server's event store (GET /officer/decisions); HCS gets the counts, action kinds, tx hashes and the rationale's keccak256.",
+      "Lender (CredETH credit officer): record one officer cycle (signals, proposals, policy verdicts, executed transactions, rationale). The full record stays in the server's event store (GET /officer/decisions); HCS gets the counts, action kinds, tx hashes and the rationale's keccak256.",
     roles: ["lender"],
     scope: "risk:write",
     mutating: true,

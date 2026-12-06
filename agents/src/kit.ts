@@ -1,9 +1,9 @@
 /**
  * Per-agent Hedera Agent Kit instance (D-P12). It runs the kit's own `submit_topic_message_tool` (agent-side notes
  * on an HCS topic) and `associate_token_tool` (HTS association) as the agent's account. The kit builds on
- * `@hashgraph/sdk`, so its client is separate from the `@hiero-ledger/sdk` one `@casheth/hedera` uses.
+ * `@hashgraph/sdk`, so its client is separate from the `@hiero-ledger/sdk` one `@credeth/hedera` uses.
  */
-import type { DemoAccount, Env } from "@casheth/shared";
+import type { DemoAccount, Env } from "@credeth/shared";
 import { Client, PrivateKey } from "@hashgraph/sdk";
 import {
   AgentMode,

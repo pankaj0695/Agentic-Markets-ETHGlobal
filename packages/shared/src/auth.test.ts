@@ -45,7 +45,7 @@ describe("scopesForRole", () => {
     expect(scopesForRole(4, 1)).not.toContain("lend:write");
   });
 
-  it("only lenders get risk:write (Cash2ETH holds, mark_overdue, officer decisions)", () => {
+  it("only lenders get risk:write (CredETH holds, mark_overdue, officer decisions)", () => {
     expect(scopesForRole(4, 2)).toContain("risk:write");
     expect([1, 2, 3].some((role) => scopesForRole(role, 2).includes("risk:write"))).toBe(false);
     expect(scopesForRole(4, 1)).not.toContain("risk:write");

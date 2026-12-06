@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentOffer, CardConfig, OperatorConfig } from "./config.js";
 import { CreditDeclined, holdRef, jobCommitment } from "./credit.js";
 import { ReserveLedger } from "./reserve.js";
-import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
+import { RELAY_REQUEST_MAX_MS } from "@credeth/hedera";
 import { COVER_TX_EXPIRY_NO_BROADCAST_END_SEC, COVER_TX_EXPIRY_SEC, JobError, JobService, MIRROR_FRESHNESS_MARGIN_SEC } from "./service.js";
 import { OperatorRegistry, OperatorUnavailable } from "./operators.js";
 import { JobStore } from "./store.js";

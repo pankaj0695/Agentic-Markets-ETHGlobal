@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/seller-agent",
+  "name": "@credeth/seller-agent",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "start": "tsx src/bin.ts"
   },
   "dependencies": {
-    "@casheth/agents": "workspace:*",
-    "@casheth/hedera": "workspace:*",
-    "@casheth/shared": "workspace:*",
+    "@credeth/agents": "workspace:*",
+    "@credeth/hedera": "workspace:*",
+    "@credeth/shared": "workspace:*",
     "@langchain/core": "1.3.4",
     "@langchain/langgraph": "1.7.0",
     "@langchain/ollama": "1.3.0",

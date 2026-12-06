@@ -25,7 +25,7 @@ export type Narrated = {
 
 type Text = { sentence: string; detail: string; tone: Tone };
 
-const MCP_NAME = "CashETH MCP";
+const MCP_NAME = "CredETH MCP";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
 const lower = (v: unknown): string | undefined => str(v)?.toLowerCase();
@@ -147,7 +147,7 @@ function linkDocuments(events: AuditEvent[]): { refs: Map<string, string>; docId
 /** Formatted amount, or undefined when the event has none (or it is not a base-unit decimal string). */
 const money = (e: AuditEvent): string | undefined => {
   const f = formatUsdc(typeof e.amount === "string" ? e.amount : undefined);
-  return f === "—" ? undefined : f;
+  return f === "-" ? undefined : f;
 };
 
 const merchantOf = (e: AuditEvent): string => {
@@ -164,7 +164,7 @@ type Refs = ReadonlyMap<string, string>;
 
 const TEXT: Record<string, (e: AuditEvent, refs?: Refs) => Text> = {
   AgentRegistered: (e) => ({
-    sentence: "joined CashETH",
+    sentence: "joined CredETH",
     detail: `Identity registered on Hedera${typeof e.level === "number" && Number.isFinite(e.level) ? ` · trust level ${e.level}` : ""}`,
     tone: "info",
   }),

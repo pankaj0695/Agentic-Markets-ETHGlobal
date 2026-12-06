@@ -16,8 +16,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evmClients, mirror } from "@casheth/hedera";
-import { hashscan, loadEnv, type Env } from "@casheth/shared";
+import { evmClients, mirror } from "@credeth/hedera";
+import { hashscan, loadEnv, type Env } from "@credeth/shared";
 import {
   getAddress,
   keccak256,

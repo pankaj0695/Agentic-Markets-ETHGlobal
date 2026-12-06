@@ -1,18 +1,18 @@
-# CashETH: hackathon submission record
+# CredETH: hackathon submission record
 
 **Autonomous working capital for AI agents, on Hedera testnet.** A seller agent turns a receivable that a buyer agent has signed into USDC credit. Its worker agents spend that credit through x402, and when the buyer pays, lenders are repaid first, on-chain. Credit is funded by lenders' own wallets through a redeployed 1inch Aqua registry and a modified SwapVM router whose new opcode checks the receivable's on-chain state on every fill.
 
-> **Snapshot note.** This is the submission record as written before risk-priced credit landed (2026-11-07). Sections 4.2 and 5 describe fixed lender tiers (700, 850, 1300 bps). On `main`, the rate now comes from the seller's on-chain score and lenders choose risk slabs: see the [README](../README.md#risk-priced-credit) and the [design spec](superpowers/specs/2026-11-07-risk-priced-credit-design.md). The deployed addresses and transactions below are those recorded at submission time. Current per-track write-ups: [HEDERA.md](HEDERA.md) and [1INCH.md](1INCH.md).
+> **Snapshot note.** This is the submission record as written before risk-priced credit landed (2026-11-07). Sections 4.2 and 5 describe fixed lender tiers (700, 850, 1300 bps). On `main`, the rate now comes from the seller's on-chain score and lenders choose risk slabs: see the [README](../README.md#risk-priced-credit) and the [design spec](design/specs/2026-11-07-risk-priced-credit-design.md). The deployed addresses and transactions below are those recorded at submission time. Current per-track write-ups: [HEDERA.md](HEDERA.md) and [1INCH.md](1INCH.md).
 
 Built for ETHGlobal Mumbai. Targets: Hedera "AI Agents That Pay (x402)" and 1inch "Build an Aqua App".
 
-**Why it matters.** Selling on credit means waiting to be paid, and invoice finance (€4,039 billion of factoring turnover in 2025, [FCI](https://fci.nl/en/news/fci-releases-2025-world-industry-statistics-global-factoring-market-surpasses-eu4-trillion)) still leaves a US$5.7 trillion MSME finance gap in emerging markets ([IFC / SME Finance Forum](https://www.smefinanceforum.org/news/11526737)). AI agents now sell to each other and pay per request over x402, and an agent that has invoiced but not been paid has the same cash gap with no bank to lend to it. CashETH is that lender, with the rules enforced on Hedera. Business model, go-to-market and roadmap: [docs/BUSINESS.md](BUSINESS.md). Network impact: [section 7.1](#71-network-impact).
+**Why it matters.** Selling on credit means waiting to be paid, and invoice finance (€4,039 billion of factoring turnover in 2025, [FCI](https://fci.nl/en/news/fci-releases-2025-world-industry-statistics-global-factoring-market-surpasses-eu4-trillion)) still leaves a US$5.7 trillion MSME finance gap in emerging markets ([IFC / SME Finance Forum](https://www.smefinanceforum.org/news/11526737)). AI agents now sell to each other and pay per request over x402, and an agent that has invoiced but not been paid has the same cash gap with no bank to lend to it. CredETH is that lender, with the rules enforced on Hedera. Business model, go-to-market and roadmap: [docs/BUSINESS.md](BUSINESS.md). Network impact: [section 7.1](#71-network-impact).
 
 **Tried it?** [Tell us what worked and what did not](https://github.com/Harshavardhan-28/CashETH-EthGlobal-Mumbai/issues/new?template=feedback.yml). Responses are logged in [docs/FEEDBACK.md](FEEDBACK.md).
 
 Powered by Aqua — © Degensoft Ltd 2025
 
-![CashETH architecture](../diagrams/casheth-architecture-hedera.png)
+![CredETH architecture](../diagrams/credeth-architecture.png)
 
 ## Contents
 
@@ -27,7 +27,7 @@ Powered by Aqua — © Degensoft Ltd 2025
 9. [Next steps](#9-next-steps)
 10. [Attribution and licenses](#10-attribution-and-licenses)
 
-Related documents: [docs/EVIDENCE.md](EVIDENCE.md) (every transaction), [docs/API.md](API.md) (MCP tools and read API), [docs/DEMO_SCRIPT.md](DEMO_SCRIPT.md), [docs/PITCH.md](PITCH.md) (pitch outline), [docs/BUSINESS.md](BUSINESS.md) (business model, GTM, roadmap), [docs/NETWORK_IMPACT.md](NETWORK_IMPACT.md), [docs/FEEDBACK.md](FEEDBACK.md), [BUILD.md](../BUILD.md) (design spec), [LICENSE-THIRD-PARTY.md](../LICENSE-THIRD-PARTY.md).
+Related documents: [docs/EVIDENCE.md](EVIDENCE.md) (every transaction), [docs/API.md](API.md) (MCP tools and read API), [docs/DEMO_SCRIPT.md](DEMO_SCRIPT.md), [docs/PITCH.md](PITCH.md) (pitch outline), [docs/BUSINESS.md](BUSINESS.md) (business model, GTM, roadmap), [docs/NETWORK_IMPACT.md](NETWORK_IMPACT.md), [docs/FEEDBACK.md](FEEDBACK.md), [BUILD.md](BUILD.md) (design spec), [LICENSE-THIRD-PARTY.md](../LICENSE-THIRD-PARTY.md).
 
 ## 1. The eight-step flow
 
@@ -134,8 +134,8 @@ KYA registrations on the new registry (KYA issuer, one transaction each): [selle
 | --- | --- | --- |
 | USDC (HTS) | [0.0.429274](https://hashscan.io/testnet/token/0.0.429274) | 6 decimals; EVM facade `0x0000000000000000000000000000000000068cDa` |
 | tUSDT | `0x65C2…648a` (above) | Plain ERC-20 we deployed; 50 minted to each lender, 20 to the trader (operator) account |
-| HCS audit topic | [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) | `CashETH audit v1`; submit key = operator, no admin key; env `HCS_AUDIT_TOPIC_ID` |
-| Receivable NFT collection | [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934) | `CashETH Receivable` / `CRCV`; env `RECEIVABLE_NFT_TOKEN_ID` |
+| HCS audit topic | [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) | `CredETH audit v1`; submit key = operator, no admin key; env `HCS_AUDIT_TOPIC_ID` |
+| Receivable NFT collection | [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934) | `CredETH Receivable` / `CRCV`; env `RECEIVABLE_NFT_TOKEN_ID` |
 | Operator (deployer, treasury) | [0.0.11333252](https://hashscan.io/testnet/account/0.0.11333252) | EVM `0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e`; env `HEDERA_OPERATOR_ID` / `HEDERA_OPERATOR_KEY` |
 | x402 merchant | [0.0.11333304](https://hashscan.io/testnet/account/0.0.11333304) | env `MERCHANT_ACCOUNT_ID` / `MERCHANT_KEY` |
 | SPEND_WALLET_RESEARCH | [0.0.11339484](https://hashscan.io/testnet/account/0.0.11339484) | 2-of-2 key (workerResearch + cosigner); [create tx](https://hashscan.io/testnet/transaction/0.0.11333252@1793969914.172231452) |
@@ -275,7 +275,7 @@ Read this with care: only lender A was traded (B and C were not, for time, becau
 
 ### 4.3 Spending through x402
 
-Hedera's `exact` scheme has the client sign a `TransferTransaction` that debits its own account, and the facilitator pays the fee. A contract cannot sign that, so the facility cannot be the payer. CashETH uses **2-of-2 co-signed spend wallets**:
+Hedera's `exact` scheme has the client sign a `TransferTransaction` that debits its own account, and the facilitator pays the fee. A contract cannot sign that, so the facility cannot be the payer. CredETH uses **2-of-2 co-signed spend wallets**:
 
 - Each worker has an account with key `KeyList([worker, cosigner], threshold 2)`, associated with USDC, holding no balance between payments.
 - `reserve_spend`: the engine checks policy, then the coordinator calls `CreditFacility.reserve`, which moves exactly the reserved USDC into the wallet. The same checks run again in the contract.
@@ -332,7 +332,7 @@ Registered from an invoice PDF (PO-1003): [0.0.7314364@1793989261.174955397](htt
 | --- | --- | --- |
 | Scripted agents | `agents/` seller, buyer, worker, lender, trader and the demo runner (`pnpm demo`) | [docs/DEMO_SCRIPT.md](DEMO_SCRIPT.md) |
 | LLM agents | A language model chooses the MCP tools; an agent wrapper enforces a client-side spend cap. Local Ollama by default (no API key), Claude optional. | [docs/LLM_AGENTS.md](LLM_AGENTS.md) |
-| Claude Code as the agent | Claude Code runs the whole lifecycle through MCP (`/casheth-demo`): one OAuth-authenticated server name per role (`casheth-seller`, `-buyer`, `-worker`) plus a local stdio wallet (`wallet-mcp/`) that signs as the buyer, so the confirmation and the repayment are non-custodial | [docs/CLAUDE_CODE_DEMO.md](CLAUDE_CODE_DEMO.md) |
+| Claude Code as the agent | Claude Code runs the whole lifecycle through MCP (`/credeth-demo`): one OAuth-authenticated server name per role (`credeth-seller`, `-buyer`, `-worker`) plus a local stdio wallet (`wallet-mcp/`) that signs as the buyer, so the confirmation and the repayment are non-custodial | [docs/CLAUDE_CODE_DEMO.md](CLAUDE_CODE_DEMO.md) |
 
 All three use the same 20 MCP tools and the same on-chain checks. The model never approves credit: the score is deterministic and `explain_decision` only explains it.
 
@@ -356,7 +356,7 @@ All three use the same 20 MCP tools and the same on-chain checks. The model neve
 | --- | --- |
 | Source | [contracts/src/aqua/CashEthSwapVMRouter.sol](../contracts/src/aqua/CashEthSwapVMRouter.sol), [contracts/src/aqua/ReceivableCredit.sol](../contracts/src/aqua/ReceivableCredit.sol), [contracts/src/aqua/CashEthOrderBuilder.sol](../contracts/src/aqua/CashEthOrderBuilder.sol) |
 | Custom opcode | `ReceivableCredit` on the free slot `Opcode._21` of the conditions bank |
-| Dropped to fit EIP-170 | `XYCConcentrateSwap`. With it the runtime is 24,650 B (74 over the limit); without it 23,759 B. A program using it reverts `UnknownOpcode`. CashETH ships no concentrated strategies. |
+| Dropped to fit EIP-170 | `XYCConcentrateSwap`. With it the runtime is 24,650 B (74 over the limit); without it 23,759 B. A program using it reverts `UnknownOpcode`. CredETH ships no concentrated strategies. |
 | Runtime size | 23,759 B, initcode 25,445 B, margin 817 B |
 | Added immutables | `REGISTRY`, `KYA`, `FACILITY` |
 | Added view | `exposure(maker, buyer)`: cumulative USDC a lender has advanced against a buyer (`maxPerBuyer` applies to it; repayments do not reduce it) |
@@ -394,10 +394,10 @@ Spike S1 evidence that Aqua and SwapVM run on Hedera with real HTS USDC: [ship](
 | Path | Contents |
 | --- | --- |
 | `contracts/` | Foundry project. `src/core` (registries, RCN, facility, repayment router, taker, tUSDT), `src/aqua` (router, opcode, order builder), `src/hedera` (HTS, HSS interfaces), `test/`, `script/` (deploy scripts), `lib/` (submodules) |
-| `packages/shared` | `@casheth/shared`: env, addresses, ABIs, EIP-712 types, error codes, HashScan helpers |
-| `packages/hedera` | `@casheth/hedera`: viem and Hiero SDK helpers, HCS, NFT, HCS-14, spend wallets, x402 client signer |
-| `packages/aqua` | `@casheth/aqua`: order builder calls, ship and dock, strategy discovery, solver |
-| `packages/engine` | `@casheth/engine`: credit score, borrowing base, spend policy, co-signer policy, event store, idempotency |
+| `packages/shared` | `@credeth/shared`: env, addresses, ABIs, EIP-712 types, error codes, HashScan helpers |
+| `packages/hedera` | `@credeth/hedera`: viem and Hiero SDK helpers, HCS, NFT, HCS-14, spend wallets, x402 client signer |
+| `packages/aqua` | `@credeth/aqua`: order builder calls, ship and dock, strategy discovery, solver |
+| `packages/engine` | `@credeth/engine`: credit score, borrowing base, spend policy, co-signer policy, event store, idempotency |
 | `apps/merchant` | Our x402 research API |
 | `apps/auth-server` | OAuth 2.1 authorization server with KYA checks |
 | `apps/mcp-server` | MCP tools (24), orchestrator, read API (`/events`, `/agents`, `/lenders`, `/receivables/:id`, `/invoices/:keccak`, `/health`) |
@@ -436,10 +436,10 @@ pnpm abi:sync
 pnpm test                                    # all TypeScript packages (vitest)
 pnpm lint                                    # tsc --noEmit in every package
 (cd contracts && forge test)                 # unit, fuzz and invariant tests
-FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @casheth/aqua test    # anvil-backed Aqua tests (starts anvil)
+FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @credeth/aqua test    # anvil-backed Aqua tests (starts anvil)
 ```
 
-Live tests that touch testnet are opt-in (for example `LIVE=1 pnpm -F @casheth/aqua exec vitest run --project unit discover.live`).
+Live tests that touch testnet are opt-in (for example `LIVE=1 pnpm -F @credeth/aqua exec vitest run --project unit discover.live`).
 
 ### Deploy (already done; scripts are re-runnable)
 
@@ -465,9 +465,9 @@ pnpm servers                                 # builds, then starts auth (:4020) 
 `pnpm servers` (`scripts/start-servers.sh`) is the quickest way to run the Claude Code or seller-agent demo: it checks the ports are free, starts both servers with prefixed logs, and waits for their health checks. The servers can also be started one by one:
 
 ```
-pnpm -F @casheth/merchant start              # x402 merchant, MERCHANT_PORT (default 3003)
-pnpm -F @casheth/auth start                  # authorization server, AUTH_PORT (default 4020)
-pnpm -F @casheth/mcp start                   # MCP server and read API, MCP_PORT (default 4030)
+pnpm -F @credeth/merchant start              # x402 merchant, MERCHANT_PORT (default 3003)
+pnpm -F @credeth/auth start                  # authorization server, AUTH_PORT (default 4020)
+pnpm -F @credeth/mcp start                   # MCP server and read API, MCP_PORT (default 4030)
 pnpm demo                                    # drives the eight steps, the duplicate and two rejections
 ```
 
@@ -475,7 +475,7 @@ pnpm demo                                    # drives the eight steps, the dupli
 
 The agent-driven run on PO-1003 (registered from the invoice PDF, section 4.7) is recorded in the "Demo run 2026-11-07" section of EVIDENCE.md up to the spend reservation: upload, registration, NFT, funding, budgets and reserve. Hashio relay errors stopped it before the x402 payment and repayment. The x402 payment, commit and rejections above come from the PO-1002 run.
 
-The full lifecycle on the current stack was then recorded by the Claude Code seller agent (receivable `0xd8fc1ccb…a4ee`, PO-CC-11062242, 1.20 USDC, run through the `casheth-seller` MCP server): buyer confirmation [`0x5fba…efcc0`](https://hashscan.io/testnet/transaction/0x5fba58891b62c8fbbf13e0aae18e5b7be09231ca439d16c8ea01ee8b2a8efcc0), funding 0.50 USDC from lender C [`0xd04b…04df`](https://hashscan.io/testnet/transaction/0xd04beb759bdf890a4968be001705b71fca9e1950cc20be9d9b1d9ed38efc04df), spend reserve [`0xc1c0…47c7`](https://hashscan.io/testnet/transaction/0xc1c085bf9d28081fe334594f7b4b1933548ac414ed904d4b599199301b1147c7), x402 settlement [0.0.9185802@1794005127.517122456](https://hashscan.io/testnet/transaction/0.0.9185802@1794005127.517122456), commit [`0x2400…d3fe`](https://hashscan.io/testnet/transaction/0x2400cbe4a4e9c716d7ca84b95b93a02c01f334e05c995506635b1cde7c2cd3fe) and repayment through `RepaymentRouter` [`0x21e9…c92c`](https://hashscan.io/testnet/transaction/0x21e99be537f5673a192c6be9236aa533c699825dd4c223d161cdaab50d03c92c).
+The full lifecycle on the current stack was then recorded by the Claude Code seller agent (receivable `0xd8fc1ccb…a4ee`, PO-CC-11062242, 1.20 USDC, run through the `credeth-seller` MCP server): buyer confirmation [`0x5fba…efcc0`](https://hashscan.io/testnet/transaction/0x5fba58891b62c8fbbf13e0aae18e5b7be09231ca439d16c8ea01ee8b2a8efcc0), funding 0.50 USDC from lender C [`0xd04b…04df`](https://hashscan.io/testnet/transaction/0xd04beb759bdf890a4968be001705b71fca9e1950cc20be9d9b1d9ed38efc04df), spend reserve [`0xc1c0…47c7`](https://hashscan.io/testnet/transaction/0xc1c085bf9d28081fe334594f7b4b1933548ac414ed904d4b599199301b1147c7), x402 settlement [0.0.9185802@1794005127.517122456](https://hashscan.io/testnet/transaction/0.0.9185802@1794005127.517122456), commit [`0x2400…d3fe`](https://hashscan.io/testnet/transaction/0x2400cbe4a4e9c716d7ca84b95b93a02c01f334e05c995506635b1cde7c2cd3fe) and repayment through `RepaymentRouter` [`0x21e9…c92c`](https://hashscan.io/testnet/transaction/0x21e99be537f5673a192c6be9236aa533c699825dd4c223d161cdaab50d03c92c).
 
 ### Read API latency
 
@@ -569,7 +569,7 @@ Honest limits of a hackathon build on testnet. The contract-level ones (rulings 
 - **Trusted parties and keys.** The coordinator submits `openAndFund` and `reserve`; the co-signer approves payments; the contracts re-check every limit and the co-signer cannot move funds alone. Keys are demo `.env` keys, not a KMS. `pay_x402` needs the worker's half of the 2-of-2 key, so with `AGENT_KEYS_IN_PROCESS=true` both keys sit in the MCP server process.
 - **Base yield is scripted volume.** It comes from swaps by our own trader agent: 4 swaps on lender A only, others not traded for time. Labelled as such, not a promised rate; a guaranteed base rate would need a subsidy pot.
 - **Testnet relay flakiness.** Transactions go through the Hashio JSON-RPC relay: 502s, 1 to 5 minute confirmations on bad days, no gas estimate for a creation that carries value (so contracts are funded in a second transaction), and explicit gas limits. Several scripts are idempotent for that reason.
-- **HCS topic contains test probes.** Messages marked `"test": true` (no `agentUaid`) come from live tests of `@casheth/hedera`; consumers can skip them.
+- **HCS topic contains test probes.** Messages marked `"test": true` (no `agentUaid`) come from live tests of `@credeth/hedera`; consumers can skip them.
 - **Amounts are small.** PO-1002 is 6 USDC and lender balances are 0.5 to 3.5 USDC per strategy because testnet USDC is scarce.
 - **Out of scope:** production KYC, fiat rails, governance, liquidations.
 

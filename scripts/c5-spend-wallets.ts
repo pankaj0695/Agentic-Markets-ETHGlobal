@@ -23,8 +23,8 @@ import {
   mirror,
   PrivateKey,
   type DecodedKey,
-} from "@casheth/hedera";
-import { hashscan, loadEnv } from "@casheth/shared";
+} from "@credeth/hedera";
+import { hashscan, loadEnv } from "@credeth/shared";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const ENV_ACCOUNTS_PATH = `${ROOT}.env.accounts`;

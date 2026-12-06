@@ -3,7 +3,7 @@
  * speaks the real ABIs of HoldAttestor, VerdictRegistry, SettlementVault, StakeVaultV2 and an ERC-20 USDC: every
  * call is encoded and decoded as on Hedera, and every write is signed locally by the relayer's key.
  */
-import { HoldAttestorAbi, SettlementVaultAbi, StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi, type Capture, type Hold, type Verdict } from "@casheth/shared";
+import { HoldAttestorAbi, SettlementVaultAbi, StakeVaultAbi, StakeVaultV2Abi, VerdictRegistryAbi, type Capture, type Hold, type Verdict } from "@credeth/shared";
 import { createPublicClient, createWalletClient, encodeAbiParameters, encodeEventTopics, erc20Abi, getAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

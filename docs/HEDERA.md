@@ -1,11 +1,11 @@
-# CashETH on Hedera: AI Agents That Pay (x402)
+# CredETH on Hedera: AI Agents That Pay (x402)
 
-How CashETH uses Hedera, mapped to the requirements of the Hedera track *AI Agents That Pay: x402 on Hedera* at ETHGlobal Mumbai. Every claim links to a Hedera testnet transaction or to the code that makes it.
+How CredETH uses Hedera, mapped to the requirements of the Hedera track *AI Agents That Pay: x402 on Hedera* at ETHGlobal Mumbai. Every claim links to a Hedera testnet transaction or to the code that makes it.
 
 **In one line:** AI agents borrow USDC against a buyer-signed invoice, and their worker agents spend that credit on paid APIs over x402. Payments settle in HTS USDC on Hedera testnet, under budgets that a contract and a co-signer both enforce, and each step is logged to an HCS topic.
 
 <p align="center">
-  <img src="../diagrams/casheth-architecture-hedera.png" alt="CashETH on Hedera: agents, MCP server, contracts, x402 merchants and Hedera services" width="100%">
+  <img src="../diagrams/credeth-architecture.png" alt="CredETH on Hedera: agents, MCP server, contracts, x402 merchants and Hedera services" width="100%">
 </p>
 
 ## Contents
@@ -21,7 +21,7 @@ How CashETH uses Hedera, mapped to the requirements of the Hedera track *AI Agen
 
 ## 1. Qualification requirements
 
-| Requirement | How CashETH meets it | Evidence |
+| Requirement | How CredETH meets it | Evidence |
 |---|---|---|
 | At least one x402-protected endpoint that settles on Hedera through a listed facilitator | **Two merchants.** Our own `apps/merchant` (`GET /research`, 0.25 USDC). A teammate's `casheth-paid-apis`, live on Cloud Run (`/price-feed` $0.50, `/web-scrape` $1.00, `/llm-summary` $2.00). Both use scheme `exact` on network `hedera:testnet`, take USDC `0.0.429274`, and settle through the official facilitator `https://x402.org/facilitator`. | Settled payments [0.0.9185802@1793985365.210563681](https://hashscan.io/testnet/transaction/0.0.9185802@1793985365.210563681) and [0.0.9185802@1794005127.517122456](https://hashscan.io/testnet/transaction/0.0.9185802@1794005127.517122456) (fee payer `0.0.9185802` is the facilitator) |
 | An agent finds the endpoint and completes a paid request end to end, with no human approving | The worker agent reads each merchant's catalogue, picks the cheapest offer for the service, and then runs reserve → pay → commit on its own. The co-signer is a policy engine, not a person. | [x402 settlement](https://hashscan.io/testnet/transaction/0.0.9185802@1793985365.210563681) between [reserve](https://hashscan.io/testnet/transaction/0.0.7314364@1793985356.566369946) and [commit](https://hashscan.io/testnet/transaction/0.0.7314364@1793985376.841020355) |
@@ -63,13 +63,13 @@ A second payment came from the full lifecycle driven by Claude Code as the selle
 
 ## 3. The payment flow
 
-Hedera's `exact` scheme has the client sign a `TransferTransaction` that debits its own account, and the facilitator pays the network fee. A smart contract cannot sign that transaction, so the credit facility cannot pay a merchant directly. CashETH bridges the gap with **2-of-2 co-signed spend wallets**.
+Hedera's `exact` scheme has the client sign a `TransferTransaction` that debits its own account, and the facilitator pays the network fee. A smart contract cannot sign that transaction, so the credit facility cannot pay a merchant directly. CredETH bridges the gap with **2-of-2 co-signed spend wallets**.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant W as Worker agent
-    participant M as CashETH MCP server
+    participant M as CredETH MCP server
     participant F as CreditFacility (Hedera)
     participant X as x402 merchant
     participant Fac as x402.org facilitator
@@ -105,7 +105,7 @@ The credit behind the payment comes from a buyer-signed invoice. The whole lifec
 
 ## 4. Hedera services we use
 
-| Service | What CashETH uses it for | Code |
+| Service | What CredETH uses it for | Code |
 |---|---|---|
 | **Smart contracts (EVM, chain 296)** | Registries, credit facility, repayment router and the modified 1inch SwapVM router, deployed through the Hashio JSON-RPC relay | `contracts/` |
 | **HTS (Token Service)** | USDC `0.0.429274` as the currency of every credit line, x402 payment and repayment. Receivable NFTs (collection [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934)) as a handle for each confirmed receivable. Contracts associate through `IHRC719`. | `packages/hedera/src/tokens.ts`, `nft.ts` |
@@ -144,10 +144,10 @@ cp .env.example .env            # operator, merchant, X402_FACILITATOR_URL=https
 pnpm install && pnpm -r build
 
 pnpm servers                    # OAuth server :4020 and MCP server :4030
-pnpm -F @casheth/merchant start # x402 merchant :3003
+pnpm -F @credeth/merchant start # x402 merchant :3003
 
 # one paid request by the worker agent (reserve -> x402 pay -> commit)
-pnpm -F @casheth/agents buy
+pnpm -F @credeth/agents buy
 
 # or the whole lifecycle, with a HashScan link per step
 pnpm demo

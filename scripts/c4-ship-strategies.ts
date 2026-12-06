@@ -23,8 +23,8 @@
  * and checking their order, virtual balances and exact allowances.
  */
 import { existsSync } from "node:fs";
-import { hashscan } from "@casheth/shared";
-import { hieroClient, transferUsdc } from "@casheth/hedera";
+import { hashscan } from "@credeth/shared";
+import { hieroClient, transferUsdc } from "@credeth/hedera";
 import {
   BASE_FEE_BPS,
   buildBaseYieldOrder,
@@ -38,7 +38,7 @@ import {
   type LenderWallet,
   type RiskSlab,
   type ShippedStrategy,
-} from "@casheth/aqua";
+} from "@credeth/aqua";
 import { erc20Abi, keccak256, type Address, type Hex } from "viem";
 import { LENDER_NAMES, accountEvm, loadDeployment, walletFor, type LenderName } from "./lib/c4.js";
 import { env, pub, readJson, ROOT, txRecord, writeJson, type TxRecord } from "./spikes/lib.js";

@@ -1,5 +1,5 @@
 /**
- * Cash2ETH risk tools for lenders and their Credit Officer agent:
+ * CredETH risk tools for lenders and their Credit Officer agent:
  * - `place_hold` / `release_hold`: a lender with a position in a facility puts a spending hold on it. The hold is
  *   enforced off chain on `reserve_spend` (every worker payment goes through it, and the co-signer refuses payments
  *   without a reservation), so no contract changes.
@@ -9,9 +9,9 @@
  * - `record_officer_decision`: one officer cycle into the audit trail (full text locally, hashes on HCS), plus a
  *   `DataPurchased` event per paid x402 data purchase it reports (counted against the daily data budget).
  */
-import { slabsOf } from "@casheth/aqua";
-import type { Hold } from "@casheth/engine";
-import { CreditFacilityAbi } from "@casheth/shared";
+import { slabsOf } from "@credeth/aqua";
+import type { Hold } from "@credeth/engine";
+import { CreditFacilityAbi } from "@credeth/shared";
 import { encodeFunctionData, getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { record } from "./audit.js";
 import { actor, bytes32, sameAddress, STATE, txLink } from "./common.js";

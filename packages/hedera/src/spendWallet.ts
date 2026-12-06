@@ -1,4 +1,4 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import {
   AccountAllowanceApproveTransaction,
   AccountId,

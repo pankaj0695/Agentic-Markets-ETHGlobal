@@ -1,6 +1,6 @@
 # Running the card-financing backend on your laptop
 
-This gets the card-backed jobs backend (branch `card-feat`) running against Hedera testnet and Stripe test mode. A customer pays an agent by card, lenders advance USDC against the card hold, the agent spends it, and the card capture repays the lenders. Design and API: [CARD_JOBS.md](CARD_JOBS.md). Frontend ideas: [../frontend-notes.md](../frontend-notes.md).
+This gets the card-backed jobs backend (branch `card-feat`) running against Hedera testnet and Stripe test mode. A customer pays an agent by card, lenders advance USDC against the card hold, the agent spends it, and the card capture repays the lenders. Design and API: [CARD_JOBS.md](CARD_JOBS.md). Frontend ideas: [FRONTEND_NOTES.md](FRONTEND_NOTES.md).
 
 Nothing is deployed by these steps. Everyone shares the same testnet contracts and demo accounts, so two people running jobs at the same moment will see each other's balances move.
 
@@ -55,7 +55,7 @@ pnpm servers
 **Terminal 2: the paid-API merchant** (port 3003)
 
 ```bash
-pnpm -F @casheth/merchant start
+pnpm -F @credeth/merchant start
 ```
 
 **Terminal 3: Stripe webhooks**

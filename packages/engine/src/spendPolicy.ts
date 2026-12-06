@@ -1,4 +1,4 @@
-import type { ErrorCode } from "@casheth/shared";
+import type { ErrorCode } from "@credeth/shared";
 
 /** Mirrors the on-chain per-agent budget struct. `dayStart` is unix seconds. */
 export type Budget = {
@@ -26,7 +26,7 @@ export type CheckSpendInput = {
   now: bigint;
   facilityActive: boolean;
   paused: boolean;
-  /** A lender's hold on the facility (Cash2ETH): blocks new reservations. Optional so older callers stay valid. */
+  /** A lender's hold on the facility (CredETH): blocks new reservations. Optional so older callers stay valid. */
   onHold?: boolean;
 };
 

@@ -1,5 +1,5 @@
 /** The officer's optional live ports: the x402 data buyer (WP5) and the governed treasury (WP7), when configured. */
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import type { Ports } from "./cli.js";
 import { buyPriceFeed, DEFAULT_PRICE_FEED_URL } from "./data.js";
 import { accountPrefix, loadMandate } from "./mandate.js";

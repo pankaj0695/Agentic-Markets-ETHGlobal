@@ -1,15 +1,15 @@
 /**
- * `pnpm -F @casheth/seller-agent start [--start-servers] [--model qwen3:8b] [--max-steps 30] [--paid-url <url>]`
+ * `pnpm -F @credeth/seller-agent start [--start-servers] [--model qwen3:8b] [--max-steps 30] [--paid-url <url>]`
  *
  * One demonstration on Hedera testnet: the seller agent (Ollama via LangGraph) hits the paid API's 402, raises
- * credit through the CashETH MCP tools, buys the data through its research worker and has the buyer repay.
+ * credit through the CredETH MCP tools, buys the data through its research worker and has the buyer repay.
  * Keys are read from `.env.accounts` into the MCP clients and the buyer's wallet only; the model never sees them.
  */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AgentClient, createBuyerAgent, loadIdentity, mcpResourceUrl, spendWalletOf, startServers, walletCallSender, type AgentIdentity, type AgentWallet } from "@casheth/agents";
-import { evmClients } from "@casheth/hedera";
-import { loadEnv } from "@casheth/shared";
+import { AgentClient, createBuyerAgent, loadIdentity, mcpResourceUrl, spendWalletOf, startServers, walletCallSender, type AgentIdentity, type AgentWallet } from "@credeth/agents";
+import { evmClients } from "@credeth/hedera";
+import { loadEnv } from "@credeth/shared";
 import { privateKeyToAccount } from "viem/accounts";
 import { configFrom } from "./config.js";
 import { formatUpdate, linksTable } from "./console.js";

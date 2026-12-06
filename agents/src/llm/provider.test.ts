@@ -14,19 +14,23 @@ describe("selectProvider", () => {
     expect(await selectProvider({}, ollamaUp("qwen2.5:7b"))).toEqual({ provider: "ollama", model: "qwen2.5:7b", baseUrl: "http://localhost:11434" });
   });
 
-  it("honours OLLAMA_BASE_URL and CASHETH_LLM_MODEL, and matches a :latest tag", async () => {
-    const choice = await selectProvider({ OLLAMA_BASE_URL: "http://gpu:11434", CASHETH_LLM_MODEL: "llama3.1" }, ollamaUp("llama3.1:latest"));
+  it("honours OLLAMA_BASE_URL and CREDETH_LLM_MODEL, and matches a :latest tag", async () => {
+    const choice = await selectProvider({ OLLAMA_BASE_URL: "http://gpu:11434", CREDETH_LLM_MODEL: "llama3.1" }, ollamaUp("llama3.1:latest"));
     expect(choice).toEqual({ provider: "ollama", model: "llama3.1", baseUrl: "http://gpu:11434" });
   });
 
   it("uses Anthropic when a key is set, without probing Ollama", async () => {
     const choice = await selectProvider({ ANTHROPIC_API_KEY: "k" }, ollamaDown);
     expect(choice).toEqual({ provider: "anthropic", model: "claude-sonnet-5-5" });
-    expect(await selectProvider({ ANTHROPIC_API_KEY: "k", CASHETH_LLM_MODEL: "claude-haiku-5-5" }, ollamaDown)).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(await selectProvider({ ANTHROPIC_API_KEY: "k", CREDETH_LLM_MODEL: "claude-haiku-5-5" }, ollamaDown)).toMatchObject({ model: "claude-haiku-5-5" });
   });
 
-  it("CASHETH_LLM_PROVIDER=ollama wins over a key", async () => {
-    expect(await selectProvider({ ANTHROPIC_API_KEY: "k", CASHETH_LLM_PROVIDER: "ollama" }, ollamaUp("qwen2.5:7b"))).toMatchObject({ provider: "ollama" });
+  it("still reads the pre-rename CASHETH_LLM_* names", async () => {
+    expect(await selectProvider({ ANTHROPIC_API_KEY: "k", CASHETH_LLM_PROVIDER: "anthropic", CASHETH_LLM_MODEL: "claude-haiku-5-5" }, ollamaDown)).toMatchObject({ provider: "anthropic", model: "claude-haiku-5-5" });
+  });
+
+  it("CREDETH_LLM_PROVIDER=ollama wins over a key", async () => {
+    expect(await selectProvider({ ANTHROPIC_API_KEY: "k", CREDETH_LLM_PROVIDER: "ollama" }, ollamaUp("qwen2.5:7b"))).toMatchObject({ provider: "ollama" });
   });
 
   it("refuses with a clear message when Ollama is unreachable and there is no key", async () => {
@@ -40,8 +44,8 @@ describe("selectProvider", () => {
   });
 
   it("refuses an explicit anthropic choice without a key, and an unknown provider", async () => {
-    await expect(selectProvider({ CASHETH_LLM_PROVIDER: "anthropic" }, ollamaUp())).rejects.toThrow(/needs ANTHROPIC_API_KEY/);
-    await expect(selectProvider({ CASHETH_LLM_PROVIDER: "openai" }, ollamaUp())).rejects.toThrow(/must be "ollama" or "anthropic"/);
+    await expect(selectProvider({ CREDETH_LLM_PROVIDER: "anthropic" }, ollamaUp())).rejects.toThrow(/needs ANTHROPIC_API_KEY/);
+    await expect(selectProvider({ CREDETH_LLM_PROVIDER: "openai" }, ollamaUp())).rejects.toThrow(/must be "ollama" or "anthropic"/);
   });
 });
 

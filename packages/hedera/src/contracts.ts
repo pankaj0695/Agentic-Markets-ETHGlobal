@@ -1,4 +1,4 @@
-import { KYARegistryAbi, ReceivableRegistryAbi, type Addresses, type Env } from "@casheth/shared";
+import { KYARegistryAbi, ReceivableRegistryAbi, type Addresses, type Env } from "@credeth/shared";
 import {
   getContract,
   type Address,

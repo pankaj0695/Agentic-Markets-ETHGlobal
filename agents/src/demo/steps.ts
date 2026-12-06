@@ -1,8 +1,8 @@
 /**
- * The demo's lifecycle (BUILD.md section 16), one small step per Hedera transaction. Every step drives an agent
+ * The demo's lifecycle (docs/BUILD.md section 16), one small step per Hedera transaction. Every step drives an agent
  * (which talks to the MCP server) and returns the proof it produced; none of them sends a chain call itself.
  */
-import { computeReceivableId, hashscan } from "@casheth/shared";
+import { computeReceivableId, hashscan } from "@credeth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { idempotencyKey as stableKey, ToolCallError } from "../mcpClient.js";
 import type { ShipOutcome } from "../lender.js";

@@ -1,12 +1,12 @@
 /**
- * `pnpm -F @casheth/agents buy -- --service price-feed --receivable <id> --catalog <url>`
+ * `pnpm -F @credeth/agents buy -- --service price-feed --receivable <id> --catalog <url>`
  * The research worker buys one service through reserve -> pay_x402 -> commit and prints the settlement and the data.
  * With `--rogue` it reserves for the service's trusted payee but pays the merchant's `/premium-data`, whose 402 names
  * another payee: the co-signer must refuse, and the run succeeds only if it does.
  */
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
-import { hashscan } from "@casheth/shared";
+import { hashscan } from "@credeth/shared";
 import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { mandateHashFor, spendWalletOf } from "./demoAccount.js";
 import { AgentClient, type ToolCaller } from "./mcpClient.js";
@@ -23,7 +23,7 @@ export interface BuyCliDeps {
   connect?: (options: { agentKey: Hex; uaid: string; role: "worker"; mandateHash: Hex; mcpUrl?: string }) => ToolCaller & { close?(): Promise<void> };
 }
 
-const USAGE = `usage: pnpm -F @casheth/agents buy -- --service <name> --receivable <id> [options]
+const USAGE = `usage: pnpm -F @credeth/agents buy -- --service <name> --receivable <id> [options]
   --service <name>      catalogue service to buy, e.g. price-feed
   --receivable <id>     receivable (facility) id whose budget pays
   --catalog <url>       merchant catalogue URL, repeatable (default http://localhost:3003/catalog;

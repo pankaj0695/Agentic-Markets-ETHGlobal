@@ -30,9 +30,9 @@ import {
   payX402,
   transferUsdc,
   type ClientHederaSigner,
-} from "@casheth/hedera";
-import { startMerchant } from "@casheth/merchant";
-import { hashscan } from "@casheth/shared";
+} from "@credeth/hedera";
+import { startMerchant } from "@credeth/merchant";
+import { hashscan } from "@credeth/shared";
 import { env, mirrorGet, readJson, ROOT, writeJson } from "./lib.js";
 
 const STATE_FILE = `${ROOT}deployments/testnet/spike-s3.json`;

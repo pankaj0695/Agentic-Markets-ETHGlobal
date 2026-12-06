@@ -121,7 +121,7 @@ function AgentDetail({ row, items, lenders, range, onRange, nowMs, go }: ViewPro
         {s.role === "lender" ? (
           <Tile label="Lender return" value={`${s.lenderReturnPct.toFixed(1)}%`} />
         ) : (
-          <Tile label="Avg days to repay" value={s.avgDaysToRepay ? `${s.avgDaysToRepay} d` : "—"} />
+          <Tile label="Avg days to repay" value={s.avgDaysToRepay ? `${s.avgDaysToRepay} d` : "-"} />
         )}
       </section>
       {merchants.length > 0 && (

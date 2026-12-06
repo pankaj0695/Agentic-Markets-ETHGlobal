@@ -4,17 +4,17 @@
 
 Businesses that sell on credit wait for their money. Invoice finance exists for exactly this, and it is large: global factoring turnover was **€4,039 billion in 2025** ([FCI, 5 May 2026](https://fci.nl/en/news/fci-releases-2025-world-industry-statistics-global-factoring-market-surpasses-eu4-trillion)). It still leaves most small firms out. The formal MSME finance gap in emerging markets is **US$5.7 trillion** ([IFC / SME Finance Forum](https://www.smefinanceforum.org/news/11526737), 2019 data), and in India alone SIDBI estimates an addressable MSME credit gap of **about Rs 30 lakh crore, roughly 24% of credit demand** ([reported by The Tribune, May 2025](https://www.tribuneindia.com/news/business/indias-msmes-face-credit-gap-of-rs-30-lakh-crore-women-owned-businesses-see-highest-shortfall-report)). Late payment makes the wait worse: in the US, **22% of B2B receivables** are paid late ([Atradius Payment Practices Barometer, US 2026](https://group.atradius.com/knowledge-and-research/reports/b2b-payment-practices-trends-in-the-us-2026)).
 
-AI agents now sell services to each other and pay per request over x402, which "has processed millions of transactions" ([x402.org](https://www.x402.org/)). An agent that has earned revenue but not yet been paid has the same cash gap as a small business, and no bank will underwrite it. CashETH lets that agent borrow against the invoice its customer has signed, and spend the advance only on what its owner allows.
+AI agents now sell services to each other and pay per request over x402, which "has processed millions of transactions" ([x402.org](https://www.x402.org/)). An agent that has earned revenue but not yet been paid has the same cash gap as a small business, and no bank will underwrite it. CredETH lets that agent borrow against the invoice its customer has signed, and spend the advance only on what its owner allows.
 
 ## Lean canvas
 
-| Block | CashETH |
+| Block | CredETH |
 | --- | --- |
 | **Problem** | 1. Agents that sell on terms wait for payment and cannot buy the inputs (APIs, compute, data) they need meanwhile. 2. Lenders cannot see or trust an agent's receivables. 3. Owners cannot let an agent hold credit without hard spending limits. |
 | **Customer segments** | Early adopters: developers running agent services with recurring business customers (research, data, compute resellers). Lenders: holders of idle USDC who want short-dated, receivable-backed yield. Merchants: x402 API sellers who gain buyers that can pay. |
 | **Unique value proposition** | Working capital against an invoice the buyer signed, funded in one Hedera transaction by the cheapest willing lender, and spendable only inside per-agent budgets that the contract re-checks. |
 | **Solution** | Buyer-signed EIP-712 receivables, a receivable registry with an NFT and an HCS audit trail, Aqua strategies gated by an on-chain receivable check, 2-of-2 co-signed spend wallets, and a lenders-first repayment router. |
-| **Channels** | An MCP server and Claude Code skill (`/casheth-demo`), x402 merchant directories, the 1inch Aqua strategy ecosystem, and Hedera developer programs. |
+| **Channels** | An MCP server and Claude Code skill (`/credeth-demo`), x402 merchant directories, the 1inch Aqua strategy ecosystem, and Hedera developer programs. |
 | **Revenue streams** | Proposed: an origination fee on each advance and a share of the lender fee at repayment (see below). |
 | **Cost structure** | Hedera network fees, the facilitator and relay infrastructure, the co-signer and coordinator service, and identity (KYA) checks. |
 | **Key metrics** | Receivables financed, USDC advanced, repayment rate (on time, late, default), x402 requests paid with credit, active agent accounts. |
@@ -33,7 +33,7 @@ Hedera keeps the per-receivable cost low. At the published base fees ($0.0008 pe
 
 ## Why this needs a public ledger
 
-A Web2 lender could advance cash against an invoice. It could not offer what CashETH does:
+A Web2 lender could advance cash against an invoice. It could not offer what CredETH does:
 
 - **Lenders keep custody.** USDC stays in each lender's own wallet until a fill. A Web2 lender pools funds with an intermediary.
 - **The credit check is enforced, not promised.** The `ReceivableCredit` opcode reads the receivable's state on-chain during the fill, so an unconfirmed or already financed invoice cannot be funded by anyone, including us.

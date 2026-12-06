@@ -3,7 +3,7 @@
  * Every error names the variable and the rule, never the value: keys and tokens are never echoed.
  */
 import { readFileSync, statSync } from "node:fs";
-import { ADDRESSES_PATH } from "@casheth/shared";
+import { ADDRESSES_PATH } from "@credeth/shared";
 import { getAddress, type Address, type Hex } from "viem";
 import { DEFAULT_JUDGE_MODEL } from "../judge.js";
 import { CARD_STACK_PATH } from "./stack.js";

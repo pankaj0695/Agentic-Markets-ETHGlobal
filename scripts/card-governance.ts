@@ -31,8 +31,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mirrorContractLogs } from "@casheth/aqua";
-import { evmClients } from "@casheth/hedera";
+import { mirrorContractLogs } from "@credeth/aqua";
+import { evmClients } from "@credeth/hedera";
 import {
   CARD_STACK_ABIS,
   CouncilAbi,
@@ -49,7 +49,7 @@ import {
   signProposal,
   type Env,
   type Proposal,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import { decodeEventLog, encodeEventTopics, getAddress, isAddress, keccak256, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 

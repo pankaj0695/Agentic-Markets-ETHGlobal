@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Starts the CashETH auth server (:4020) and MCP server (:4030) for the Claude Code demo, in one terminal.
+# Starts the CredETH auth server (:4020) and MCP server (:4030) for the Claude Code demo, in one terminal.
 # Builds first, refuses to start if either port is taken, prints each server's output with a prefix, waits until
 # the MCP server has warmed its lender and stats caches, and stops both servers on Ctrl+C or if either exits.
 #
 #   pnpm servers                       # defaults below
-#   CASHETH_LLM_PROVIDER=ollama CASHETH_LLM_MODEL=qwen3:8b pnpm servers
+#   CREDETH_LLM_PROVIDER=ollama CREDETH_LLM_MODEL=qwen3:8b pnpm servers
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -47,18 +47,18 @@ wait_for() {
   done
 }
 
-run auth 36 env AUTH_DEMO_GRANT=true pnpm -F @casheth/auth start
+run auth 36 env AUTH_DEMO_GRANT=true pnpm -F @credeth/auth start
 wait_for http://127.0.0.1:4020/health "auth server"
 
 run mcp 35 env \
   AGENT_KEYS_IN_PROCESS=true \
-  CASHETH_LLM_PROVIDER="${CASHETH_LLM_PROVIDER:-heuristic}" \
+  CREDETH_LLM_PROVIDER="${CREDETH_LLM_PROVIDER:-heuristic}" \
   MERCHANT_ORIGINS="${MERCHANT_ORIGINS:-$PAID_API_PAYEE=$PAID_API_ORIGIN}" \
-  pnpm -F @casheth/mcp start
+  pnpm -F @credeth/mcp start
 wait_for http://127.0.0.1:4030/health "MCP server"
 
 echo
-echo "Both servers are up. Wait for '[mcp] read API ready' before running /casheth-demo; Ctrl+C stops both."
+echo "Both servers are up. Wait for '[mcp] read API ready' before running /credeth-demo; Ctrl+C stops both."
 # Exit (and stop the other) as soon as either server dies.
 while kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do sleep 2; done
 echo "a server exited; stopping the other." >&2

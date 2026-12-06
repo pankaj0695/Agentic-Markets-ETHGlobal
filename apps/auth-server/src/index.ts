@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { listenHost, loadEnv } from "@casheth/shared";
+import { listenHost, loadEnv } from "@credeth/shared";
 import { isAddress } from "viem";
 import { loadOrCreateSigningKey } from "./keys.js";
 import { createViemKyaReader } from "./kya.js";

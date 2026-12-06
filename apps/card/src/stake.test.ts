@@ -3,8 +3,8 @@
  * every read and write is ABI-encoded and decoded exactly as on Hedera. Writes are signed locally by a private-key
  * account, as in production (`eth_sendRawTransaction`), and the node records what was sent and by whom.
  */
-import type { MirrorGet, MirrorLog } from "@casheth/aqua";
-import { StakeVaultAbi } from "@casheth/shared";
+import type { MirrorGet, MirrorLog } from "@credeth/aqua";
+import { StakeVaultAbi } from "@credeth/shared";
 import {
   createPublicClient,
   createWalletClient,

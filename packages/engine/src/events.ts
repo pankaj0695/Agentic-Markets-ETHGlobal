@@ -23,16 +23,16 @@ export type AuditType =
   | "LlmToolCall"
   | "LlmRunFinished"
   | "InvoiceDocumentStored"
-  /** Cash2ETH: a lender's spending hold on a facility it funded, and its release. */
+  /** CredETH: a lender's spending hold on a facility it funded, and its release. */
   | "HoldPlaced"
   | "HoldReleased"
-  /** Cash2ETH: `CreditFacility.markOverdue` sent through the MCP server. */
+  /** CredETH: `CreditFacility.markOverdue` sent through the MCP server. */
   | "MarkedOverdue"
-  /** Cash2ETH: one credit officer cycle (HCS carries counts, tx hashes and the rationale hash, never the text). */
+  /** CredETH: one credit officer cycle (HCS carries counts, tx hashes and the rationale hash, never the text). */
   | "OfficerDecision"
-  /** Cash2ETH: the officer bought paid data over x402. */
+  /** CredETH: the officer bought paid data over x402. */
   | "DataPurchased"
-  /** Cash2ETH treasury (Bloxchain on Base Sepolia) and its bridge to Hedera. */
+  /** CredETH treasury (Bloxchain on Base Sepolia) and its bridge to Hedera. */
   | "TreasuryTopUpRequested"
   | "TreasuryTopUpApproved"
   | "TreasuryTopUpCancelled"

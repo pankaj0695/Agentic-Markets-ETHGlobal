@@ -1,5 +1,5 @@
 /**
- * Cash2ETH bridge HTTP API (port 4040):
+ * CredETH bridge HTTP API (port 4040):
  *
  * - `POST /meta/submit` `{ metaTx }`: submits a signed meta-transaction as the treasury's broadcaster. Accepted only for
  *   this account and only for: an instant top-up (TopUp.topUpInstant) or the USDC allowance to TopUp

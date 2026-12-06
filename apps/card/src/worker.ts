@@ -12,7 +12,7 @@
  * next purchase: released (refused until it expires, 600 s + 180 s after a co-signature) or, when it was paid,
  * committed by replaying the buy.
  */
-import { PurchaseError, ToolCallError, type Log, type PurchaseOutcome, type PurchaseRequest, type SellerAgent, type WorkerAgent } from "@casheth/agents";
+import { PurchaseError, ToolCallError, type Log, type PurchaseOutcome, type PurchaseRequest, type SellerAgent, type WorkerAgent } from "@credeth/agents";
 import type { Address, Hex } from "viem";
 import type { WorkerPort } from "./service.js";
 import type { Job } from "./store.js";

@@ -1,6 +1,6 @@
 /**
  * Live smoke test against the deployed treasury on Base Sepolia (reads only, no key). Runs only with TREASURY_LIVE=1:
- *   TREASURY_LIVE=1 pnpm -F @casheth/treasury test
+ *   TREASURY_LIVE=1 pnpm -F @credeth/treasury test
  */
 import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";

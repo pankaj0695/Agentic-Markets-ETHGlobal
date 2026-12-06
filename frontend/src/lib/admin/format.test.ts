@@ -13,11 +13,11 @@ describe("formatUsdc", () => {
     expect(formatUsdc("999999")).toBe("$0.99");
   });
   it("returns a dash for garbage", () => {
-    expect(formatUsdc("abc")).toBe("—");
-    expect(formatUsdc("")).toBe("—");
-    expect(formatUsdc("-5")).toBe("—");
-    expect(formatUsdc("1.5")).toBe("—");
-    expect(formatUsdc(undefined)).toBe("—");
+    expect(formatUsdc("abc")).toBe("-");
+    expect(formatUsdc("")).toBe("-");
+    expect(formatUsdc("-5")).toBe("-");
+    expect(formatUsdc("1.5")).toBe("-");
+    expect(formatUsdc(undefined)).toBe("-");
   });
 });
 
@@ -41,7 +41,7 @@ describe("relativeTime", () => {
   });
   it("treats future and invalid times safely", () => {
     expect(relativeTime("2026-11-07T12:00:30Z", now)).toBe("just now");
-    expect(relativeTime("not a date", now)).toBe("—");
+    expect(relativeTime("not a date", now)).toBe("-");
   });
 });
 
@@ -72,7 +72,7 @@ describe("credit score (engine scale, not a percentage)", () => {
     expect(formatScore(623)).toBe("623 / 750");
     expect(formatScore(600.4)).toBe("600 / 750");
     expect(formatScore(-40)).toBe("-40 / 750");
-    expect(formatScore(Number.NaN)).toBe("—");
+    expect(formatScore(Number.NaN)).toBe("-");
   });
 
   it("uses the engine's advance bands", () => {

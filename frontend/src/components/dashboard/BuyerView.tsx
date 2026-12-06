@@ -26,7 +26,7 @@ function Kpis({ s, wallet, payments, nowMs }: { s: BuyerSummary; wallet: Wallet;
       <Stat label="Total due" value={usd(s.due)} sub={`${s.dueCount} invoice${s.dueCount === 1 ? "" : "s"} to pay${s.overdue ? ` · ${s.overdue} late` : ""}`} tone={s.overdue ? "err" : "accent"} icon={<Icons.coins />} />
       <Stat
         label="Next payment"
-        value={next ? usd(outstanding(next)) : "—"}
+        value={next ? usd(outstanding(next)) : "-"}
         sub={next && days !== undefined ? (days < 0 ? `${-days} days late · ${next.ref ?? "invoice"}` : `Due in ${days} day${days === 1 ? "" : "s"} · ${next.ref ?? "invoice"}`) : "Nothing scheduled"}
         tone={days !== undefined && days < 0 ? "err" : days !== undefined && days <= 7 ? "warn" : "muted"}
         icon={<Icons.clock />}
@@ -34,7 +34,7 @@ function Kpis({ s, wallet, payments, nowMs }: { s: BuyerSummary; wallet: Wallet;
       <Stat label="Paid so far" value={usd(s.paid)} sub={`${payments} repayment${payments === 1 ? "" : "s"} on-chain`} icon={<Icons.check />} />
       <Stat
         label="Wallet covers dues"
-        value={short === undefined ? "—" : Number(short) > 0 ? "No" : "Yes"}
+        value={short === undefined ? "-" : Number(short) > 0 ? "No" : "Yes"}
         sub={short === undefined ? "Wallet balance unavailable" : Number(short) > 0 ? `Short by ${usd(short)}` : `${usd(subU(wallet.usdc, s.due))} to spare`}
         tone={short === undefined ? "muted" : Number(short) > 0 ? "err" : "accent"}
         icon={<Icons.wallet />}
@@ -114,7 +114,7 @@ function PaymentTable({ payments, byId, nowMs }: { payments: AuditEvent[]; byId:
                 <td className={a.when} title={new Date(p.ts).toLocaleString()}>
                   {relativeTime(p.ts, nowMs)}
                 </td>
-                <td>{inv ? <InvoiceName invoice={inv} /> : "—"}</td>
+                <td>{inv ? <InvoiceName invoice={inv} /> : "-"}</td>
                 <td className={`${d.num} ${a.mono}`}>{usd(p.amount)}</td>
                 <td className={`${d.num} ${a.mono}`}>{usd(typeof p.toLenders === "string" ? p.toLenders : undefined)}</td>
                 <td className={`${d.num} ${a.mono}`}>{usd(typeof p.toSeller === "string" ? p.toSeller : undefined)}</td>
@@ -138,7 +138,7 @@ function Record({ me }: { me: RoleViewProps["me"] }) {
         { label: "On-time payments", value: formatOnTime(me) },
         { label: "Invoices paid", value: String(me.receivablesRepaid) },
         { label: "Defaults", value: String(me.receivablesDefaulted) },
-        { label: "Average days to pay", value: me.avgDaysToRepay ? `${me.avgDaysToRepay} d` : "—" },
+        { label: "Average days to pay", value: me.avgDaysToRepay ? `${me.avgDaysToRepay} d` : "-" },
         { label: "Credit score", value: formatScore(me.score), hint: scoreBand(me.score).label },
         { label: "KYA level", value: `Level ${me.level}` },
       ]}

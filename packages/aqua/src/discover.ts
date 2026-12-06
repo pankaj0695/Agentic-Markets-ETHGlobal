@@ -4,7 +4,7 @@
  */
 import { limitConcurrency, RELAY_CONCURRENCY, retryBehindHead, retryEmptyResult } from "./relayRead.js";
 import { DockedEvent, ShippedEvent } from "@1inch/aqua-sdk";
-import { AquaRouterAbi } from "@casheth/shared";
+import { AquaRouterAbi } from "@credeth/shared";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -241,7 +241,7 @@ function openFromLogs(logs: Log[], app: Address): Shipped[] {
 
 /**
  * swap-vm `MakerTraitsLib` bits that hand control to code outside the order: the four transfer hooks, their
- * explicit hook targets, and Permit2 transfers. CashETH lender orders never set them, and a hook can pass the
+ * explicit hook targets, and Permit2 transfers. CredETH lender orders never set them, and a hook can pass the
  * solver's eth_call dry run yet revert every real `openAndFund` (or take a fee on the way).
  */
 const HOOK_OR_PERMIT2_FLAGS = [252n, 251n, 250n, 249n, 248n, 247n, 246n, 245n, 244n].reduce((mask, bit) => mask | (1n << bit), 0n);
@@ -292,8 +292,8 @@ export const DISCOVERY_SKIP = {
   MAKER_MISMATCH: "MAKER_MISMATCH",
   /** The maker traits set a transfer hook or Permit2 (see `hasUnsupportedFlags`). */
   UNSUPPORTED_ORDER_FLAGS: "UNSUPPORTED_ORDER_FLAGS",
-  /** Neither a CashETH credit order over (USDC, RCN) nor a base-yield order over (USDC, tUSDT). */
-  NOT_CASHETH_ORDER: "NOT_CASHETH_ORDER",
+  /** Neither a CredETH credit order over (USDC, RCN) nor a base-yield order over (USDC, tUSDT). */
+  NOT_CREDETH_ORDER: "NOT_CREDETH_ORDER",
   /** `aqua.safeBalances` reverted (e.g. shipped without both tokens); suffixed with `:<error name>`. */
   BALANCES_REVERTED: "BALANCES_REVERTED",
 } as const;
@@ -346,7 +346,7 @@ async function inspect(
   if (order.maker !== s.maker) return skip(DISCOVERY_SKIP.MAKER_MISMATCH);
   if (hasUnsupportedFlags(order.traits)) return skip(DISCOVERY_SKIP.UNSUPPORTED_ORDER_FLAGS);
   const kind = cache ? await cache.kindOf(s.strategyHash, () => classify(client, addrs, order)) : await classify(client, addrs, order);
-  if (!kind) return skip(DISCOVERY_SKIP.NOT_CASHETH_ORDER);
+  if (!kind) return skip(DISCOVERY_SKIP.NOT_CREDETH_ORDER);
   const [balances, realUsdc, allowance] = await Promise.all([
     retryEmptyResult(() =>
       client.readContract({ address: addrs.aqua, abi: AquaRouterAbi, functionName: "safeBalances", args: [s.maker, app, s.strategyHash, kind.tokens[0], kind.tokens[1]] }),
@@ -379,7 +379,7 @@ export async function openStrategyHashes(
 }
 
 /**
- * Open CashETH strategies on `addrs.swapRouter`: credit strategies, then base-yield strategies, each in shipping
+ * Open CredETH strategies on `addrs.swapRouter`: credit strategies, then base-yield strategies, each in shipping
  * order. Untrusted or foreign `Shipped` data is
  * skipped; use `discoverStrategies` to also see what was skipped and why.
  * @param opts.fromBlock First block to scan (default 0; pass the deployment block on long chains).

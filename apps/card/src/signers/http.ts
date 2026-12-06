@@ -4,7 +4,7 @@
  * A refusal is `422 { error, message }` and nothing is signed. Bodies, tokens and keys are never logged.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { cardTypedDataToJson, type CardTypedData, type CardTypedDataJson } from "@casheth/shared";
+import { cardTypedDataToJson, type CardTypedData, type CardTypedDataJson } from "@credeth/shared";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { Address, Hex, LocalAccount } from "viem";
 import { z } from "zod";

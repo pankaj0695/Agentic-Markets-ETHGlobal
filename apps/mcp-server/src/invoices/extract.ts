@@ -4,7 +4,7 @@
  * heuristic fills any field the model left out. The result is only a claim to check: the seller's submitted terms
  * are compared with it by `verifyInvoiceFields`, and the on-chain commitment is the hash of the file, not of this.
  */
-import type { InvoiceFields } from "@casheth/engine";
+import type { InvoiceFields } from "@credeth/engine";
 import { PDFParse } from "pdf-parse";
 import { parseUnits } from "viem";
 import { z } from "zod";
@@ -143,7 +143,7 @@ export async function ollamaAnswers(baseUrl: string, fetchImpl: typeof fetch = f
 }
 
 /**
- * `CASHETH_LLM_PROVIDER=ollama` turns the model on, any other value turns it off, and when it is unset the model is
+ * `CREDETH_LLM_PROVIDER=ollama` turns the model on, any other value turns it off, and when it is unset the model is
  * used only if Ollama answers at `baseUrl`.
  */
 export async function resolveLlm(p: { provider?: string; baseUrl: string; model: string; fetch?: typeof fetch }): Promise<LlmConfig | undefined> {

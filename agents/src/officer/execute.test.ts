@@ -1,4 +1,4 @@
-import type { OfficerAction, Verdict } from "@casheth/engine";
+import type { OfficerAction, Verdict } from "@credeth/engine";
 import { keccak256, toHex, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { actionKey, executeAction, topUpRef, type DataPort, type TreasuryPort } from "./execute.js";

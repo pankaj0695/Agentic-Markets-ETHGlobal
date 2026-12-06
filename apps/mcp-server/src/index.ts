@@ -1,5 +1,5 @@
-/** Boots the CashETH MCP server with the live orchestrator (`pnpm -F @casheth/mcp start`). */
-import { listenHost, loadEnv, loadHederaIds } from "@casheth/shared";
+/** Boots the CredETH MCP server with the live orchestrator (`pnpm -F @credeth/mcp start`). */
+import { listenHost, loadEnv, loadHederaIds } from "@credeth/shared";
 import type { OAuthMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { createVerifier } from "./auth.js";
 import { loadConfig } from "./config.js";

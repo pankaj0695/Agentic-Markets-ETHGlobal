@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "casheth-seller": {
+    "credeth-seller": {
       "type": "http",
       "url": "http://localhost:4030/mcp",
       "oauth": {

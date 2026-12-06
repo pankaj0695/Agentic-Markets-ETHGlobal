@@ -7,7 +7,7 @@ import { StakeVault } from "../src/core/StakeVault.sol";
 import { RepaymentRouter } from "../src/core/RepaymentRouter.sol";
 import { IHRC719 } from "../src/hedera/IHRC719.sol";
 
-/// @notice Cash2ETH: deploys `StakeVault` (on-chain operator stake, reserve and loss cover for card-backed jobs)
+/// @notice CredETH: deploys `StakeVault` (on-chain operator stake, reserve and loss cover for card-backed jobs)
 ///         on top of the live stack in `deployments/testnet/addresses.json`, sets its controller when the
 ///         broadcaster is the owner, and writes `deployments/testnet/stake-vault.json`. It changes nothing in the
 ///         existing contracts and does not write `addresses.json`.

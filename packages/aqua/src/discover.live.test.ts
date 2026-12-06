@@ -2,11 +2,11 @@
  * Discovery against the strategies shipped to Hedera testnet by scripts/c4-ship-strategies.ts.
  * Runs only with `LIVE=1` (needs `.env` and `deployments/testnet/strategies.json`):
  *
- *   LIVE=1 pnpm -F @casheth/aqua exec vitest run --project unit discover.live
+ *   LIVE=1 pnpm -F @credeth/aqua exec vitest run --project unit discover.live
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { loadAddresses, loadEnv } from "@casheth/shared";
+import { loadAddresses, loadEnv } from "@credeth/shared";
 import { createPublicClient, getAddress, http, type Address, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { listOpenStrategies } from "./discover.js";

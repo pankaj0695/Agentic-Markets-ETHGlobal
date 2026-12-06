@@ -1,4 +1,4 @@
-# CashETH on-chain evidence
+# CredETH on-chain evidence
 
 Every link below is a Hedera testnet (chain 296) HashScan link for activity produced by this repo's code and scripts.
 
@@ -239,7 +239,7 @@ Deployed by `contracts/script/01_DeployCore.s.sol` through the Hashio relay from
 
 ### Buyer-signed confirmation rejected on-chain
 
-The buyer signed the demo `ReceivableConfirmation` with `@casheth/shared` `signReceivableConfirmation`: amount 10000000 (10 USDC), dueDate 1796558499 (now + 30 days), `buyerRef = keccak256("PO-1001")`, `detailsCommitment = keccak256("demo-invoice-1001")`, `payTo = 0x0000000000000000000000000000000000000001` (stand-in: no repayment router is wired, so no payee can match), nonce 0, deadline 1794052899 (now + 1 day). The TypeScript digest `0x32180664405580d25ddfc7cafd2083500605d6056f42ebb8b2622713bb394337` equals the deployed contract's `hashConfirmation`; receivable id `0xdc9091478f8a1d866c1c576f18099bb2c18b780ff161ee7ed283ec10950ff7e3` equals `computeId`.
+The buyer signed the demo `ReceivableConfirmation` with `@credeth/shared` `signReceivableConfirmation`: amount 10000000 (10 USDC), dueDate 1796558499 (now + 30 days), `buyerRef = keccak256("PO-1001")`, `detailsCommitment = keccak256("demo-invoice-1001")`, `payTo = 0x0000000000000000000000000000000000000001` (stand-in: no repayment router is wired, so no payee can match), nonce 0, deadline 1794052899 (now + 1 day). The TypeScript digest `0x32180664405580d25ddfc7cafd2083500605d6056f42ebb8b2622713bb394337` equals the deployed contract's `hashConfirmation`; receivable id `0xdc9091478f8a1d866c1c576f18099bb2c18b780ff161ee7ed283ec10950ff7e3` equals `computeId`.
 
 **Dry run (`eth_call` via viem `simulateContract`)** of the valid signed confirmation reverts `WRONG_PAYEE()`. `register` checks duplicate, signature, then payee, so the signature verified; every later check was read from chain state and passes, so the payee is the only failing check:
 
@@ -263,12 +263,12 @@ The buyer signed the demo `ReceivableConfirmation` with `@casheth/shared` `signR
 
 Produced by `scripts/c2-topic-and-nft.ts` on 2026-11-06. Ids are in `deployments/testnet/hedera.json`.
 
-- HCS audit topic: [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) (memo `CashETH audit v1`, submit key = operator, so only the orchestrator can write)
-- Receivable NFT collection: [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934) (`CashETH Receivable` / `CRCV`, non-fungible, infinite supply, treasury and supply key = operator). No serial is minted yet; the first mint follows the on-chain receivable registration in Task 4.3.
+- HCS audit topic: [0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927) (memo `CredETH audit v1`, submit key = operator, so only the orchestrator can write)
+- Receivable NFT collection: [0.0.11338934](https://hashscan.io/testnet/token/0.0.11338934) (`CredETH Receivable` / `CRCV`, non-fungible, infinite supply, treasury and supply key = operator). No serial is minted yet; the first mint follows the on-chain receivable registration in Task 4.3.
 - Creation transactions: topic [0.0.11333252@1793966819.849217866](https://hashscan.io/testnet/transaction/0.0.11333252@1793966819.849217866) (fee 0.29 HBAR), collection [0.0.11333252@1793966833.582306123](https://hashscan.io/testnet/transaction/0.0.11333252@1793966833.582306123) (fee 14.59 HBAR). Mirror node confirms: topic submit key ECDSA, no admin key; token `NON_FUNGIBLE_UNIQUE`, `INFINITE`, total supply 0, treasury `0.0.11333252`, ECDSA supply key, no admin key.
 - Sequence numbers 11 and later include liveness probes from `packages/hedera/src/hcs.test.ts`; they carry `"test": true` and no `agentUaid`, so consumers can skip them.
 
-Each agent's UAID comes from the standards SDK's HCS-14 AID generator (`createUaid` in `@hashgraphonline/standards-sdk@0.1.192`): SHA-384 over the canonical agent data (registry `casheth`, name, version `1`, protocol `mcp`, nativeId = CAIP-10 Hedera account, no skills), base58-encoded, with `uid`, `registry`, `proto` and `nativeId` routing params. Each profile is published as an `AgentRegistered` audit message; the sequence number links to its transaction.
+Each agent's UAID comes from the standards SDK's HCS-14 AID generator (`createUaid` in `@hashgraphonline/standards-sdk@0.1.192`): SHA-384 over the canonical agent data (registry `credeth`, name, version `1`, protocol `mcp`, nativeId = CAIP-10 Hedera account, no skills), base58-encoded, with `uid`, `registry`, `proto` and `nativeId` routing params. Each profile is published as an `AgentRegistered` audit message; the sequence number links to its transaction.
 
 | Agent | Account | UAID | HCS seq |
 | --- | --- | --- | --- |
@@ -279,9 +279,9 @@ Each agent's UAID comes from the standards SDK's HCS-14 AID generator (`createUa
 | CashETH Lender A | 0.0.11337991 | `uaid:aid:3sRtyrb6rzW2pVT9qAotipLUQr4yT6LLsKRa1KUfEHwEzhqkZHLRfjwCcYMN2sNv36;uid=0.0.11337991;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337991` | [5](https://hashscan.io/testnet/transaction/0.0.11333252@1793966912.572098662) |
 | CashETH Lender B | 0.0.11337992 | `uaid:aid:7Fd7vFnynn8ZZpY9WhFpfWBcybPd4ZqhJyagQ5xPCjXfMoG9r6enAYxCFFRU2JD5hx;uid=0.0.11337992;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337992` | [6](https://hashscan.io/testnet/transaction/0.0.11333252@1793966911.730993138) |
 | CashETH Lender C | 0.0.11337993 | `uaid:aid:5Tts6yLfkJmBqJRWNY2YZuTpRE8B8RFPigaQisxTPs4NR82AXTTLrF9CwqxUwUbW6y;uid=0.0.11337993;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337993` | [7](https://hashscan.io/testnet/transaction/0.0.11333252@1793966918.450289987) |
-| CashETH Coordinator | 0.0.11337994 | `uaid:aid:X7NddMfvkJFiNmyAjjS4rxgLr4SJjdjES1tfqAZZzWRmsHX8SANvuF6kUZKNGuwkx;uid=0.0.11337994;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337994` | [8](https://hashscan.io/testnet/transaction/0.0.11333252@1793966918.777870704) |
-| CashETH Co-signer | 0.0.11337995 | `uaid:aid:8fqd1dSjvy8hm5eV4nQAWbaqRE378grATtuY8vjG4435g7FZGviKunwujd4AjGzuiQ;uid=0.0.11337995;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337995` | [9](https://hashscan.io/testnet/transaction/0.0.11333252@1793966943.450939777) |
-| CashETH KYA Issuer | 0.0.11337996 | `uaid:aid:8KLE1aYD6FURG1HxzCEmyJoVG7PKNQAanxWkKHaRxg5WKLfn6X9qXjsRbR3nUKwoux;uid=0.0.11337996;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337996` | [10](https://hashscan.io/testnet/transaction/0.0.11333252@1793967072.948933279) |
+| CredETH Coordinator | 0.0.11337994 | `uaid:aid:X7NddMfvkJFiNmyAjjS4rxgLr4SJjdjES1tfqAZZzWRmsHX8SANvuF6kUZKNGuwkx;uid=0.0.11337994;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337994` | [8](https://hashscan.io/testnet/transaction/0.0.11333252@1793966918.777870704) |
+| CredETH Co-signer | 0.0.11337995 | `uaid:aid:8fqd1dSjvy8hm5eV4nQAWbaqRE378grATtuY8vjG4435g7FZGviKunwujd4AjGzuiQ;uid=0.0.11337995;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337995` | [9](https://hashscan.io/testnet/transaction/0.0.11333252@1793966943.450939777) |
+| CredETH KYA Issuer | 0.0.11337996 | `uaid:aid:8KLE1aYD6FURG1HxzCEmyJoVG7PKNQAanxWkKHaRxg5WKLfn6X9qXjsRbR3nUKwoux;uid=0.0.11337996;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337996` | [10](https://hashscan.io/testnet/transaction/0.0.11333252@1793967072.948933279) |
 
 ## C5: spend wallets
 
@@ -383,7 +383,7 @@ To show the invariants catch real faults, each of the following deliberate sourc
 
 > This section describes the first deployment (archived in `deployments/testnet/archive-2026-11-06-redeploy.json`); the live stack was redeployed, see [C4 redeploy](#c4-redeploy-hedera-one-schedule-per-transaction). The Aqua registry, order builder and tUSDT below are still in use.
 
-Deployed on 2026-11-06 by `contracts/script/03_DeployAqua.s.sol` through the Hashio relay from the operator (`0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e`), driven by `scripts/c4-deploy-and-wire.ts`. The wiring, the tUSDT mints and the registration were sent from TypeScript (`scripts/c4-deploy-and-wire.ts`, `scripts/c4-register.ts`), and each transaction is recorded below. Addresses are in `deployments/testnet/addresses.json` (`aqua`, `swapRouter`, `orderBuilder`, `tUsdt`, `taker`, plus `deployedBlock` = 42741303, the Aqua creation block, where Aqua log discovery should start). The full run record is in `deployments/testnet/c4.json`. Spike S1's Aqua registry (`deployments/testnet/spike-aqua.json`) is untouched. This is CashETH's own registry.
+Deployed on 2026-11-06 by `contracts/script/03_DeployAqua.s.sol` through the Hashio relay from the operator (`0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e`), driven by `scripts/c4-deploy-and-wire.ts`. The wiring, the tUSDT mints and the registration were sent from TypeScript (`scripts/c4-deploy-and-wire.ts`, `scripts/c4-register.ts`), and each transaction is recorded below. Addresses are in `deployments/testnet/addresses.json` (`aqua`, `swapRouter`, `orderBuilder`, `tUsdt`, `taker`, plus `deployedBlock` = 42741303, the Aqua creation block, where Aqua log discovery should start). The full run record is in `deployments/testnet/c4.json`. Spike S1's Aqua registry (`deployments/testnet/spike-aqua.json`) is untouched. This is CredETH's own registry.
 
 ### Contracts
 
@@ -479,7 +479,7 @@ The mirror node read-back confirms all three:
 - `/tokens/0.0.11338934/nfts/1` carries exactly this metadata and is held by the treasury (the operator 0.0.11333252).
 - The NFT's `seq` is the `ReceivableConfirmed` sequence number.
 
-Seq 29 is a `test: true` `AgentRegistered` message published concurrently by the `@casheth/hedera` live tests. It landed between our mirror read of the latest sequence (28) and our submit, which is why `ReceivableConfirmed` carries prevSeq 28.
+Seq 29 is a `test: true` `AgentRegistered` message published concurrently by the `@credeth/hedera` live tests. It landed between our mirror read of the latest sequence (28) and our submit, which is why `ReceivableConfirmed` carries prevSeq 28.
 
 ### DUPLICATE_RECEIVABLE proven on-chain
 
@@ -518,7 +518,7 @@ Credit strategies use the tier presets (`low` 700 bps, `medium` 850 bps, `high` 
 | C (0xeaAB…2377) | base | 1 USDC + 1 tUSDT | salt 2 | `0x3682b06ac84ac0e8dd9126a00ac396960e204f2f329553d1b778f70da9e691a0` | [0.0.7314364@1793975212.586686405](https://hashscan.io/testnet/transaction/0.0.7314364@1793975212.586686405) |
 | D (0x9a81…5690) | credit | 1 USDC | salt 1 | `0x1781496aa4464ee7b8700c322a1d97c5407e36f74862376580dcbc032e616a6d` | [0.0.7314364@1793975262.753059238](https://hashscan.io/testnet/transaction/0.0.7314364@1793975262.753059238) |
 
-Checked by discovery from the Aqua deployment block (`listOpenStrategies`, also `LIVE=1 pnpm -F @casheth/aqua exec vitest run --project unit discover.live`):
+Checked by discovery from the Aqua deployment block (`listOpenStrategies`, also `LIVE=1 pnpm -F @credeth/aqua exec vitest run --project unit discover.live`):
 
 - The order is credit A (700 bps), D (700 bps), B (850 bps), C (1300 bps), then base A, B, C. A and D tie and keep shipping order.
 - Virtual balances equal the shipped amounts.
@@ -667,7 +667,7 @@ The research worker's 0.6 USDC is `TX_LIMIT_EXCEEDED` (maxPerTx 0.5, Ruling R24)
 The research worker reserved 0.25 USDC again (spend id `0x4f5c3cfc1f2e4ddb0815775ed099d5fa2558d40a20443aa628bda4aabd30d421`, ttl 120 s, expiry 1793987403): [0.0.7314364@1793987350.504397097](https://hashscan.io/testnet/transaction/0.0.7314364@1793987350.504397097). Nothing was paid. After the expiry:
 
 - `pay_x402` is refused with `RESERVATION_EXPIRED` before anything is fetched, recorded as [SpendRejected seq 52](https://hashscan.io/testnet/transaction/0.0.11333252@1793987436.648864215) (`stage: "cosigner"`).
-- The co-signer's own policy (`approvePayment` from `@casheth/engine`, run against the merchant's real 402 quote and this reservation) answers `{"ok":false,"reason":"reservation_expired"}` after the expiry and `{"ok":true}` one second before it, so the expiry alone decides.
+- The co-signer's own policy (`approvePayment` from `@credeth/engine`, run against the merchant's real 402 quote and this reservation) answers `{"ok":false,"reason":"reservation_expired"}` after the expiry and `{"ok":true}` one second before it, so the expiry alone decides.
 - The public `release` is not open until expiry + 1 h (Ruling R25): the seller's call reverts `0xe5ad01f4` = `NOT_COORDINATOR()` (CONTRACT_REVERT_EXECUTED), [0.0.7314364@1793987454.130731925](https://hashscan.io/testnet/transaction/0.0.7314364@1793987454.130731925).
 - The coordinator's `release` works at any time: [0.0.7314364@1793987537.265152144](https://hashscan.io/testnet/transaction/0.0.7314364@1793987537.265152144), USDC movement 0.0.11339484 -0.25, 0.0.11341529 +0.25 (the facility's standing allowance pulls it back from the spend wallet). The reservation's status is 3 (Released) and the wallet is free again. Recorded on HCS as [SpendReleased seq 53](https://hashscan.io/testnet/transaction/0.0.11333252@1793987569.247562620).
 
@@ -704,13 +704,13 @@ Notes on this run:
 
 Not done for PO-1003: the x402 payment and commit, the two rejected asks (`TX_LIMIT_EXCEEDED`, `AGENT_BUDGET_EXCEEDED`), the repayment, and the verification line of `scripts/c9-invoice-verify.ts`. Step 6 (trader volume) is not part of the runner.
 
-Note on the run. It took 13 launches of `pnpm demo` between 22:38 and 00:51 (local time) because Hashio kept rejecting calls in bursts, both sends and reads: `RPC Request failed` (HTTP 400 on `eth_getBlockByNumber`, and HTTP 500 on `eth_sendRawTransaction` with `Mirror node upstream failure: statusCode=502`), `Missing or invalid parameters. Double check you have provided the correct parameters.` (HTTP 400 on valid `eth_call`s), `Error occurred during transaction simulation: Request failed with status code 502`, an MCP `Request timed out` (-32001) while `get_quotes` scanned the strategies, and a 10 s timeout of the authorization server's KYA read that turned into HTTP 500 on a token request. The first launches died on those errors. The runner then gained retries (`@casheth/hedera` `relayRetry`: 2 s to 16 s backoff, five tries, an OK response is never retried), idempotent reruns (an already open strategy, a funded facility and an expired reservation are recognised rather than redone) and longer timeouts, which carried the run through step 5. The research payment then failed in the control plane (`Failed to create payment payload: Cannot read properties of undefined (reading 'encode')`, before this branch was rebased onto the two-phase x402 change) and the reservation expired unpaid; later launches stopped on the stale reservation (`WALLET_BUSY`), and the last one was stopped at the 00:51 cutoff. No transaction was sent twice. The same funding, spend and repayment steps are proven on PO-1002 in the "C4 funding" and "C5 spend (x402)" sections above.
+Note on the run. It took 13 launches of `pnpm demo` between 22:38 and 00:51 (local time) because Hashio kept rejecting calls in bursts, both sends and reads: `RPC Request failed` (HTTP 400 on `eth_getBlockByNumber`, and HTTP 500 on `eth_sendRawTransaction` with `Mirror node upstream failure: statusCode=502`), `Missing or invalid parameters. Double check you have provided the correct parameters.` (HTTP 400 on valid `eth_call`s), `Error occurred during transaction simulation: Request failed with status code 502`, an MCP `Request timed out` (-32001) while `get_quotes` scanned the strategies, and a 10 s timeout of the authorization server's KYA read that turned into HTTP 500 on a token request. The first launches died on those errors. The runner then gained retries (`@credeth/hedera` `relayRetry`: 2 s to 16 s backoff, five tries, an OK response is never retried), idempotent reruns (an already open strategy, a funded facility and an expired reservation are recognised rather than redone) and longer timeouts, which carried the run through step 5. The research payment then failed in the control plane (`Failed to create payment payload: Cannot read properties of undefined (reading 'encode')`, before this branch was rebased onto the two-phase x402 change) and the reservation expired unpaid; later launches stopped on the stale reservation (`WALLET_BUSY`), and the last one was stopped at the 00:51 cutoff. No transaction was sent twice. The same funding, spend and repayment steps are proven on PO-1002 in the "C4 funding" and "C5 spend (x402)" sections above.
 
-## Cash2ETH (ETHGlobal Agentic Markets)
+## CredETH (ETHGlobal Agentic Markets)
 
-Every new on-chain action of the Cash2ETH build, on both chains. Hedera links are checked by `pnpm verify:evidence` (mirror node). Base Sepolia links are on [sepolia.basescan.org](https://sepolia.basescan.org). No Hedera contract was redeployed for Cash2ETH.
+Every new on-chain action of the CredETH build, on both chains. Hedera links are checked by `pnpm verify:evidence` (mirror node). Base Sepolia links are on [sepolia.basescan.org](https://sepolia.basescan.org). No Hedera contract was redeployed for CredETH.
 
-> **Status: pending the live runs.** Each first live run moves testnet funds and waits for the owner's go-ahead (`CASH2ETH_BUILD.md` §4.3): the officer's first executed cycle, the first x402 data purchase, the treasury provision and allowance, the bridge reserve account and its first payout. Rows are filled in as each runs; nothing below is a placeholder for an action that happened.
+> **Status: pending the live runs.** Each first live run moves testnet funds and waits for the owner's go-ahead (`CREDETH_BUILD.md` §4.3): the officer's first executed cycle, the first x402 data purchase, the treasury provision and allowance, the bridge reserve account and its first payout. Rows are filled in as each runs; nothing below is a placeholder for an action that happened.
 
 ### Hedera testnet: Credit Officer
 

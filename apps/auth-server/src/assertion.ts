@@ -6,11 +6,11 @@
  * jose decodes the header and payload.
  */
 import { createPublicKey, verify } from "node:crypto";
-import { type AgentAssertionClaims, type ErrorCode, evmAddressFromJwk, isErrorCode } from "@casheth/shared";
+import { type AgentAssertionClaims, type ErrorCode, evmAddressFromJwk, isErrorCode } from "@credeth/shared";
 import { base64url, decodeJwt, decodeProtectedHeader, type JWK } from "jose";
 import { getAddress, isAddress } from "viem";
 
-/** OAuth error codes used by the token endpoint, or a CashETH error code (reported as `invalid_grant` + `code`). */
+/** OAuth error codes used by the token endpoint, or a CredETH error code (reported as `invalid_grant` + `code`). */
 export type AuthErrorCode = ErrorCode | "invalid_request" | "invalid_grant" | "invalid_target" | "unsupported_grant_type" | "server_error";
 
 export class AuthError extends Error {
@@ -22,7 +22,7 @@ export class AuthError extends Error {
     this.name = "AuthError";
   }
 
-  /** OAuth 2.1 token error body; CashETH codes ride along in `code`. */
+  /** OAuth 2.1 token error body; CredETH codes ride along in `code`. */
   toResponseObject(): { error: string; error_description: string; code?: ErrorCode } {
     if (isErrorCode(this.code)) {
       return { error: "invalid_grant", error_description: `${this.code}: ${this.description}`, code: this.code };

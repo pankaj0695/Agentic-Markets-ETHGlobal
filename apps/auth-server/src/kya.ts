@@ -1,5 +1,5 @@
 /** Read access to `KYARegistry` (on-chain via viem, or in memory for tests) and the KYA gate shared by both grants. */
-import { DEMO_ACCOUNTS, type Env } from "@casheth/shared";
+import { DEMO_ACCOUNTS, type Env } from "@credeth/shared";
 import { type Abi, createPublicClient, getAddress, http, isAddress, parseAbi } from "viem";
 import { AuthError } from "./assertion.js";
 

@@ -3,7 +3,7 @@
  * (Hedera's estimate is unreliable around HTS calls), each write is simulated first so a contract refusal is known,
  * decoded, before anything is sent, and a mined revert carries the decoded custom error when the mirror node has it.
  */
-import type { MirrorGet } from "@casheth/aqua";
+import type { MirrorGet } from "@credeth/aqua";
 import { withSignerTurn } from "../relayerLock.js";
 import {
   BaseError,

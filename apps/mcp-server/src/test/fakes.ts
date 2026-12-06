@@ -2,10 +2,10 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AquaAddresses, LenderStrategy, Plan, SolveInput } from "@casheth/aqua";
-import { EventStore, HoldStore, IdempotencyLedger } from "@casheth/engine";
-import type { DecodedKey } from "@casheth/hedera";
-import { computeReceivableId, ReceivableRegistryAbi } from "@casheth/shared";
+import type { AquaAddresses, LenderStrategy, Plan, SolveInput } from "@credeth/aqua";
+import { EventStore, HoldStore, IdempotencyLedger } from "@credeth/engine";
+import type { DecodedKey } from "@credeth/hedera";
+import { computeReceivableId, ReceivableRegistryAbi } from "@credeth/shared";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose";
 import { decodeFunctionData, getAddress, keccak256, toHex, type Address, type Hex, type TypedDataDefinition } from "viem";
 import { createVerifier } from "../auth.js";
@@ -364,7 +364,7 @@ export type TestOrchestrator = Orchestrator & {
 };
 
 export function fakeOrchestrator(): TestOrchestrator {
-  const dir = mkdtempSync(join(tmpdir(), "casheth-mcp-"));
+  const dir = mkdtempSync(join(tmpdir(), "credeth-mcp-"));
   const hcsPublished: Record<string, unknown>[] = [];
   const hcsFail = { on: false };
   const minted: { id: Hex; hcsSeq: number }[] = [];

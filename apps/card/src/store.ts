@@ -1,5 +1,5 @@
 /** The card service's jobs and the webhook event ids already handled, persisted in the card database (`db.ts`). */
-import { isJobOpen, type JobState } from "@casheth/engine";
+import { isJobOpen, type JobState } from "@credeth/engine";
 import type { Address, Hex } from "viem";
 import type { AgentOffer } from "./config.js";
 import { CardDb } from "./db.js";

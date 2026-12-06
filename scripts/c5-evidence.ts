@@ -79,7 +79,7 @@ const section = [
   `The research worker reserved 0.25 USDC again (spend id \`${e.spendId}\`, ttl ${e.ttlSeconds} s, expiry ${e.reserve.expiry}): ${link(e.reserve.tx)}. Nothing was paid. After the expiry:`,
   "",
   `- \`pay_x402\` is refused with \`${e.latePayment.code}\` before anything is fetched, recorded as ${hcs(e.latePayment.hcs)} (\`stage: "cosigner"\`).`,
-  `- The co-signer's own policy (\`approvePayment\` from \`@casheth/engine\`, run against the merchant's real 402 quote and this reservation) answers \`${JSON.stringify(e.cosignerPolicy.atExpiry)}\` after the expiry and \`${JSON.stringify(e.cosignerPolicy.justBeforeExpiry)}\` one second before it, so the expiry alone decides.`,
+  `- The co-signer's own policy (\`approvePayment\` from \`@credeth/engine\`, run against the merchant's real 402 quote and this reservation) answers \`${JSON.stringify(e.cosignerPolicy.atExpiry)}\` after the expiry and \`${JSON.stringify(e.cosignerPolicy.justBeforeExpiry)}\` one second before it, so the expiry alone decides.`,
   `- The public \`release\` is not open until expiry + 1 h (Ruling R25): the seller's call reverts ${revert(e.publicRelease)}, ${link(e.publicRelease.tx)}.`,
   `- The coordinator's \`release\` works at any time: ${link(e.release.tx)}, USDC movement ${moves(e.release.transfers)} (the facility's standing allowance pulls it back from the spend wallet). The reservation's status is ${e.release.status} (Released) and the wallet is free again. Recorded on HCS as ${hcs(e.hcs[0])}.`,
   "",

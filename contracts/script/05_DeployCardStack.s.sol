@@ -13,7 +13,7 @@ import { VerdictRegistry } from "../src/card/VerdictRegistry.sol";
 import { RepaymentRouter } from "../src/core/RepaymentRouter.sol";
 import { IHRC719 } from "../src/hedera/IHRC719.sol";
 
-/// @notice Cash2ETH card governance: deploys the card stack next to the live credit stack in
+/// @notice CredETH card governance: deploys the card stack next to the live credit stack in
 ///         `deployments/testnet/addresses.json` (it only reads `repaymentRouter`; USDC, the facility and the
 ///         registry come from the router) and writes `deployments/testnet/card-stack.json`. It changes nothing in
 ///         the existing contracts and does not write `addresses.json`.

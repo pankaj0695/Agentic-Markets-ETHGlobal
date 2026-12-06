@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { receivableConfirmationTypedData, type ReceivableConfirmation } from "@casheth/shared";
+import { receivableConfirmationTypedData, type ReceivableConfirmation } from "@credeth/shared";
 import request from "supertest";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";

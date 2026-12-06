@@ -9,11 +9,11 @@ The model runs locally with [Ollama](https://ollama.com) by default, so no API k
 ```bash
 ollama pull qwen2.5:7b            # or llama3.1:8b; both support tool calling
 pnpm -r build
-pnpm -F @casheth/auth-server start   # :4020
-pnpm -F @casheth/mcp-server start    # :4030
-pnpm -F @casheth/merchant start      # :3003 (the worker reads its /catalog)
+pnpm -F @credeth/auth-server start   # :4020
+pnpm -F @credeth/mcp-server start    # :4030
+pnpm -F @credeth/merchant start      # :3003 (the worker reads its /catalog)
 
-pnpm -F @casheth/agents llm -- --role worker --receivable <id> \
+pnpm -F @credeth/agents llm -- --role worker --receivable <id> \
   --goal "Buy a research report on Hedera x402 from the cheapest merchant" --max-spend 0.5
 ```
 
@@ -36,12 +36,12 @@ Exit status is 0 when the model finished, 2 when the run was stopped (step cap, 
 
 | Variable | Use |
 |---|---|
-| `CASHETH_LLM_PROVIDER` | `ollama` or `anthropic`. Unset: Anthropic when `ANTHROPIC_API_KEY` is set, otherwise Ollama |
-| `CASHETH_LLM_MODEL` | model name; default `qwen2.5:7b` (Ollama) or `claude-sonnet-5-5` (Anthropic; `claude-haiku-5-5` for cheap runs) |
+| `CREDETH_LLM_PROVIDER` | `ollama` or `anthropic`. Unset: Anthropic when `ANTHROPIC_API_KEY` is set, otherwise Ollama |
+| `CREDETH_LLM_MODEL` | model name; default `qwen2.5:7b` (Ollama) or `claude-sonnet-5-5` (Anthropic; `claude-haiku-5-5` for cheap runs) |
 | `OLLAMA_BASE_URL` | default `http://localhost:11434`; the agent calls `/v1/chat/completions` (tool calling through `tools` / `tool_calls`) |
 | `ANTHROPIC_API_KEY` | enables the Anthropic backend |
 
-The run is refused with a message saying what to start or set when Ollama is not reachable (`GET /api/tags`) and no key is set, or when Ollama does not have the model (`ollama pull <model>`). Small local models sometimes fumble multi-step tool use; the guardrails below hold whatever the model does, and a bigger model (`CASHETH_LLM_MODEL=llama3.1:8b`, or Claude) is the lever when a run stalls.
+The run is refused with a message saying what to start or set when Ollama is not reachable (`GET /api/tags`) and no key is set, or when Ollama does not have the model (`ollama pull <model>`). Small local models sometimes fumble multi-step tool use; the guardrails below hold whatever the model does, and a bigger model (`CREDETH_LLM_MODEL=llama3.1:8b`, or Claude) is the lever when a run stalls.
 
 ## What the model can and cannot do
 
@@ -77,7 +77,7 @@ Every tool call, refused or not, is appended to `agents/data/llm-audit.jsonl` (g
 | `provider.ts` | provider selection and the refusal messages |
 | `prompts.ts` | role prompts and default allowlists |
 | `tools.ts`, `catalogTool.ts` | tool definitions from `tools/list`; the worker's `list_catalog` |
-| `audit.ts` | audit sink onto `@casheth/engine`'s `EventStore` |
+| `audit.ts` | audit sink onto `@credeth/engine`'s `EventStore` |
 | `scripted.ts` | fake model for tests and `--dry-run` |
 
-Tests (`pnpm -F @casheth/agents test`) need no key and no model server: a scripted model drives the loop, a local fake HTTP server stands in for Ollama and the Anthropic API, and one suite runs the loop over the real auth server and MCP app.
+Tests (`pnpm -F @credeth/agents test`) need no key and no model server: a scripted model drives the loop, a local fake HTTP server stands in for Ollama and the Anthropic API, and one suite runs the loop over the real auth server and MCP app.

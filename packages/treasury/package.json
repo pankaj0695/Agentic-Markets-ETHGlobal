@@ -1,5 +1,5 @@
 {
-  "name": "@casheth/treasury",
+  "name": "@credeth/treasury",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -22,7 +22,7 @@
   "dependencies": {
     "@bloxchain/contracts": "2.0.0",
     "@bloxchain/sdk": "2.0.2",
-    "@casheth/shared": "workspace:*",
+    "@credeth/shared": "workspace:*",
     "viem": "2.57.16"
   }
 }

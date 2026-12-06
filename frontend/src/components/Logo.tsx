@@ -1,17 +1,13 @@
 import Link from "next/link";
 import styles from "./Logo.module.css";
 
-/** `size` is the wordmark font size in px; the mark scales with it. */
-export function Logo({ size = 30 }: { size?: number }) {
-  const icon = Math.round(size * 1.54);
+/** The CredETH shield and wordmark; links home. `size` is the wordmark font size in px. */
+export function Logo({ size = 18 }: { size?: number }) {
   return (
-    <Link href="/" className={styles.logo} aria-label="CashETH home">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/CashETH-white.png" alt="" width={icon} height={icon} className={styles.dark} />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/CashETH.png" alt="" width={icon} height={icon} className={styles.light} />
+    <Link href="/" className={styles.logo} aria-label="CredETH home">
+      <span className={styles.mark} style={{ width: size * 1.35, height: size * 1.35 }} aria-hidden="true" />
       <span className={styles.word} style={{ fontSize: size }}>
-        Cash<span>ETH</span>
+        Cred<span>ETH</span>
       </span>
     </Link>
   );

@@ -1,5 +1,5 @@
 /** Pure checks and arithmetic behind the demo's assertions; they throw when the run does not match the script. */
-import { slabMask, type LenderStrategy, type RiskSlab } from "@casheth/aqua";
+import { slabMask, type LenderStrategy, type RiskSlab } from "@credeth/aqua";
 import { formatUnits, type Address } from "viem";
 import type { Quotes } from "../seller.js";
 import { EXPECTED_FILLS } from "./plan.js";

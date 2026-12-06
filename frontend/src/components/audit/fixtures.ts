@@ -1,4 +1,4 @@
-/** Test fixtures shaped like the live `/audit/reserves` and `/audit/agents/:id/ledger` answers in frontend-notes.md. */
+/** Test fixtures shaped like the live `/audit/reserves` and `/audit/agents/:id/ledger` answers in docs/FRONTEND_NOTES.md. */
 import type { AgentLedger, OperatorJob, OperatorStake, ReservesReport } from "@/lib/hire/api";
 
 export const reportWithIssue: ReservesReport = {

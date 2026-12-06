@@ -5,7 +5,7 @@
  * wallet and the co-signer. Each step goes through the same orchestrator function a direct call would, as a caller
  * whose role, level and scopes come from that party's on-chain KYA record.
  */
-import { ROLES, scopesForRole } from "@casheth/shared";
+import { ROLES, scopesForRole } from "@credeth/shared";
 import { randomUUID } from "node:crypto";
 import type { Address, Hex } from "viem";
 import { addr, bytes32, requireParty, units } from "./common.js";

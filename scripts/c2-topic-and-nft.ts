@@ -21,8 +21,8 @@ import {
   publishProfile,
   readAuditMessages,
   type AgentRole,
-} from "@casheth/hedera";
-import { DEMO_ACCOUNTS, HEDERA_IDS_PATH, hashscan, loadEnv, loadHederaIds, type DemoAccount } from "@casheth/shared";
+} from "@credeth/hedera";
+import { DEMO_ACCOUNTS, HEDERA_IDS_PATH, hashscan, loadEnv, loadHederaIds, type DemoAccount } from "@credeth/shared";
 
 const ENV_ACCOUNTS_PATH = fileURLToPath(new URL("../.env.accounts", import.meta.url));
 const EVIDENCE_PATH = fileURLToPath(new URL("../docs/EVIDENCE.md", import.meta.url));
@@ -36,9 +36,9 @@ const AGENTS: Record<DemoAccount, { name: string; role: AgentRole }> = {
   LENDER_A: { name: "CashETH Lender A", role: "lender" },
   LENDER_B: { name: "CashETH Lender B", role: "lender" },
   LENDER_C: { name: "CashETH Lender C", role: "lender" },
-  COORDINATOR: { name: "CashETH Coordinator", role: "coordinator" },
-  COSIGNER: { name: "CashETH Co-signer", role: "cosigner" },
-  KYA_ISSUER: { name: "CashETH KYA Issuer", role: "issuer" },
+  COORDINATOR: { name: "CredETH Coordinator", role: "coordinator" },
+  COSIGNER: { name: "CredETH Co-signer", role: "cosigner" },
+  KYA_ISSUER: { name: "CredETH KYA Issuer", role: "issuer" },
   LENDER_D: { name: "CashETH Lender D", role: "lender" },
 };
 
@@ -102,7 +102,7 @@ if (ids.receivableNftTokenId) {
   console.log(`collection: exists ${ids.receivableNftTokenId}`);
 } else {
   const { tokenId, txId } = await createReceivableCollection(client, {
-    name: "CashETH Receivable",
+    name: "CredETH Receivable",
     symbol: "CRCV",
   });
   ids.receivableNftTokenId = tokenId;
@@ -172,10 +172,10 @@ if (evidence.includes(EVIDENCE_HEADING)) {
     "",
     `Produced by \`scripts/c2-topic-and-nft.ts\` on ${new Date().toISOString().slice(0, 10)}. Ids are in \`deployments/testnet/hedera.json\`.`,
     "",
-    `- HCS audit topic: [${topicId}](${hashscan.topic(topicId)}) (memo \`CashETH audit v1\`, submit key = operator, so only the orchestrator can write)`,
-    `- Receivable NFT collection: [${tokenId}](${hashscan.token(tokenId)}) (\`CashETH Receivable\` / \`CRCV\`, non-fungible, infinite supply, treasury and supply key = operator). No serial is minted yet; the first mint follows the on-chain receivable registration in Task 4.3.`,
+    `- HCS audit topic: [${topicId}](${hashscan.topic(topicId)}) (memo \`CredETH audit v1\`, submit key = operator, so only the orchestrator can write)`,
+    `- Receivable NFT collection: [${tokenId}](${hashscan.token(tokenId)}) (\`CredETH Receivable\` / \`CRCV\`, non-fungible, infinite supply, treasury and supply key = operator). No serial is minted yet; the first mint follows the on-chain receivable registration in Task 4.3.`,
     "",
-    "Each agent's UAID comes from the standards SDK's HCS-14 AID generator (`createUaid` in `@hashgraphonline/standards-sdk@0.1.192`): SHA-384 over the canonical agent data (registry `casheth`, name, version `1`, protocol `mcp`, nativeId = CAIP-10 Hedera account, no skills), base58-encoded, with `uid`, `registry`, `proto` and `nativeId` routing params. Each profile is published as an `AgentRegistered` audit message; the sequence number links to its transaction.",
+    "Each agent's UAID comes from the standards SDK's HCS-14 AID generator (`createUaid` in `@hashgraphonline/standards-sdk@0.1.192`): SHA-384 over the canonical agent data (registry `credeth`, name, version `1`, protocol `mcp`, nativeId = CAIP-10 Hedera account, no skills), base58-encoded, with `uid`, `registry`, `proto` and `nativeId` routing params. Each profile is published as an `AgentRegistered` audit message; the sequence number links to its transaction.",
     "",
     "| Agent | Account | UAID | HCS seq |",
     "| --- | --- | --- | --- |",

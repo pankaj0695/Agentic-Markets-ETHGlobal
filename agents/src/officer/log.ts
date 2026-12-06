@@ -3,7 +3,7 @@
  * record (signals, proposals, verdicts, executed transactions, rationale) and publishes counts, tx hashes and the
  * rationale's keccak256 to HCS.
  */
-import type { OfficerAction, Verdict } from "@casheth/engine";
+import type { OfficerAction, Verdict } from "@credeth/engine";
 import type { ToolCaller } from "../mcpClient.js";
 import type { ExecResult, Signal } from "./types.js";
 

@@ -7,7 +7,7 @@ import { bytes32 } from "./common.js";
 import { decisionFor, type DecisionInputs, type StoredDecision } from "./receivables.js";
 import type { Caller, Explanation, ExplainerPort, Orchestrator } from "./types.js";
 
-/** The scoring rules of `@casheth/engine` `scoreReceivable`, given to the model verbatim. */
+/** The scoring rules of `@credeth/engine` `scoreReceivable`, given to the model verbatim. */
 export const DECISION_RULES: readonly string[] = [
   "Score starts at 600.",
   "+15 points per on-time repayment by the buyer, counting at most 10.",

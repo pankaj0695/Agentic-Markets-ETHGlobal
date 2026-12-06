@@ -13,7 +13,7 @@ export const ROLE_COLOR: Record<ActorRole, string> = {
   mcp: "var(--mcp)",
 };
 
-export const ROLE_PLURAL: Record<ActorRole, string> = { seller: "Sellers", buyer: "Buyers", worker: "Workers", lender: "Lenders", mcp: "CashETH MCP" };
+export const ROLE_PLURAL: Record<ActorRole, string> = { seller: "Sellers", buyer: "Buyers", worker: "Workers", lender: "Lenders", mcp: "CredETH MCP" };
 
 /** What the agent does, in plain words. */
 export function jobOf(role: ActorRole, lender?: LenderYield): string {
@@ -27,7 +27,7 @@ export function jobOf(role: ActorRole, lender?: LenderYield): string {
     case "lender":
       return lender && lender.blendedApr > 0 ? `Lends capital · ${lender.blendedApr.toFixed(1)}% return` : "Lends capital";
     default:
-      return "The CashETH MCP server";
+      return "The CredETH MCP server";
   }
 }
 
@@ -81,7 +81,7 @@ export function ScoreBar({ score }: { score: number }) {
       <span className={styles.track}>
         <b style={{ width: `${fill}%`, background: band.tone === "bad" ? "var(--err)" : band.tone === "warn" ? "var(--warn)" : undefined }} />
       </span>
-      {known ? value : "—"}
+      {known ? value : "-"}
     </span>
   );
 }

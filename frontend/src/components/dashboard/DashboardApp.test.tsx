@@ -101,7 +101,7 @@ describe("seller console", () => {
     const workers = screen.getByRole("region", { name: "Worker agents" });
     expect(within(workers).getByText(/1 blocked by guardrails/)).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Recent invoices" })).getByText("PO-1003")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Service health" })).getByText("CashETH MCP server")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Service health" })).getByText("CredETH MCP server")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "MCP tools used" })).getByText("open_facility")).toBeInTheDocument();
   });
 
@@ -151,7 +151,7 @@ describe("lender console", () => {
     const liquidity = screen.getByRole("region", { name: "Liquidity" });
     expect(within(liquidity).getByText("Credit strategy")).toBeInTheDocument();
     expect(within(liquidity).getByText("Base-yield strategy")).toBeInTheDocument();
-    expect(within(liquidity).getByText("6–11% APR")).toBeInTheDocument();
+    expect(within(liquidity).getByText("6-11% APR")).toBeInTheDocument();
     // Every position pays its seller's own rate (the sample seller: 10.1%), whichever lender funded it.
     expect(within(screen.getByRole("region", { name: "Recent positions" })).getAllByText("10.1%")).toHaveLength(3);
   });

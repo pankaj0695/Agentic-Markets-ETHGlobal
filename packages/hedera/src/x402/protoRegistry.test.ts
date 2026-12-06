@@ -1,5 +1,5 @@
 /**
- * Regression: `@hashgraphonline/standards-sdk` (HCS-14 UAIDs, loaded by `@casheth/hedera`) brings `@hashgraph/proto`.
+ * Regression: `@hashgraphonline/standards-sdk` (HCS-14 UAIDs, loaded by `@credeth/hedera`) brings `@hashgraph/proto`.
  * Every Hedera protobuf build registers its types in the shared `protobufjs.roots.hashgraph`; when an older build
  * shares the protobufjs instance with `@hiero-ledger/proto` (what `@x402/hedera` and `@hiero-ledger/sdk` use), it
  * replaces the newer types there and `pay_x402` failed with "Cannot read properties of undefined (reading 'encode')".

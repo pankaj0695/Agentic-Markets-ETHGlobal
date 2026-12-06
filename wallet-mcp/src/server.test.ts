@@ -1,5 +1,5 @@
-import type { Calldata } from "@casheth/agents";
-import type { Env } from "@casheth/shared";
+import type { Calldata } from "@credeth/agents";
+import type { Env } from "@credeth/shared";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { keccak256, recoverTypedDataAddress, toHex, type Hex } from "viem";

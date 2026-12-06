@@ -3,8 +3,8 @@
  * its buyer, lenders fund it, and the guarantor repays it. `mcpCredit` drives the existing MCP tools through each
  * operator's seller agent and the one guarantor (buyer) agent.
  */
-import { ToolCallError, type BuyerAgent, type SellerAgent } from "@casheth/agents";
-import { computeReceivableId } from "@casheth/shared";
+import { ToolCallError, type BuyerAgent, type SellerAgent } from "@credeth/agents";
+import { computeReceivableId } from "@credeth/shared";
 import type { Address, Hex } from "viem";
 import { z } from "zod";
 

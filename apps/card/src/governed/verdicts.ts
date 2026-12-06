@@ -3,8 +3,8 @@
  * verdicts, the relayer's dispute (it posts the bond after an exact approval), arbiter rulings, expiry of an unruled
  * dispute and the claim of the relayer's credited bonds. Every write reads the verdict first and, on failure, again.
  */
-import { VerdictRegistryAbi } from "@casheth/shared";
-import type { Verdict } from "@casheth/shared";
+import { VerdictRegistryAbi } from "@credeth/shared";
+import type { Verdict } from "@credeth/shared";
 import { erc20Abi, type Address, type Hex } from "viem";
 import { CALL_GAS, HTS_GAS, contractWriter, type ChainClients } from "./chain.js";
 

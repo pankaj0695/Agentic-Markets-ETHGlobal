@@ -1,8 +1,8 @@
-# Contributing to CashETH
+# Contributing to CredETH
 
-Thanks for your interest in CashETH. This guide explains how to set up the repo, make a change, and get it merged. For what the project does, read the [README](README.md) first.
+Thanks for your interest in CredETH. This guide explains how to set up the repo, make a change, and get it merged. For what the project does, read the [README](README.md) first.
 
-CashETH is a hackathon prototype running on **Hedera testnet**. Contributions that improve correctness, safety, documentation and developer experience are especially welcome.
+CredETH is a hackathon prototype running on **Hedera testnet**. Contributions that improve correctness, safety, documentation and developer experience are especially welcome.
 
 ## Contents
 
@@ -74,7 +74,7 @@ You can build, lint and run all unit tests **without** either file. You only nee
 
 ```bash
 pnpm servers                         # auth (:4020) and MCP (:4030)
-pnpm -F @casheth/merchant start      # x402 merchant (:3003)
+pnpm -F @credeth/merchant start      # x402 merchant (:3003)
 cd frontend && npm ci && npm run dev # http://localhost:3000
 ```
 
@@ -148,12 +148,12 @@ cd contracts
 forge build --sizes                          # contract sizes, must stay under EIP-170
 forge test                                   # unit, fuzz and invariant tests
 
-FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @casheth/aqua test   # Aqua tests on anvil
+FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @credeth/aqua test   # Aqua tests on anvil
 
 cd frontend && npm test && npm run lint && npm run build
 ```
 
-Tests that touch testnet are opt-in, for example `LIVE=1 pnpm -F @casheth/aqua exec vitest run --project unit discover.live`. Do not make a default test depend on the live network.
+Tests that touch testnet are opt-in, for example `LIVE=1 pnpm -F @credeth/aqua exec vitest run --project unit discover.live`. Do not make a default test depend on the live network.
 
 If you changed anything that records HashScan links, run `pnpm verify:evidence` to check them against the mirror node.
 
@@ -193,6 +193,6 @@ For ordinary bugs, use the [feedback issue form](https://github.com/Harshavardha
 
 ## Licensing
 
-CashETH builds on 1inch's SwapVM and Aqua. Their code keeps its original license terms and attribution ("Powered by Aqua — © Degensoft Ltd 2025"). Do not remove or change those notices, and mark and date any change you make to files under those terms. See [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
+CredETH builds on 1inch's SwapVM and Aqua. Their code keeps its original license terms and attribution ("Powered by Aqua — © Degensoft Ltd 2025"). Do not remove or change those notices, and mark and date any change you make to files under those terms. See [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
 
 By submitting a contribution, you agree that you have the right to submit it and that it may be distributed under the same terms as the rest of the project.

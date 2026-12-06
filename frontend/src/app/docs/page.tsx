@@ -22,8 +22,8 @@ import {
 } from "@/lib/content";
 
 export const metadata: Metadata = {
-  title: "Docs - CashETH",
-  description: "Build spec for CashETH: connecting agents to the MCP server, its 21 tools, the read API, contracts and error codes.",
+  title: "Docs · CredETH",
+  description: "Build spec for CredETH: connecting agents to the MCP server, its 21 tools, the read API, contracts and error codes.",
 };
 
 export default function DocsPage() {
@@ -52,8 +52,8 @@ export default function DocsPage() {
           <div className={styles.callout}>
             <b>ROOT OF TRUST</b>
             <span>
-              Nothing is financeable without a buyer-signed EIP-712 confirmation. Credit decisions are deterministic
-              — AI explains a decision but never approves one.
+              Nothing is financeable without a buyer-signed EIP-712 confirmation. Credit decisions are deterministic.
+              AI explains a decision but never approves one.
             </span>
           </div>
         </section>
@@ -77,9 +77,9 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
           <CodeBlock title="terminal">
             <span className={styles.c}>$</span>{` pnpm install && pnpm -r build
 `}<span className={styles.c}>$</span>{` pnpm setup:accounts            `}<span className={styles.c}># demo accounts → .env.accounts (run once)</span>{`
-`}<span className={styles.c}>$</span>{` pnpm -F @casheth/merchant start   `}<span className={styles.c}># x402 merchant · :3003</span>{`
-`}<span className={styles.c}>$</span>{` pnpm -F @casheth/auth start       `}<span className={styles.c}># authorization server · :4020</span>{`
-`}<span className={styles.c}>$</span>{` pnpm -F @casheth/mcp start        `}<span className={styles.c}># MCP server + read API · :4030</span>{`
+`}<span className={styles.c}>$</span>{` pnpm -F @credeth/merchant start   `}<span className={styles.c}># x402 merchant · :3003</span>{`
+`}<span className={styles.c}>$</span>{` pnpm -F @credeth/auth start       `}<span className={styles.c}># authorization server · :4020</span>{`
+`}<span className={styles.c}>$</span>{` pnpm -F @credeth/mcp start        `}<span className={styles.c}># MCP server + read API · :4030</span>{`
 `}<span className={styles.c}>$</span>{` pnpm demo                         `}<span className={styles.c}># drives all eight steps</span>
           </CodeBlock>
         </section>
@@ -87,14 +87,14 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
         <section id="connect" data-doc-sec="connect" className={styles.sec}>
           <h2>Connect an agent</h2>
           <p className={styles.p}>
-            Agents reach CashETH through one MCP endpoint, <code>http://localhost:4030/mcp</code>: stateless Streamable
+            Agents reach CredETH through one MCP endpoint, <code>http://localhost:4030/mcp</code>: stateless Streamable
             HTTP, <code>POST</code> only, JSON responses, no session id. Any MCP client works; point it at the endpoint
             and it discovers the authorization server from the <code>401</code>.
           </p>
           <CodeBlock title=".mcp.json · one seller connection">
 {`{
   "mcpServers": {
-    "casheth-seller": {
+    "credeth-seller": {
       "type": "http", "url": "http://localhost:4030/mcp",
       "oauth": { "scopes": "receivable:write receivable:read credit:read facility:open budget:write spend:reserve stats:read" },
       "timeout": 600000
@@ -110,7 +110,7 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
           </p>
           <p className={styles.p}>
             The MCP server is an OAuth 2.1 resource server. An agent signs a JWT with its ECDSA secp256k1 key and
-            exchanges it (RFC 7523 JWT-bearer) at the CashETH authorization server for a 10-minute token bound to the
+            exchanges it (RFC 7523 JWT-bearer) at the CredETH authorization server for a 10-minute token bound to the
             MCP audience. Identity is the token&apos;s <code>agent</code> claim; role and scopes come from its{" "}
             <code>KYARegistry</code> entry. Tokens are never passed through to other services.
           </p>
@@ -147,7 +147,7 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
           <div className={styles.callout}>
             <b>IDEMPOTENT BY DESIGN</b>
             <span>
-              Every state-changing tool takes an <code>idempotencyKey</code> (8–128 chars). A repeat returns the stored
+              Every state-changing tool takes an <code>idempotencyKey</code> (8-128 chars). A repeat returns the stored
               result with <code>_meta.replayed: true</code> and no side effects; the same key with different arguments
               is <code>IDEMPOTENCY_KEY_REUSED</code>. Human MCP clients such as Claude Code can use the demo
               authorization-code grant (<code>AUTH_DEMO_GRANT=true</code>, local only).
@@ -268,7 +268,7 @@ id = keccak256(abi.encode(buyer, buyerRef))`}
           <h2>Credit facility</h2>
           <p className={styles.p}>
             One contract holds many facilities, keyed by receivable ID. <code>openAndFund</code> fills strategies
-            cheapest-first and marks the ID Financed in the same transaction — any failure reverts everything.
+            cheapest-first and marks the ID Financed in the same transaction. Any failure reverts everything.
           </p>
           <CodeBlock title="CreditFacility.sol">
             <span className={styles.k}>function</span>{` openAndFund(bytes32 id, Fill[] calldata fills, uint16 advanceBps,
@@ -316,7 +316,7 @@ makerExposure(buyer) + amount <= maxPerBuyer
           <h2>x402 spending</h2>
           <p className={styles.p}>
             x402 on Hedera debits the client&apos;s own account, so a contract cannot pay directly. Each worker pays
-            from a spend wallet with a 2-of-2 threshold key — worker plus policy co-signer — that holds zero balance
+            from a spend wallet with a 2-of-2 threshold key (worker plus policy co-signer) that holds zero balance
             between payments.
           </p>
           <div className={styles.cardsX402}>

@@ -203,7 +203,7 @@ Consequences:
 
 The service runs against Stripe test mode and the Hedera testnet stack described in `AGENTS.md` section 3, so it needs the gitignored `.env` and `.env.accounts`. Per `AGENTS.md` section 7, ask the owner before the first run that moves USDC.
 
-1. Start the dependencies: the auth server, the MCP server and the merchant (`pnpm -F @casheth/auth start`, `pnpm -F @casheth/mcp start`, `pnpm -F @casheth/merchant start`). The worker finds the merchant's catalogue at `http://localhost:$MERCHANT_PORT/catalog` (default 3003). Start the MCP server with `AGENT_KEYS_IN_PROCESS=worker` (or `true`; `.env.example` ships `false`): the server signs the worker half of the 2-of-2 x402 payment (`pay_x402`) and otherwise answers `KEY_NOT_HELD`. The card service does not need the seller or buyer key in the server: when the server does not hold them, `setBudgets` and `repay_receivable` return calldata, and the seller and guarantor agents send it from their own wallets (`walletCallSender` in `live.ts`).
+1. Start the dependencies: the auth server, the MCP server and the merchant (`pnpm -F @credeth/auth start`, `pnpm -F @credeth/mcp start`, `pnpm -F @credeth/merchant start`). The worker finds the merchant's catalogue at `http://localhost:$MERCHANT_PORT/catalog` (default 3003). Start the MCP server with `AGENT_KEYS_IN_PROCESS=worker` (or `true`; `.env.example` ships `false`): the server signs the worker half of the 2-of-2 x402 payment (`pay_x402`) and otherwise answers `KEY_NOT_HELD`. The card service does not need the seller or buyer key in the server: when the server does not hold them, `setBudgets` and `repay_receivable` return calldata, and the seller and guarantor agents send it from their own wallets (`walletCallSender` in `live.ts`).
 2. Set the `CARD_*` and Stripe variables in `.env` (table below). Use a Stripe test key (`sk_test_...`).
 3. Forward Stripe webhooks to the service and copy the signing secret it prints (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`:
 
@@ -628,7 +628,7 @@ The card stack can be deployed without verdicts: the SettlementVault's and Stake
 - attestor independence: the attestors are still the only check that the hold, the capture and the void are real;
 - the funding-to-lock race: the lock is still a separate transaction after the funding (section 11's known limits).
 
-The service reads `noteCapture`, `capturedAt`, `LOCK_BUFFER_BPS` and `WITHDRAW_HOLD` through the shared ABIs (`@casheth/shared`).
+The service reads `noteCapture`, `capturedAt`, `LOCK_BUFFER_BPS` and `WITHDRAW_HOLD` through the shared ABIs (`@credeth/shared`).
 
 ## 17. Audit trail on Hedera Consensus Service
 

@@ -3,7 +3,7 @@
  * transactions are the buyer's; the server sends them only when it holds the buyer key (`AGENT_KEYS_IN_PROCESS`
  * `true` or naming `buyer`, demo), otherwise it returns the two calldatas in order for the buyer's wallet.
  */
-import { RepaymentRouterAbi } from "@casheth/shared";
+import { RepaymentRouterAbi } from "@credeth/shared";
 import { encodeFunctionData, erc20Abi } from "viem";
 import { record } from "./audit.js";
 import { actor, bytes32, requireParty, STATE, STATE_NAMES, txLink, units } from "./common.js";

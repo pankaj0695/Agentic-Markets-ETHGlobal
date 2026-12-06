@@ -1,5 +1,5 @@
 /**
- * Passkey vault for the Cash2ETH treasury owner. The owner's secp256k1 key is generated in the browser, encrypted,
+ * Passkey vault for the CredETH treasury owner. The owner's secp256k1 key is generated in the browser, encrypted,
  * and stored in IndexedDB; a passkey (Face ID, fingerprint, device PIN) unlocks it for five minutes at a time.
  *
  * - With the WebAuthn `prf` extension the AES-GCM key is derived (HKDF-SHA-256) from the passkey's PRF output, so the
@@ -14,7 +14,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import type { Address, Hex } from "viem";
 
 export const UNLOCK_MS = 5 * 60 * 1000;
-export const RP_NAME = "Cash2ETH";
+export const RP_NAME = "CredETH";
 const HKDF_INFO = "cash2eth-vault-v1";
 /** Fixed PRF input: the same passkey always yields the same secret for it. */
 export const PRF_SALT = new TextEncoder().encode("cash2eth-vault-prf-salt-v1");
@@ -236,7 +236,7 @@ export async function createVault(d: VaultDeps = browserDeps(), opts: { privateK
       publicKey: {
         challenge: random(32),
         rp: { name: RP_NAME, ...(d.rpId ? { id: d.rpId } : {}) },
-        user: { id: random(16), name: "Cash2ETH treasury owner", displayName: "Cash2ETH treasury owner" },
+        user: { id: random(16), name: "CredETH treasury owner", displayName: "CredETH treasury owner" },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 },
           { type: "public-key", alg: -257 },

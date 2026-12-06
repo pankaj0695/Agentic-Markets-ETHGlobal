@@ -1,5 +1,5 @@
 /** `register_agent` (owner/admin): KYA registration with the issuer key plus the HCS-14 profile on the audit topic. */
-import { KYARegistryAbi } from "@casheth/shared";
+import { KYARegistryAbi } from "@credeth/shared";
 import { encodeFunctionData, keccak256, toHex } from "viem";
 import { record } from "./audit.js";
 import { actor, addr, bytes32, bytes32OrHash, ROLE_NUMBERS, txLink, ZERO_HASH } from "./common.js";

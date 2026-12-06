@@ -1,11 +1,11 @@
 /**
- * Two-phase worker spending (BUILD.md section 9.2): reserve (engine check, then the coordinator's
+ * Two-phase worker spending (docs/BUILD.md section 9.2): reserve (engine check, then the coordinator's
  * `CreditFacility.reserve` funds the spend wallet), pay (x402 with the 2-of-2 spend wallet: the worker signs and
  * the policy co-signer adds its signature only for a payment that matches the open reservation), commit
  * (`CreditFacility.commit` with the Hedera transaction id hash).
  */
-import { approvePayment, checkSpend } from "@casheth/engine";
-import { CreditFacilityAbi, hashscan } from "@casheth/shared";
+import { approvePayment, checkSpend } from "@credeth/engine";
+import { CreditFacilityAbi, hashscan } from "@credeth/shared";
 import { encodeFunctionData, encodePacked, keccak256, toHex, type Address, type Hex } from "viem";
 import { record } from "./audit.js";
 import {

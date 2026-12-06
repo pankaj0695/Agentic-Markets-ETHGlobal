@@ -2,8 +2,8 @@
  * Helpers for redeploying the core stack (scripts/c4-redeploy-prepare.ts): balances, the coordinator's HBAR
  * top-up, docking the replaced strategies and archiving the stack that is replaced.
  */
-import { dockStrategy, openStrategyHashes, approveAquaExact, type LenderWallet } from "@casheth/aqua";
-import { mirror } from "@casheth/hedera";
+import { dockStrategy, openStrategyHashes, approveAquaExact, type LenderWallet } from "@credeth/aqua";
+import { mirror } from "@credeth/hedera";
 import { erc20Abi, parseEther, type Hex } from "viem";
 import { LENDER_NAMES, accountEvm, walletFor, type Deployment } from "./c4.js";
 import { env, operator, pub, ROOT, txRecord, writeJson, type TxRecord } from "../spikes/lib.js";

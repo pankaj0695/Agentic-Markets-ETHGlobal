@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { OfficerApp } from "@/components/owner/OfficerApp";
 
 export const metadata: Metadata = {
-  title: "Credit Officer - Cash2ETH",
+  title: "Credit Officer · CredETH",
   robots: { index: false, follow: false },
 };
 

@@ -13,7 +13,7 @@ export const MAX_NFT_METADATA_BYTES = 100;
 /** Creates the receivable NFT collection; the operator is treasury and holds the supply key. */
 export async function createReceivableCollection(
   client: Client,
-  { name, symbol }: { name: string; symbol: string } = { name: "CashETH Receivable", symbol: "CRCV" },
+  { name, symbol }: { name: string; symbol: string } = { name: "CredETH Receivable", symbol: "CRCV" },
 ): Promise<{ tokenId: string; txId: string }> {
   const operatorId = client.operatorAccountId;
   const operatorKey = client.operatorPublicKey;
@@ -27,7 +27,7 @@ export async function createReceivableCollection(
     .setInitialSupply(0)
     .setTreasuryAccountId(operatorId)
     .setSupplyKey(operatorKey)
-    .setTokenMemo("CashETH receivable handles; metadata = {id, seq}");
+    .setTokenMemo("CredETH receivable handles; metadata = {id, seq}");
   const { receipt, txId } = await executeForReceipt(client, tx);
   if (!receipt.tokenId) throw new Error("Token creation returned no token id");
   return { tokenId: receipt.tokenId.toString(), txId };

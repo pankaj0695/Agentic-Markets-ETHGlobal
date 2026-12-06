@@ -16,8 +16,8 @@ import {
   MAX_ADVANCE_BPS,
   type JobEvent,
   type JobState,
-} from "@casheth/engine";
-import { RELAY_REQUEST_MAX_MS } from "@casheth/hedera";
+} from "@credeth/engine";
+import { RELAY_REQUEST_MAX_MS } from "@credeth/hedera";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CardEventLog, cardEventMessage } from "./hcsEvents.js";
 import { AgentLedger, agentLedgerEntry, chargebackLedgerEntry, entryDigest, ledgerHcsMessage, ledgerTotals, publishOnce, type AgentLedgerEntry, type HcsReceipt, type HcsTopic, type LedgerTotals } from "./agentLedger.js";

@@ -3,7 +3,7 @@
  * (coordinator, co-signer, KYA issuer) and the workers' halves of their 2-of-2 spend wallets are never loaded.
  * Keys stay inside the key ring: what it lists is the role label, the Hedera account id and the EVM address.
  */
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import type { Address, Hex, LocalAccount } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { WalletRefusal } from "./policy.js";

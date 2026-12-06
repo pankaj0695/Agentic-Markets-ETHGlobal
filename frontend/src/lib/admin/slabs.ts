@@ -9,16 +9,16 @@ import type { Slab } from "./api";
 export type FundedSlab = Exclude<Slab, "none">;
 
 export const SLABS: Readonly<Record<FundedSlab, { label: string; scores: string; rates: string }>> = {
-  low: { label: "Low risk", scores: "700–750", rates: "6–8%" },
-  medium: { label: "Medium risk", scores: "600–699", rates: "8–11%" },
-  high: { label: "High risk", scores: "500–599", rates: "11–14%" },
+  low: { label: "Low risk", scores: "700-750", rates: "6-8%" },
+  medium: { label: "Medium risk", scores: "600-699", rates: "8-11%" },
+  high: { label: "High risk", scores: "500-599", rates: "11-14%" },
 };
 
 /** APR range of each slab, in percent; adjacent slabs share their boundary rate. */
 const RATE_RANGE: Readonly<Record<FundedSlab, readonly [number, number]>> = { low: [6, 8], medium: [8, 11], high: [11, 14] };
 const SAFEST_FIRST: readonly FundedSlab[] = ["low", "medium", "high"];
 
-/** The rates a set of funded slabs can earn: "6–11%" for adjacent slabs, "6–8% or 11–14%" when there is a gap. */
+/** The rates a set of funded slabs can earn: "6-11%" for adjacent slabs, "6-8% or 11-14%" when there is a gap. */
 export function rateRange(slabs: readonly FundedSlab[]): string {
   const ranges: [number, number][] = [];
   for (const slab of SAFEST_FIRST.filter((x) => slabs.includes(x))) {
@@ -27,16 +27,16 @@ export function rateRange(slabs: readonly FundedSlab[]): string {
     if (last && last[1] === from) last[1] = to;
     else ranges.push([from, to]);
   }
-  return ranges.length ? ranges.map(([from, to]) => `${from}–${to}%`).join(" or ") : "—";
+  return ranges.length ? ranges.map(([from, to]) => `${from}-${to}%`).join(" or ") : "-";
 }
 
 export function slabLabel(slab: Slab): string {
   return slab === "none" ? "Not financeable" : SLABS[slab].label;
 }
 
-/** "10.1%" for 1010 basis points; "—" when there is no rate. */
+/** "10.1%" for 1010 basis points; "-" when there is no rate. */
 export function formatRate(aprBps: number): string {
-  return aprBps > 0 ? `${Number((aprBps / 100).toFixed(2))}%` : "—";
+  return aprBps > 0 ? `${Number((aprBps / 100).toFixed(2))}%` : "-";
 }
 
 export type Backing = "backed" | "outside-slabs" | "not-listed" | "not-financeable";

@@ -180,8 +180,7 @@ export function OfficerApp({ deps = defaultDeps }: { deps?: OfficerDeps }) {
     <OwnerChrome active="officer">
       <h1 className={styles.title}>Credit Officer</h1>
       <p className={styles.lede}>
-        Every few minutes your Credit Officer looks at repayments, idle cash and market prices, proposes what to do, and a fixed policy decides
-        what it may actually do. Every decision is written to Hedera.
+        It proposes what to do with repayments and idle cash. A fixed policy decides what it may do, and every decision is logged on Hedera.
       </p>
 
       {error && <p className={styles.error}>Could not load everything: {error}</p>}

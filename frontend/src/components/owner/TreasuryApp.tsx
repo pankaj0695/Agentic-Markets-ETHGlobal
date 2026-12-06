@@ -106,7 +106,7 @@ export function TreasuryApp({ deps = defaultDeps }: { deps?: TreasuryDeps }) {
     <OwnerChrome active="treasury">
       <h1 className={styles.title}>Treasury</h1>
       <p className={styles.lede}>
-        Your reserve sits on Base. Your Credit Officer can send small amounts to your business on Hedera on its own; anything larger waits here for you.
+        Your reserve sits on Base. Small transfers to Hedera go out on their own; larger ones wait for you.
       </p>
 
       <VaultPanel api={deps.vault} />

@@ -6,7 +6,7 @@
  * signs `Ruling(id, outcome, disputedAt)` with the dispute's `disputedAt` as read on chain. It rules once per dispute
  * (`id`, `disputedAt`): a repeat gets the same signed ruling back.
  */
-import { cardTypedData, verdictsDomain } from "@casheth/shared";
+import { cardTypedData, verdictsDomain } from "@credeth/shared";
 import type express from "express";
 import { z } from "zod";
 import type { VerdictReader } from "./chain.js";

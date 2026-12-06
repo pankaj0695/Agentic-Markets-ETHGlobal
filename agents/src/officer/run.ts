@@ -7,7 +7,7 @@
  * Without a model the cycle records `no_op` "model unavailable": every executed action comes from a model decision.
  */
 import { randomBytes } from "node:crypto";
-import { checkOfficerAction, type OfficerAction, type OfficerContext, type OfficerMandate, type Verdict } from "@casheth/engine";
+import { checkOfficerAction, type OfficerAction, type OfficerContext, type OfficerMandate, type Verdict } from "@credeth/engine";
 import { NoProviderError } from "../llm/provider.js";
 import type { ChatModel } from "../llm/types.js";
 import { executeAction, type ExecDeps } from "./execute.js";

@@ -1,4 +1,4 @@
-import { CreditFacilityAbi, KYARegistryAbi, receivableConfirmationTypedData, RepaymentRouterAbi, type ReceivableConfirmation } from "@casheth/shared";
+import { CreditFacilityAbi, KYARegistryAbi, receivableConfirmationTypedData, RepaymentRouterAbi, type ReceivableConfirmation } from "@credeth/shared";
 import request from "supertest";
 import { decodeFunctionData, erc20Abi, getAddress, keccak256, maxUint256, toHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";

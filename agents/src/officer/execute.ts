@@ -2,8 +2,8 @@
  * Execute step: one policy-approved action, mapped in code to one MCP tool or helper. The idempotency key of an
  * action is `officer:<cycleId>:<index>`, so a retried cycle replays instead of acting twice.
  */
-import type { OfficerAction, Verdict } from "@casheth/engine";
-import { hashscan } from "@casheth/shared";
+import type { OfficerAction, Verdict } from "@credeth/engine";
+import { hashscan } from "@credeth/shared";
 import { keccak256, toHex, type Hex } from "viem";
 import type { ToolCaller } from "../mcpClient.js";
 import { sendInOrder, type CallSender, type Calldata } from "../sendCalls.js";

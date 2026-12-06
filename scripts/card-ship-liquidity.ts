@@ -17,7 +17,7 @@
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { formatUnits, parseUnits, erc20Abi, keccak256, type Address, type Hex } from "viem";
-import type { LenderStrategy, LenderWallet } from "@casheth/aqua";
+import type { LenderStrategy, LenderWallet } from "@credeth/aqua";
 
 const LENDERS = ["A", "B", "C", "D"] as const;
 type Lender = (typeof LENDERS)[number];
@@ -90,8 +90,8 @@ function parseCli() {
 const cli = parseCli();
 
 // Env, network clients and the deployment are only touched past this point (`--help` and bad flags exit above).
-const { hashscan } = await import("@casheth/shared");
-const { buildLenderOrder, creditArgs, listOpenStrategies, shipLenderStrategy, slabsOf } = await import("@casheth/aqua");
+const { hashscan } = await import("@credeth/shared");
+const { buildLenderOrder, creditArgs, listOpenStrategies, shipLenderStrategy, slabsOf } = await import("@credeth/aqua");
 const { accountEvm, loadDeployment, walletFor } = await import("./lib/c4.js");
 const { pub, readJson, ROOT, txRecord, writeJson } = await import("./spikes/lib.js");
 type TxRecord = Awaited<ReturnType<typeof txRecord>>;

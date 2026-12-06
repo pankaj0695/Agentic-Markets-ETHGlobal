@@ -1,8 +1,8 @@
 /**
- * RFC 7523 JWT-bearer grant for agents (BUILD.md section 5.2): agent assertion -> KYA gate ->
+ * RFC 7523 JWT-bearer grant for agents (docs/BUILD.md section 5.2): agent assertion -> KYA gate ->
  * audience-bound access token for the MCP resource.
  */
-import { AGENT_ADMIN_SCOPE, scopesForRole } from "@casheth/shared";
+import { AGENT_ADMIN_SCOPE, scopesForRole } from "@credeth/shared";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { keccak256, toHex, zeroHash } from "viem";
 import { mintAccessToken, type TokenResponse } from "./accessToken.js";

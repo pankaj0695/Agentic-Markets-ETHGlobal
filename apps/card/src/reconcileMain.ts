@@ -6,7 +6,7 @@
  * summary, the digest and the mismatches; never a secret.
  */
 import { resolve } from "node:path";
-import { loadEnv } from "@casheth/shared";
+import { loadEnv } from "@credeth/shared";
 import { loadCardConfig } from "./config.js";
 import { loadGovernedStack } from "./governed/startup.js";
 import { CardDb } from "./db.js";

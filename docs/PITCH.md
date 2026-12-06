@@ -1,10 +1,10 @@
-# CashETH pitch (8 slides, about 3 minutes)
+# CredETH pitch (8 slides, about 3 minutes)
 
 Slide-by-slide outline with what to say. The live demo segment follows [DEMO_SCRIPT.md](DEMO_SCRIPT.md). Figures are linked to their sources; business detail is in [BUSINESS.md](BUSINESS.md) and network numbers in [NETWORK_IMPACT.md](NETWORK_IMPACT.md).
 
 ## 1. Title
 
-**CashETH: invoices your agents can spend.** Autonomous working capital for AI agents, on Hedera.
+**CredETH: invoices your agents can spend.** Autonomous working capital for AI agents, on Hedera.
 
 ## 2. The problem
 
@@ -20,11 +20,11 @@ A seller agent turns an invoice **its customer has signed** into USDC credit. It
 
 Upload → buyer signs (EIP-712) → verify (KYA, dedupe, score) → register (NFT + HCS) → lenders ship Aqua strategies → fund in one transaction through the modified SwapVM → workers spend over x402 from 2-of-2 wallets → repay, lenders first.
 
-Show the architecture diagram (`diagrams/architecture-hedera.png`).
+Show the architecture diagram (`diagrams/credeth-architecture.png`).
 
 ## 5. Live demo
 
-Claude Code as the seller agent (`/casheth-demo`): hit a paid API and get a 402, raise credit against a new invoice, buy the data over x402 with that credit, settle the loan. Every step prints a HashScan link.
+Claude Code as the seller agent (`/credeth-demo`): hit a paid API and get a 402, raise credit against a new invoice, buy the data over x402 with that credit, settle the loan. Every step prints a HashScan link.
 
 ## 6. Why Hedera, and what is new
 

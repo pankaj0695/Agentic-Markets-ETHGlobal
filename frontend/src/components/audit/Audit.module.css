@@ -1,4 +1,4 @@
-/* Public audit pages (/audit/reserves, /audit/agents, /operator): tiles, tables and status badges on the CashETH theme. */
+/* Public audit pages (/audit/reserves, /audit/agents, /operator): tiles, tables and status badges on the CredETH ember theme. */
 
 .head {
   display: grid;
@@ -6,15 +6,19 @@
 }
 .kicker {
   margin: 0;
-  color: var(--muted);
+  width: fit-content;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.4);
+  background: rgb(var(--accent-rgb) / 0.07);
+  color: #ffd2b3;
   font-size: 13px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .lede {
   margin: 0;
-  color: var(--ink-2);
-  max-width: 64ch;
+  color: var(--muted);
+  max-width: 60ch;
+  font-size: 16px;
 }
 
 .badge {
@@ -36,9 +40,9 @@
   background: currentColor;
 }
 .badgeOk {
-  color: var(--accent);
-  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
-  background: color-mix(in oklab, var(--accent) 9%, var(--surface));
+  color: var(--good);
+  border-color: rgb(143 227 180 / 0.4);
+  background: rgb(143 227 180 / 0.07);
 }
 .badgeBad {
   color: var(--err);
@@ -60,19 +64,21 @@
   display: grid;
   gap: 4px;
   align-content: start;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+  padding: 18px 20px;
+  border: 1px solid var(--glass-bd);
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgb(255 110 40 / 0.08), transparent 60%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.012));
 }
 .tileLabel {
   color: var(--muted);
   font-size: 13px;
 }
 .tileValue {
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 30px;
+  font-weight: 300;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
 .tileNote {
@@ -80,7 +86,7 @@
   font-size: 12px;
 }
 .pos {
-  color: var(--accent);
+  color: var(--good);
 }
 .neg {
   color: var(--err);
@@ -88,9 +94,9 @@
 
 .tableWrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+  border: 1px solid var(--glass-bd);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.035), rgb(255 255 255 / 0.01));
 }
 .table {
   width: 100%;
@@ -99,7 +105,7 @@
 }
 .table th,
 .table td {
-  padding: 10px 14px;
+  padding: 13px 18px;
   text-align: left;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
@@ -154,11 +160,11 @@
 .entry {
   display: grid;
   gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
-  border-radius: 14px;
-  background: var(--surface);
+  padding: 18px 20px;
+  border: 1px solid var(--glass-bd);
+  border-left: 3px solid var(--good);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.012));
 }
 .entryLoss {
   border-left-color: var(--err);
@@ -171,8 +177,8 @@
   gap: 8px;
 }
 .entryNet {
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .lines {
@@ -205,16 +211,21 @@
 }
 .agentCard {
   display: grid;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+  gap: 10px;
+  padding: 22px;
+  border: 1px solid rgb(255 120 60 / 0.14);
+  border-radius: 22px;
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgb(255 110 40 / 0.14), transparent 60%),
+    linear-gradient(180deg, rgb(58 12 6 / 0.7), rgb(18 8 6 / 0.9));
   color: inherit;
   text-decoration: none;
+  transition: transform 0.25s, border-color 0.25s;
 }
 .agentCard:hover {
-  border-color: var(--line-2);
+  color: inherit;
+  transform: translateY(-3px);
+  border-color: rgb(var(--accent-rgb) / 0.45);
 }
 
 .form {
@@ -223,10 +234,11 @@
   max-width: 520px;
 }
 .input {
-  padding: 10px 12px;
+  height: 48px;
+  padding: 0 18px;
   border: 1px solid var(--line-2);
-  border-radius: 10px;
-  background: var(--bg);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.03);
   color: var(--ink);
   font: inherit;
 }

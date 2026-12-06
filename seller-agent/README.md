@@ -1,9 +1,9 @@
-# CashETH seller agent (LangGraph + Ollama)
+# CredETH seller agent (LangGraph + Ollama)
 
-A local LLM agent that plays the whole CashETH story on Hedera testnet in one run:
+A local LLM agent that plays the whole CredETH story on Hedera testnet in one run:
 
 1. **Discover.** It wants the HBAR price from the teammate's x402 API (`casheth-paid-apis/`, live on Cloud Run). `GET /price-feed?symbols=HBAR` answers `402 Payment Required` (0.50 USDC). It has no working capital.
-2. **Raise credit.** Through the CashETH MCP tools it uploads a fresh invoice (`PO-<unix seconds>`, a new PDF per run), uploads the receivable, asks the **buyer** (a separate agent with its own key) to confirm it, reads the quotes, opens the credit facility and sets a budget for its research worker.
+2. **Raise credit.** Through the CredETH MCP tools it uploads a fresh invoice (`PO-<unix seconds>`, a new PDF per run), uploads the receivable, asks the **buyer** (a separate agent with its own key) to confirm it, reads the quotes, opens the credit facility and sets a budget for its research worker.
 3. **Buy.** Its research worker reserves 0.50 USDC, pays the API over x402 (co-signed spend wallet) and commits the payment. The agent reads the price.
 4. **Settle.** It asks the buyer to repay, checks the receivable is `Repaid`, and writes a summary with every HashScan link.
 
@@ -24,7 +24,7 @@ flowchart LR
 
 State (`src/state.ts`): the messages, the **facts** the run established from tool results (paywall, receivable id, pending id, reservation ids and spend, x402 settlement, repayment tx, `Repaid`), the calls the guard approved, the audit list, the step count and the status.
 
-Tools the model sees (`src/toolset.ts`): `upload_invoice_document`, `upload_receivable`, `get_receivable_status`, `get_quotes`, `open_facility`, `set_budgets` (seller session); `reserve_spend`, `pay_x402`, `commit_spend` (research worker session); and three local tools: `http_get` (free GET on the paid API only, no redirects, 16 KiB cap, decodes the x402 `PAYMENT-REQUIRED` header), `request_buyer_confirmation` and `request_buyer_repayment` (delegated to the scripted buyer agent in `@casheth/agents`; the model never holds the buyer key). The CashETH tool schemas are generated from each session's `tools/list`.
+Tools the model sees (`src/toolset.ts`): `upload_invoice_document`, `upload_receivable`, `get_receivable_status`, `get_quotes`, `open_facility`, `set_budgets` (seller session); `reserve_spend`, `pay_x402`, `commit_spend` (research worker session); and three local tools: `http_get` (free GET on the paid API only, no redirects, 16 KiB cap, decodes the x402 `PAYMENT-REQUIRED` header), `request_buyer_confirmation` and `request_buyer_repayment` (delegated to the scripted buyer agent in `@credeth/agents`; the model never holds the buyer key). The CredETH tool schemas are generated from each session's `tools/list`.
 
 ## What the LLM decides vs what code enforces
 
@@ -39,7 +39,7 @@ Tools the model sees (`src/toolset.ts`): `upload_invoice_document`, `upload_rece
 | | `http_get` refuses other origins and never follows a redirect |
 | | The run counts as `completed` only when `get_receivable_status` returned `Repaid` |
 | | Keys stay in the MCP clients and the buyer wallet: never in prompts, tool schemas, results or the transcript (tested) |
-| | Behind all this, the CashETH server's own checks: token scopes, KYA, budgets, merchant allowlist, policy co-signer |
+| | Behind all this, the CredETH server's own checks: token scopes, KYA, budgets, merchant allowlist, policy co-signer |
 
 A small local model loses track of a twelve-call plan, so the plan node also shows a deterministic **next step** derived from the facts (`src/hint.ts`), e.g. `phase 3: call pay_x402 with {"spendId":"0x…","url":"…"}`. The model still chooses and makes every call; if it errs (a mistyped URL, say), the guard refuses and it corrects itself.
 
@@ -48,7 +48,7 @@ A small local model loses track of a twelve-call plan, so the plan node also sho
 - Node 22, pnpm, `pnpm install && pnpm -r build`.
 - Ollama with the model: `ollama pull qwen3:8b` (`ollama serve` if it is not running).
 - `.env` and `.env.accounts` from the project owner (seller, research worker and buyer accounts, registered and KYA-levelled).
-- The CashETH servers with the demo key flag and the paid API admitted as a merchant origin:
+- The CredETH servers with the demo key flag and the paid API admitted as a merchant origin:
   - `AGENT_KEYS_IN_PROCESS=true` (the server signs `set_budgets` and `pay_x402` for the demo agents),
   - `MERCHANT_ORIGINS=0.0.11333304=https://casheth-paid-apis-177290233934.asia-southeast1.run.app` (docs/API.md section 6).
 - Testnet balances: lender strategies that can fund the invoice (default 1.20 USDC face, 75% advance = 0.90 USDC, sized to the current lender liquidity) and at least 1.20 USDC on the buyer to repay.
@@ -60,11 +60,11 @@ Servers already running (start them with the variables above):
 ```bash
 AGENT_KEYS_IN_PROCESS=true \
 MERCHANT_ORIGINS=0.0.11333304=https://casheth-paid-apis-177290233934.asia-southeast1.run.app \
-  pnpm -F @casheth/auth start     # terminal 1
+  pnpm -F @credeth/auth start     # terminal 1
 AGENT_KEYS_IN_PROCESS=true \
 MERCHANT_ORIGINS=0.0.11333304=https://casheth-paid-apis-177290233934.asia-southeast1.run.app \
-  pnpm -F @casheth/mcp start      # terminal 2
-pnpm seller-agent                 # terminal 3 (= pnpm -F @casheth/seller-agent start)
+  pnpm -F @credeth/mcp start      # terminal 2
+pnpm seller-agent                 # terminal 3 (= pnpm -F @credeth/seller-agent start)
 ```
 
 Or let the agent start them (reuses `agents/src/demo/servers.ts`, which also sets `AGENT_KEYS_IN_PROCESS=true` and starts the local merchant on :3003):
@@ -77,7 +77,7 @@ Options (flags win over the environment):
 
 | Flag | Env | Default |
 |---|---|---|
-| `--model` | `CASHETH_LLM_MODEL` | `qwen3:8b` |
+| `--model` | `CREDETH_LLM_MODEL` | `qwen3:8b` |
 | | `OLLAMA_BASE_URL` | `http://localhost:11434` |
 | `--paid-url` | `SELLER_AGENT_PAID_URL` | `https://casheth-paid-apis-177290233934.asia-southeast1.run.app/price-feed?symbols=HBAR` |
 | `--max-steps` | `SELLER_AGENT_MAX_STEPS` | `30` |
@@ -86,7 +86,7 @@ Options (flags win over the environment):
 | | `SELLER_AGENT_NUM_CTX` | `16384` (Ollama's 4096 default would silently drop the start of the prompt) |
 | `--start-servers` | | off |
 
-`CASHETH_LLM_MODEL` is also read by the MCP server for invoice field extraction; leave it unset unless you want both to use the same model.
+`CREDETH_LLM_MODEL` is also read by the MCP server for invoice field extraction; leave it unset unless you want both to use the same model.
 
 ## What to expect
 
@@ -96,7 +96,7 @@ Each node transition and tool call prints live:
 [plan #8] -> reserve_spend {"amount":"500000","id":"0x…","merchant":"0.0.11333304"}
 [guard] approved reserve_spend
 [tools] reserve_spend ok https://hashscan.io/testnet/transaction/0x…
-[plan #9] -> pay_x402 {"spendId":"0x…","url":"https://casheth-paidapis-…"}
+[plan #9] -> pay_x402 {"spendId":"0x…","url":"https://credeth-paidapis-…"}
 [guard] refused pay_x402: URL_NOT_ALLOWED
 [plan #10] -> pay_x402 {"spendId":"0x…","url":"https://casheth-paid-apis-…/price-feed?symbols=HBAR"}
 ```
@@ -105,4 +105,4 @@ then the status, the receivable id, the x402 settlement and the repayment, the a
 
 ## Tests
 
-`pnpm -F @casheth/seller-agent test`: no network, no Ollama, no testnet. A scripted chat model, fake MCP sessions built from a fake `tools/list`, a fake buyer and a fake fetch cover the routing, the full story, every guard rule, idempotency keys, `maxSteps`, `http_get`, the generated tool set, the hint and that secrets never leak.
+`pnpm -F @credeth/seller-agent test`: no network, no Ollama, no testnet. A scripted chat model, fake MCP sessions built from a fake `tools/list`, a fake buyer and a fake fetch cover the routing, the full story, every guard rule, idempotency keys, `maxSteps`, `http_get`, the generated tool set, the hint and that secrets never leak.

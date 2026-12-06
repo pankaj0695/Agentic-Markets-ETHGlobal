@@ -1,11 +1,11 @@
 /**
  * The orchestrator's dependency object. Every external system sits behind a narrow port so the tool logic can be
  * unit-tested with in-memory fakes; `src/live.ts` implements the ports with viem, the Hiero SDK, the mirror node,
- * `@casheth/aqua` and `@casheth/hedera`.
+ * `@credeth/aqua` and `@credeth/hedera`.
  */
-import type { AquaAddresses, CreditArgs, LenderStrategy, Plan, RiskSlab, ShipResult, SolveInput } from "@casheth/aqua";
-import type { EventStore, HoldStore, IdempotencyLedger } from "@casheth/engine";
-import type { X402Result } from "@casheth/hedera";
+import type { AquaAddresses, CreditArgs, LenderStrategy, Plan, RiskSlab, ShipResult, SolveInput } from "@credeth/aqua";
+import type { EventStore, HoldStore, IdempotencyLedger } from "@credeth/engine";
+import type { X402Result } from "@credeth/hedera";
 import type { Address, Hex } from "viem";
 import type { InvoiceExtractorPort } from "../invoices/extract.js";
 import type { InvoiceStore } from "../invoices/store.js";
@@ -267,7 +267,7 @@ export interface StatsProvider {
   agentStats(address: Address): Promise<AgentStats>;
   listLenders(): Promise<LenderYield[]>;
   lenderYield(address: Address): Promise<LenderYield>;
-  /** Every facility the lender opened a position in (Cash2ETH credit officer context). */
+  /** Every facility the lender opened a position in (CredETH credit officer context). */
   lenderPositions(address: Address): Promise<LenderPosition[]>;
 }
 
@@ -311,7 +311,7 @@ export interface Orchestrator {
   spendWallets: SpendWalletPort;
   events: EventStore;
   idempotency: IdempotencyLedger;
-  /** Cash2ETH facility holds, checked on `reserve_spend`. */
+  /** CredETH facility holds, checked on `reserve_spend`. */
   holds: HoldStore;
   pending: PendingStore;
   /** Uploaded invoice documents (bytes and metadata on disk). */

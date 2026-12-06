@@ -1,6 +1,6 @@
 /** Access tokens (RFC 9068 shape): ES256 JWT, `typ: at+jwt`, audience = MCP resource, 10 minutes. */
 import { randomUUID } from "node:crypto";
-import type { AccessTokenClaims } from "@casheth/shared";
+import type { AccessTokenClaims } from "@credeth/shared";
 import { importJWK, jwtVerify, SignJWT } from "jose";
 import { ACCESS_TOKEN_ALG, type SigningKey } from "./keys.js";
 import type { AgentRecord } from "./kya.js";

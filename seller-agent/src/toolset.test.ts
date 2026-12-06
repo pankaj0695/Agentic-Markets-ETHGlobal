@@ -1,4 +1,4 @@
-import { ToolCallError } from "@casheth/agents";
+import { ToolCallError } from "@credeth/agents";
 import { describe, expect, it } from "vitest";
 import { buildToolset } from "./toolset.js";
 import { fakeSession, type RecordedCall } from "./test/fakes.js";
@@ -18,7 +18,7 @@ async function setup(answers: Record<string, unknown> = {}) {
 const names = (specs: { function: { name: string } }[]) => specs.map((s) => s.function.name).sort();
 
 describe("buildToolset", () => {
-  it("offers the model the seller's and the worker's CashETH tools from tools/list plus the local tools, nothing else", async () => {
+  it("offers the model the seller's and the worker's CredETH tools from tools/list plus the local tools, nothing else", async () => {
     const { toolset } = await setup();
     expect(names(toolset.specs)).toEqual(
       [

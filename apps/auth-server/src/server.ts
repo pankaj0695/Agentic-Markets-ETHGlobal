@@ -1,9 +1,9 @@
 /**
- * CashETH OAuth 2.1 authorization server: RFC 7523 JWT-bearer for agents (KYA-checked) and JWKS for the MCP
+ * CredETH OAuth 2.1 authorization server: RFC 7523 JWT-bearer for agents (KYA-checked) and JWKS for the MCP
  * resource server. With `AUTH_DEMO_GRANT=true` it also serves the demo authorization-code + PKCE grant for human
  * MCP clients such as Claude Code (SDK `mcpAuthRouter`: dynamic registration, consent page, refresh tokens).
  */
-import { ALL_SCOPES, type Env } from "@casheth/shared";
+import { ALL_SCOPES, type Env } from "@credeth/shared";
 import { createOAuthMetadata, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import express from "express";
 import { getAddress, isAddress } from "viem";
@@ -11,7 +11,7 @@ import { AuthError } from "./assertion.js";
 import { handleJwtBearerGrant, JtiReplayCache, JWT_BEARER_GRANT, type KyaEvidenceVerifier, skyfireEvidenceVerifier } from "./jwtBearer.js";
 import type { SigningKey } from "./keys.js";
 import type { KyaReader } from "./kya.js";
-import { CashEthOAuthProvider } from "./provider.js";
+import { CredEthOAuthProvider } from "./provider.js";
 
 export interface AuthAppDeps {
   env: Env;
@@ -29,7 +29,7 @@ function optionalString(env: Env, key: string): string | undefined {
 }
 
 /** RFC 8414 metadata: the SDK's auth-code metadata plus JWT-bearer when the demo grant is on, JWT-bearer alone otherwise. */
-function authServerMetadata(provider: CashEthOAuthProvider, issuer: URL, demoGrant: boolean) {
+function authServerMetadata(provider: CredEthOAuthProvider, issuer: URL, demoGrant: boolean) {
   const jwks_uri = new URL("/.well-known/jwks.json", issuer).href;
   if (demoGrant) {
     const sdk = createOAuthMetadata({ provider, issuerUrl: issuer, scopesSupported: [...ALL_SCOPES] });
@@ -49,7 +49,7 @@ function authServerMetadata(provider: CashEthOAuthProvider, issuer: URL, demoGra
 export function createAuthApp(deps: AuthAppDeps): express.Application {
   const { kya, keys, issuer, resource } = deps;
   const demoGrant = optionalString(deps.env, "AUTH_DEMO_GRANT") === "true";
-  const provider = new CashEthOAuthProvider({ kya, keys, issuer, resource });
+  const provider = new CredEthOAuthProvider({ kya, keys, issuer, resource });
   const skyfireIssuer = optionalString(deps.env, "SKYFIRE_JWKS_ISSUER");
   const kyaEvidence = deps.kyaEvidence ?? (skyfireIssuer ? skyfireEvidenceVerifier(skyfireIssuer) : undefined);
   const jti = new JtiReplayCache();

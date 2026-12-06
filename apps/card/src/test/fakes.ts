@@ -1,11 +1,11 @@
 /** In-memory test doubles for the card service's ports. Later tasks add their fakes here. */
 import type { Buffer } from "node:buffer";
-import { computeReceivableId } from "@casheth/shared";
+import { computeReceivableId } from "@credeth/shared";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import { CreditDeclined, type CreditPort, type FinanceOptions, type ReceivableLookup } from "../credit.js";
 import type { JudgePort } from "../evaluate.js";
 import type { PayoutPort, WorkerPort } from "../service.js";
-import type { ChargebackNotice } from "@casheth/shared";
+import type { ChargebackNotice } from "@credeth/shared";
 import {
   BroadcastRejected,
   CoverEventMissing,

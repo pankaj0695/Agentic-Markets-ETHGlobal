@@ -1,10 +1,10 @@
 /**
- * The CashETH wallet as an MCP server: Claude Code calls these tools to act with the demo agents' own keys, which
+ * The CredETH wallet as an MCP server: Claude Code calls these tools to act with the demo agents' own keys, which
  * stay in this local process. Every tool result is one JSON text item; a refusal or failure sets `isError` and
  * carries a `code`, and nothing was signed or sent unless the result says so.
  */
-import { SendCallsError, sendInOrder, signConfirmation, type CallSender, type Calldata, type WireTypedData } from "@casheth/agents";
-import { hashscan, type Addresses } from "@casheth/shared";
+import { SendCallsError, sendInOrder, signConfirmation, type CallSender, type Calldata, type WireTypedData } from "@credeth/agents";
+import { hashscan, type Addresses } from "@credeth/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { formatEther, formatUnits, getAddress, isAddress, isHex, type Address, type Hex } from "viem";
@@ -99,7 +99,7 @@ const link = (hashes: Hex[], calls: Calldata[]) =>
   hashes.map((txHash, index) => ({ index, description: calls[index]!.description, txHash, hashscan: hashscan.tx(txHash) }));
 
 export function createWalletServer(deps: WalletDeps): McpServer {
-  const server = new McpServer({ name: "casheth-wallet", version: "0.0.0" });
+  const server = new McpServer({ name: "credeth-wallet", version: "0.0.0" });
   /** Successful batches by (account, calls): an identical repeat (a retry after a lost answer) replays, never resends. */
   const done = new Map<string, Record<string, unknown>>();
   /** One batch in flight per account, so two batches never race for a nonce. */
@@ -115,7 +115,7 @@ export function createWalletServer(deps: WalletDeps): McpServer {
     "sign_receivable_confirmation",
     {
       description:
-        "Signs the buyer's EIP-712 ReceivableConfirmation from a CashETH upload_receivable result and returns { pendingId, signature } " +
+        "Signs the buyer's EIP-712 ReceivableConfirmation from a CredETH upload_receivable result and returns { pendingId, signature } " +
         "for confirm_receivable. Refuses typed data that is not for the deployed ReceivableRegistry, that names another buyer than " +
         "`account`, or that pays anyone but the RepaymentRouter in USDC.",
       inputSchema: {
@@ -146,13 +146,13 @@ export function createWalletServer(deps: WalletDeps): McpServer {
     "send_calls",
     {
       description:
-        "Signs and sends, in order, the calldata a CashETH tool returned in calldata mode (repay_receivable, fund_agents, close_strategy) " +
+        "Signs and sends, in order, the calldata a CredETH tool returned in calldata mode (repay_receivable, fund_agents, close_strategy) " +
         "from the named account. Only USDC/tUSDT approve (exact, to the RepaymentRouter or Aqua, at most the wallet's per-call cap), " +
         "RepaymentRouter.repay and Aqua ship/dock are allowed; the whole batch is checked before anything is sent. Stops at the first " +
         "failure and reports what was already sent. Returns a HashScan link per transaction.",
       inputSchema: {
         account: z.string().describe('Wallet account label, e.g. "buyer" (see list_accounts)'),
-        calls: z.array(CallSchema).min(1).max(8).describe("The `calls` array of the CashETH tool result, unchanged"),
+        calls: z.array(CallSchema).min(1).max(8).describe("The `calls` array of the CredETH tool result, unchanged"),
       },
     },
     ({ account, calls: input }) =>

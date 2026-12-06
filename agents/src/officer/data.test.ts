@@ -4,7 +4,7 @@ import { guardedFetch, parsePriceFeed, priceFeedPort, quotePrice, requiredAmount
 /** Recorded from casheth-paid-apis `GET /price-feed?symbols=HBAR,ETH,BTC` (src/services.js `priceFeed`). */
 const RECORDED = {
   service: "price-feed",
-  source: "casheth-demo-oracle",
+  source: "credeth-demo-oracle",
   quote: "USD",
   asOf: "2026-12-05T10:00:00.000Z",
   prices: [

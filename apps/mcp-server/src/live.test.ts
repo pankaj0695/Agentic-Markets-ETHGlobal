@@ -1,5 +1,5 @@
-import { creditArgs } from "@casheth/aqua";
-import { AquaRouterAbi, CreditFacilityAbi, RepaymentRouterAbi, type Env } from "@casheth/shared";
+import { creditArgs } from "@credeth/aqua";
+import { AquaRouterAbi, CreditFacilityAbi, RepaymentRouterAbi, type Env } from "@credeth/shared";
 import { BaseError, decodeFunctionData, encodeErrorResult, erc20Abi, getAddress, keccak256, maxUint256, RawContractError, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { merchantOrigins, type AgentKeyRole, type McpConfig } from "./config.js";

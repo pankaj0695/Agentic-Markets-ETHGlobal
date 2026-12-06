@@ -1,5 +1,5 @@
 /**
- * Cash2ETH owner app data: the treasury (`GET /treasury` on the MCP read API, proxied from the bridge), the credit
+ * CredETH owner app data: the treasury (`GET /treasury` on the MCP read API, proxied from the bridge), the credit
  * officer's decisions and holds, and the bridge's meta-transaction endpoints (`POST /meta/build`, `POST /meta/submit`).
  *
  * The owner signs the meta-transaction's raw EIP-712 digest (`unsigned.message`) with the vault key: the contract

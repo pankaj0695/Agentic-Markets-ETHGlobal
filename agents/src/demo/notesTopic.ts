@@ -1,6 +1,6 @@
 /** The agent-notes HCS topic: created once without a submit key, remembered in `.env.accounts`, reused afterwards. */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { hashscan, type Env } from "@casheth/shared";
+import { hashscan, type Env } from "@credeth/shared";
 import type { StepResult } from "./types.js";
 
 /** Appends `KEY=value` on its own line, whether or not the file ends with a newline; creates the file if needed. */

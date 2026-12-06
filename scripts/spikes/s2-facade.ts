@@ -11,8 +11,8 @@
  *               after each step (0 -> 500000 -> 0).
  */
 import { existsSync } from "node:fs";
-import { mirror } from "@casheth/hedera";
-import { hashscan } from "@casheth/shared";
+import { mirror } from "@credeth/hedera";
+import { hashscan } from "@credeth/shared";
 import { getAddress, parseAbi, type Address } from "viem";
 import { env, forgeDeploy, mirrorGet, pub, readJson, ROOT, send, wallet, writeJson, type Deployed, type TxRecord, type Gas } from "./lib.js";
 

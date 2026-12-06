@@ -45,10 +45,10 @@ export function RunsView(props: ViewProps & { runId?: string }) {
                     <tr key={run.id} className={styles.rowClick} onClick={() => go({ view: "runs", run: run.id })}>
                       <td className={styles.whoName}>{run.title}</td>
                       <td>{setup ? <span className={styles.when}>Registrations, strategies</span> : <StatusChip kind={run.status} />}</td>
-                      <td className={styles.mono}>{run.amount ? formatUsdc(run.amount) : "—"}</td>
+                      <td className={styles.mono}>{run.amount ? formatUsdc(run.amount) : "-"}</td>
                       <td>
                         {setup ? (
-                          <span className={styles.when}>—</span>
+                          <span className={styles.when}>-</span>
                         ) : (
                           <span className={styles.dots} aria-label={`${run.steps.filter((s) => s.done).length} of 5 steps done`}>
                             {run.steps.map((s) => (

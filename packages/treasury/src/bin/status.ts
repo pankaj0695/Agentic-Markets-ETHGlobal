@@ -1,4 +1,4 @@
-/** `pnpm -F @casheth/treasury treasury:status [--json]`: read-only; needs no key. */
+/** `pnpm -F @credeth/treasury treasury:status [--json]`: read-only; needs no key. */
 import { formatStatus, treasuryStatus } from "../status.js";
 import { main, requireTargets, requireTreasury, setup } from "./common.js";
 

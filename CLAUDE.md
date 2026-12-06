@@ -4,7 +4,7 @@ Read `AGENTS.md` first: it holds the project context, conventions, testnet gotch
 
 ## Using this project
 
-Cash2ETH finances AI agents on Hedera testnet: lenders advance USDC against a receivable (an invoice, or a customer's card hold), the agent spends it on paid x402 APIs, and the payment repays the lenders.
+CredETH finances AI agents on Hedera testnet: lenders advance USDC against a receivable (an invoice, or a customer's card hold), the agent spends it on paid x402 APIs, and the payment repays the lenders.
 
 Setup (Node 22+, pnpm 11, Foundry; Stripe CLI for card jobs):
 
@@ -17,7 +17,7 @@ The gitignored `.env`, `.env.accounts` and `.env.card-signers` come from the pro
 | Task | Command |
 |---|---|
 | Auth (:4020) and MCP (:4030) servers | `pnpm servers` |
-| x402 merchant (:3003) | `pnpm -F @casheth/merchant start` |
+| x402 merchant (:3003) | `pnpm -F @credeth/merchant start` |
 | Invoice-financing demo, end to end | `pnpm demo` |
 | Card-financing backend (:4050), full steps | [docs/CARD_RUN.md](docs/CARD_RUN.md) |
 | Card attestors | `scripts/card-demo/attestors.sh start\|stop\|health` |
@@ -27,10 +27,10 @@ The gitignored `.env`, `.env.accounts` and `.env.card-signers` come from the pro
 | Proof of reserves | `pnpm card:reconcile` |
 | Governance changes (Council and Timelock) | `pnpm card:gov status` |
 | Frontend (:3000) | `pnpm -F frontend dev` |
-| Card service in memory for frontend work (:4051, nothing moves) | `pnpm -F @casheth/card dev:fake`, then the frontend with `NEXT_PUBLIC_CARD_URL=http://127.0.0.1:4051 NEXT_PUBLIC_CARD_HCS_TOPIC_ID=` |
+| Card service in memory for frontend work (:4051, nothing moves) | `pnpm -F @credeth/card dev:fake`, then the frontend with `NEXT_PUBLIC_CARD_URL=http://127.0.0.1:4051 NEXT_PUBLIC_CARD_HCS_TOPIC_ID=` |
 | Tests | `pnpm -r test`, and `forge test` in `contracts/` |
 
-Where things are documented: card jobs design and API in [docs/CARD_JOBS.md](docs/CARD_JOBS.md), frontend ideas in [frontend-notes.md](frontend-notes.md), read API in [docs/API.md](docs/API.md), deployed addresses in `deployments/testnet/`.
+Where things are documented: card jobs design and API in [docs/CARD_JOBS.md](docs/CARD_JOBS.md), frontend ideas in [docs/FRONTEND_NOTES.md](docs/FRONTEND_NOTES.md), read API in [docs/API.md](docs/API.md), deployed addresses in `deployments/testnet/`.
 
 ## Rules
 

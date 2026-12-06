@@ -5,7 +5,7 @@
  * bodies of the chosen signers (an evaluator's checks, say) are kept as well, read through `collect`'s own fetch with
  * the same size cap.
  */
-import { SignerSetAbi } from "@casheth/shared";
+import { SignerSetAbi } from "@credeth/shared";
 import type { Address, PublicClient } from "viem";
 import { MAX_SIGNER_RESPONSE_BYTES, QuorumError, collect, type CollectOptions, type Quorum, type SignerEndpoint } from "../signers/client.js";
 

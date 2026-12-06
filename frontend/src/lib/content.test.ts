@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DOC_NAV, ERROR_CODES, LIFECYCLE, MCP_ERROR_CODES, MCP_TOOLS, READ_API, REGISTRY_RULES, ROLE_COLOR } from "./content";
+import { DOC_NAV, ERROR_CODES, MCP_ERROR_CODES, MCP_TOOLS, READ_API, REGISTRY_RULES, ROLE_COLOR } from "./content";
 
 describe("docs content", () => {
   it("documents every error code a registry rule can raise", () => {
@@ -57,11 +57,5 @@ describe("docs content", () => {
   it("has unique sidebar section ids", () => {
     const ids = Object.values(DOC_NAV).flatMap((g) => g.map(([id]) => id));
     expect(new Set(ids).size).toBe(ids.length);
-  });
-});
-
-describe("lifecycle", () => {
-  it("has eight numbered steps in order", () => {
-    expect(LIFECYCLE.map((s) => s.n)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08"]);
   });
 });

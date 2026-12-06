@@ -10,7 +10,7 @@ import { TestStablecoin } from "../src/core/TestStablecoin.sol";
 import { CashEthTaker } from "../src/core/CashEthTaker.sol";
 import { IHRC719 } from "../src/hedera/IHRC719.sol";
 
-/// @notice C4: deploys CashETH's own Aqua registry (`AquaRouter`, owner = operator; spike S1's registry is left
+/// @notice C4: deploys CredETH's own Aqua registry (`AquaRouter`, owner = operator; spike S1's registry is left
 ///         untouched), the modified SwapVM router `CashEthSwapVMRouter` (Aqua opcodes + `ReceivableCredit`),
 ///         the on-chain `CashEthOrderBuilder`, the test stablecoin tUSDT (owner = operator) and the trader's
 ///         `CashEthTaker` (owner = operator). The one-time `rcn.wire` / `facility.wire` and the tUSDT mints are

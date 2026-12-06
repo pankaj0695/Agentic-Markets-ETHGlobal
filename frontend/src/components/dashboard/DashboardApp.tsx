@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import a from "@/components/admin/Admin.module.css";
-import { Logo } from "@/components/Logo";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { SiteNav } from "@/components/SiteNav";
 import { API_URL, HCS_TOPIC_ID, type AgentStats } from "@/lib/admin/api";
 import { relativeTime, shortAddress } from "@/lib/admin/format";
 import { narrateAll } from "@/lib/admin/narrate";
@@ -21,18 +20,17 @@ import { SELLER_NAV, SellerPage } from "./SellerView";
 import type { RoleViewProps, SectionDef } from "./types";
 import { WORKER_NAV, WorkerPage } from "./WorkerView";
 
-export const SAVED_AGENT_KEY = "casheth-dashboard-agent";
+export const SAVED_AGENT_KEY = "credeth-dashboard-agent";
 
 const ACTIVITY: SectionDef = {
   id: "activity",
   label: "Activity log",
   icon: Icons.activity,
   title: "MCP activity log",
-  description: "Every CashETH MCP call that concerns this agent, newest first. Click a row for the full record",
+  description: "Every MCP call for this agent, newest first.",
 };
 const NAV: Record<AgentStats["role"], SectionDef[]> = { seller: SELLER_NAV, buyer: BUYER_NAV, lender: LENDER_NAV, worker: WORKER_NAV };
 const PAGES = { seller: SellerPage, buyer: BuyerPage, lender: LenderPage, worker: WorkerPage };
-const ROLE_ORDER: AgentStats["role"][] = ["seller", "buyer", "lender", "worker"];
 
 function subscribeHash(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -60,47 +58,18 @@ function useNow(intervalMs = 1000): number {
 }
 
 const CONN: Record<ConnStatus, { label: string; cls: string }> = {
-  live: { label: "Live · MCP connected", cls: a.connLive },
+  live: { label: "Live", cls: a.connLive },
   offline: { label: "MCP offline", cls: a.connOffline },
   loading: { label: "Connecting…", cls: a.connLoading },
 };
 
-function TopBar({ status, agents, current, onPick }: { status: ConnStatus; agents: AgentStats[]; current?: AgentStats; onPick(id?: string): void }) {
+function Conn({ status }: { status: ConnStatus }) {
   const conn = CONN[status];
-  const sorted = [...agents].sort((x, y) => ROLE_ORDER.indexOf(x.role) - ROLE_ORDER.indexOf(y.role) || x.label.localeCompare(y.label));
   return (
-    <header className={a.bar}>
-      <div className={a.brand}>
-        <Logo size={20} />
-        <span className={a.brandTag}>Agent dashboard</span>
-      </div>
-      <span className={a.netPill}>
-        Network <b>Hedera testnet</b>
-      </span>
-      {agents.length > 0 && (
-        <label className={d.switcher}>
-          <span className={d.hideSm}>Agent</span>
-          <select aria-label="Agent" value={current?.address.toLowerCase() ?? ""} onChange={(e) => onPick(e.target.value || undefined)}>
-            <option value="">All agents…</option>
-            {sorted.map((x) => (
-              <option key={x.address} value={x.address.toLowerCase()}>
-                {x.label || x.address} · {x.role}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className={a.barRight}>
-        <a className={`${d.barLink} ${d.hideSm}`} href="/docs">
-          Docs
-        </a>
-        <span className={`${a.conn} ${conn.cls}`} role="status" aria-label={conn.label}>
-          <i />
-          <span>{conn.label}</span>
-        </span>
-        <ThemeToggle variant="icon" />
-      </div>
-    </header>
+    <span className={`${a.conn} ${conn.cls}`} role="status" aria-label={conn.label}>
+      <i />
+      <span>{conn.label}</span>
+    </span>
   );
 }
 
@@ -115,22 +84,21 @@ function SideNav({ me, sections, view, counts, accountUrl, onView, onSwitch }: N
     </button>
   );
   return (
-    <nav className={a.nav} aria-label="Agent console">
+    <nav className={d.side} aria-label="Agent console">
       <NavAgent me={me} onSwitch={onSwitch} />
-      <div className={a.navGroup}>{me.role} console</div>
+      <div className={a.navGroup}>{me.role}</div>
       {sections.map(item)}
-      <div className={a.navGroup}>Monitor</div>
       {item(ACTIVITY)}
       <div className={a.navGroup}>Proof</div>
       <a className={a.navItem} href={accountUrl} target="_blank" rel="noopener noreferrer">
         <Icons.wallet />
-        HashScan account ↗
+        Account ↗
       </a>
       <a className={a.navItem} href={`https://hashscan.io/testnet/topic/${HCS_TOPIC_ID}`} target="_blank" rel="noopener noreferrer">
         <Icons.proof />
-        Hedera audit log ↗
+        Audit log ↗
       </a>
-      <div className={a.navFoot}>Read-only. This page holds no keys; it reads the MCP read API and the Hedera mirror node.</div>
+      <div className={a.navFoot}>Read-only. No keys on this page.</div>
     </nav>
   );
 }
@@ -138,7 +106,7 @@ function SideNav({ me, sections, view, counts, accountUrl, onView, onSwitch }: N
 type Deps = { useData?: () => AdminData; loadWallet?: typeof fetchWallet; loadReceivable?: ReceivableLoader };
 
 /**
- * Public agent dashboard: pick a seller, buyer or lender agent registered with the CashETH MCP server and follow
+ * Public agent dashboard: pick a seller, buyer or lender agent registered with the CredETH MCP server and follow
  * everything it does through the MCP, in a console laid out by section. No sign-in: it reads the public read API
  * and the Hedera mirror node only. Dependencies are injectable for tests.
  */
@@ -214,10 +182,10 @@ export function DashboardApp({ useData = useAdminData, loadWallet = fetchWallet,
   const agentsKnown = data.statsReady || data.sample;
 
   const banner = data.sample && (
-    <div className={a.banner} role="note">
+    <div className={d.offline} role="note">
       <b>Sample data · MCP server offline</b>
       <span>
-        — start the MCP server on <code>{API_URL}</code> to follow your live agents
+        Start it on <code>{API_URL}</code> for live agents
       </span>
     </div>
   );
@@ -225,10 +193,11 @@ export function DashboardApp({ useData = useAdminData, loadWallet = fetchWallet,
   if (!me) {
     return (
       <div className={a.app}>
-        <TopBar status={data.status} agents={data.agents} onPick={pick} />
-        {banner}
+        <SiteNav />
         <main className={d.main}>
+          {banner}
           <AgentPicker
+            badge={!data.sample && <Conn status={data.status} />}
             agents={data.agents}
             status={agentsKnown ? data.status : "loading"}
             lastSeen={lastSeen}
@@ -251,9 +220,8 @@ export function DashboardApp({ useData = useAdminData, loadWallet = fetchWallet,
 
   return (
     <div className={a.app}>
-      <TopBar status={data.status} agents={data.agents} current={me} onPick={pick} />
-      {banner}
-      <div className={a.body}>
+      <SiteNav />
+      <div className={d.shell}>
         <SideNav
           me={me}
           sections={sections}
@@ -263,12 +231,18 @@ export function DashboardApp({ useData = useAdminData, loadWallet = fetchWallet,
           onView={go}
           onSwitch={() => pick(undefined)}
         />
-        <main className={a.main}>
+        <main className={d.content}>
+          {banner}
           <PageHeader
             crumbs={[{ label: "Agents", onClick: () => pick(undefined) }, { label: name, ...(overview ? {} : { onClick: () => go("overview") }) }, ...(overview ? [] : [{ label: section.label }])]}
             title={overview ? name : section.title}
-            description={overview ? `${me.role.charAt(0).toUpperCase()}${me.role.slice(1)} agent · ${section.description}` : section.description}
-            actions={<span className={d.updated}>{updated}</span>}
+            description={overview ? `${me.role.charAt(0).toUpperCase()}${me.role.slice(1)} agent` : section.description}
+            actions={
+              <>
+                <span className={d.updated}>{updated}</span>
+                {!data.sample && <Conn status={data.status} />}
+              </>
+            }
           />
           {section.id === "activity" ? <McpLog items={log} raw={raw} nowMs={nowMs} agentName={name} /> : <Page {...props} view={section.id} />}
         </main>

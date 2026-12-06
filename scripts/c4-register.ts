@@ -29,7 +29,7 @@ import {
   mirror,
   transferUsdc,
   type AuditEvent,
-} from "@casheth/hedera";
+} from "@credeth/hedera";
 import {
   ReceivableRegistryAbi,
   computeReceivableId,
@@ -40,7 +40,7 @@ import {
   receivableDomain,
   signReceivableConfirmation,
   type ReceivableConfirmation,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import {
   BaseError,
   ContractFunctionRevertedError,

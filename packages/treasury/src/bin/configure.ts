@@ -1,5 +1,5 @@
 /**
- * `pnpm -F @casheth/treasury treasury:configure`: sends the guard-config and role-config batches the account still
+ * `pnpm -F @credeth/treasury treasury:configure`: sends the guard-config and role-config batches the account still
  * lacks (owner signs, broadcaster submits), then requires every flow to be open. Safe to re-run.
  */
 import { ROLE_SET_VERSION } from "../batches.js";

@@ -19,7 +19,7 @@ import {
   settlementDomain,
   stakeVaultDomain,
   type CardTypedData,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import type express from "express";
 import { getAddress, isAddress, keccak256, toHex, type Address, type Hex, type LocalAccount } from "viem";
 import { z } from "zod";

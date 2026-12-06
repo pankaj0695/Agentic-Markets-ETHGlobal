@@ -1,5 +1,5 @@
-import { AquaRouterAbi, CreditFacilityAbi, ReceivableRegistryAbi, RepaymentRouterAbi } from "@casheth/shared";
-import type { LenderStrategy } from "@casheth/aqua";
+import { AquaRouterAbi, CreditFacilityAbi, ReceivableRegistryAbi, RepaymentRouterAbi } from "@credeth/shared";
+import type { LenderStrategy } from "@credeth/aqua";
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, toHex, type Abi, type AbiEvent, type Address, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { hcsMessage } from "./orchestrator/audit.js";

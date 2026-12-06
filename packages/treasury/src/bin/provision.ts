@@ -1,5 +1,5 @@
 /**
- * `pnpm -F @casheth/treasury treasury:provision`: mints the treasury BasicAccount on Base Sepolia (owner key sends the
+ * `pnpm -F @credeth/treasury treasury:provision`: mints the treasury BasicAccount on Base Sepolia (owner key sends the
  * mint directly; it needs Base Sepolia ETH) and writes deployments/base-sepolia/treasury.json. Safe to re-run.
  */
 import { addressOf } from "../clients.js";

@@ -1,9 +1,9 @@
 /**
- * The officer's mandate from the `OFFICER_*` and `TOPUP_*` environment (CASH2ETH_BUILD.md section 8). When
- * `TOPUP_ADDRESS` is set, the two top-up limits must equal the deployed `Cash2EthTopUp` caps, so the policy and
+ * The officer's mandate from the `OFFICER_*` and `TOPUP_*` environment (docs/CREDETH_BUILD.md section 8). When
+ * `TOPUP_ADDRESS` is set, the two top-up limits must equal the deployed `CredEthTopUp` caps, so the policy and
  * the contract can never disagree.
  */
-import type { OfficerMandate, OfficerSlab } from "@casheth/engine";
+import type { OfficerMandate, OfficerSlab } from "@credeth/engine";
 import { createPublicClient, http, parseAbi, type Address } from "viem";
 import { baseSepolia } from "viem/chains";
 
@@ -67,7 +67,7 @@ export type TopUpCaps = { small: bigint; large: bigint };
 export function checkTopUpCaps(m: OfficerMandate, caps: TopUpCaps): void {
   if (m.instantTopUpUsdc !== caps.small || m.reviewedTopUpUsdc !== caps.large) {
     throw new Error(
-      `officer top-up limits (instant ${m.instantTopUpUsdc}, reviewed ${m.reviewedTopUpUsdc} units) differ from Cash2EthTopUp ` +
+      `officer top-up limits (instant ${m.instantTopUpUsdc}, reviewed ${m.reviewedTopUpUsdc} units) differ from CredEthTopUp ` +
         `(SMALL_CAP ${caps.small}, LARGE_CAP ${caps.large}): set TOPUP_SMALL_CAP_USDC / TOPUP_LARGE_CAP_USDC to the deployed caps`,
     );
   }
@@ -75,7 +75,7 @@ export function checkTopUpCaps(m: OfficerMandate, caps: TopUpCaps): void {
 
 const TOPUP_CAPS_ABI = parseAbi(["function SMALL_CAP() view returns (uint256)", "function LARGE_CAP() view returns (uint256)"]);
 
-/** Reads `SMALL_CAP` and `LARGE_CAP` from the deployed `Cash2EthTopUp` on Base Sepolia. */
+/** Reads `SMALL_CAP` and `LARGE_CAP` from the deployed `CredEthTopUp` on Base Sepolia. */
 export async function readTopUpCaps(rpcUrl: string, topUp: Address): Promise<TopUpCaps> {
   const client = createPublicClient({ chain: baseSepolia, transport: http(rpcUrl) });
   const [small, large] = await Promise.all([

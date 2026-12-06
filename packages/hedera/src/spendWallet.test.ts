@@ -1,4 +1,4 @@
-import { loadEnv, type Env } from "@casheth/shared";
+import { loadEnv, type Env } from "@credeth/shared";
 import { AccountId, Client, PrivateKey, TransactionId, type AccountAllowanceApproveTransaction } from "@hiero-ledger/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mirror } from "./mirror.js";
@@ -125,7 +125,7 @@ describe("decodeMirrorKey (offline)", () => {
   });
 });
 
-// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @casheth/hedera test
+// Live testnet suites run only with `LIVE=1` (they need .env): LIVE=1 pnpm -F @credeth/hedera test
 describe.skipIf(!process.env.LIVE)("spend wallets (live testnet)", () => {
   it("spend wallet has a 2-of-2 key list on the mirror node", async (ctx) => {
     const env = loadEnv();

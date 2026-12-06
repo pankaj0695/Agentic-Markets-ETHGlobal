@@ -4,8 +4,8 @@
  * The server stores the bytes, anchors their hashes on the HCS audit topic (optionally copies them to HFS) and reads
  * the printed fields so `upload_receivable` can check them against the terms the seller submits.
  */
-import { verifyInvoiceFields, type InvoiceFields, type InvoiceVerification } from "@casheth/engine";
-import { hashscan } from "@casheth/shared";
+import { verifyInvoiceFields, type InvoiceFields, type InvoiceVerification } from "@credeth/engine";
+import { hashscan } from "@credeth/shared";
 import { keccak256, type Address, type Hex } from "viem";
 import { hashDocument } from "../invoices/hash.js";
 import { DOCUMENT_TYPES, isDocumentMime, type InvoiceDocumentMeta } from "../invoices/store.js";
@@ -93,7 +93,7 @@ export async function uploadInvoiceDocument(o: Orchestrator, caller: Caller, inp
   let hfsError: string | undefined;
   if (o.hfs) {
     try {
-      meta = { ...meta, hfsFileId: (await o.hfs.store(bytes, `CashETH invoice ${hashes.keccak256}`)).fileId };
+      meta = { ...meta, hfsFileId: (await o.hfs.store(bytes, `CredETH invoice ${hashes.keccak256}`)).fileId };
     } catch (err) {
       hfsError = err instanceof Error ? err.message : String(err);
       o.log("hfs store failed", { keccak256: hashes.keccak256, error: hfsError });

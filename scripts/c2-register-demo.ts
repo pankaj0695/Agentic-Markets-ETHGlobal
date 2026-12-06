@@ -20,7 +20,7 @@
  * new registries to them instead of starting a new file.
  */
 import { existsSync } from "node:fs";
-import { contracts } from "@casheth/hedera";
+import { contracts } from "@credeth/hedera";
 import {
   ReceivableRegistryAbi,
   computeReceivableId,
@@ -31,7 +31,7 @@ import {
   signReceivableConfirmation,
   type Addresses,
   type ReceivableConfirmation,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import {
   BaseError,
   ContractFunctionRevertedError,

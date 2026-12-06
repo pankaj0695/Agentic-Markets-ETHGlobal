@@ -3,7 +3,7 @@
  * unknown kind or a malformed field drops that item (with the reason, so it lands in the decision record). The
  * model never sees keys or builds calldata: execution maps each kind to one MCP tool or helper in code.
  */
-import type { OfficerAction } from "@casheth/engine";
+import type { OfficerAction } from "@credeth/engine";
 import { z } from "zod";
 import type { ChatModel } from "../llm/types.js";
 import { parseUsdc } from "./mandate.js";

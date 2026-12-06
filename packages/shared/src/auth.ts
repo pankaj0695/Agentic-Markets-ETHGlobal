@@ -1,6 +1,6 @@
 /**
  * Agent auth primitives shared by agents (assertion signer) and the authorization server
- * (claims, role -> scope table). See BUILD.md section 5.2-5.3.
+ * (claims, role -> scope table). See docs/BUILD.md section 5.2-5.3.
  *
  * ES256K note: jose v6 is WebCrypto-only and WebCrypto has no secp256k1, so the ES256K JWS
  * (RFC 8812: ECDSA P-256K over SHA-256, 64-byte r||s signature) is produced with node:crypto.
@@ -44,8 +44,8 @@ export const READ_SCOPES = ["receivable:read", "credit:read", "stats:read"] as c
 export const AGENT_ADMIN_SCOPE = "agent:admin";
 
 /**
- * BUILD.md section 5.3 plus plan Addendum A: scopes per role at KYA level >= 2. `stats:read` (agent and lender
- * stats) is granted to every role; `lend:write` (ship and dock lender strategies) and `risk:write` (Cash2ETH:
+ * docs/BUILD.md section 5.3 plus plan Addendum A: scopes per role at KYA level >= 2. `stats:read` (agent and lender
+ * stats) is granted to every role; `lend:write` (ship and dock lender strategies) and `risk:write` (CredETH:
  * facility holds, `mark_overdue`, credit officer decisions) to lenders.
  */
 export const ROLE_SCOPES: Readonly<Record<number, readonly string[]>> = {

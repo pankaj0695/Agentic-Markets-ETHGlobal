@@ -1,4 +1,4 @@
-import { signAgentAssertion } from "@casheth/shared";
+import { signAgentAssertion } from "@credeth/shared";
 import { decodeJwt } from "jose";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

@@ -1,9 +1,9 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { TopicCreateTransaction, TopicMessageSubmitTransaction, type Client } from "@hiero-ledger/sdk";
 import { executeForReceipt } from "./execute.js";
 import { mirror } from "./mirror.js";
 
-/** BUILD.md §12.1. The engine package defines the same union separately; keep them identical. */
+/** docs/BUILD.md §12.1. The engine package defines the same union separately; keep them identical. */
 export type AuditType =
   | "AgentRegistered"
   | "ReceivableUploaded"
@@ -23,16 +23,16 @@ export type AuditType =
   | "Defaulted"
   | "Disputed"
   | "InvoiceDocumentStored"
-  /** Cash2ETH: a lender's spending hold on a facility it funded, and its release. */
+  /** CredETH: a lender's spending hold on a facility it funded, and its release. */
   | "HoldPlaced"
   | "HoldReleased"
-  /** Cash2ETH: `CreditFacility.markOverdue` sent through the MCP server. */
+  /** CredETH: `CreditFacility.markOverdue` sent through the MCP server. */
   | "MarkedOverdue"
-  /** Cash2ETH: one credit officer cycle (HCS carries counts, tx hashes and the rationale hash, never the text). */
+  /** CredETH: one credit officer cycle (HCS carries counts, tx hashes and the rationale hash, never the text). */
   | "OfficerDecision"
-  /** Cash2ETH: the officer bought paid data over x402. */
+  /** CredETH: the officer bought paid data over x402. */
   | "DataPurchased"
-  /** Cash2ETH treasury (Bloxchain on Base Sepolia) and its bridge to Hedera. */
+  /** CredETH treasury (Bloxchain on Base Sepolia) and its bridge to Hedera. */
   | "TreasuryTopUpRequested"
   | "TreasuryTopUpApproved"
   | "TreasuryTopUpCancelled"
@@ -72,7 +72,7 @@ export function encodeAuditMessage(event: AuditEvent): string {
 /** Creates the audit topic. Its submit key is the operator's, so only our orchestrator can write to it. */
 export async function createAuditTopic(
   client: Client,
-  memo = "CashETH audit v1",
+  memo = "CredETH audit v1",
 ): Promise<{ topicId: string; txId: string }> {
   const operatorKey = client.operatorPublicKey;
   if (!operatorKey) throw new Error("createAuditTopic: client has no operator");
@@ -87,7 +87,7 @@ export async function createAuditTopic(
 /** Creates the agents' notes topic. It has no submit key, so any agent account may post to it (the audit topic stays operator-only). */
 export async function createNotesTopic(
   client: Client,
-  memo = "CashETH agent notes v1",
+  memo = "CredETH agent notes v1",
 ): Promise<{ topicId: string; txId: string }> {
   const { receipt, txId } = await executeForReceipt(client, new TopicCreateTransaction().setTopicMemo(memo));
   if (!receipt.topicId) throw new Error("Topic creation returned no topic id");

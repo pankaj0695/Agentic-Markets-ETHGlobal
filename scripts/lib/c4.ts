@@ -2,9 +2,9 @@
  * Shared setup for the live C4 scripts (scripts/c4-ship-strategies.ts, scripts/c4-open-facility.ts): the
  * deployed addresses, lender wallets, once-only HCS events and on-chain revert proofs.
  */
-import type { AquaAddresses, LenderWallet } from "@casheth/aqua";
-import { evmClients, mirror, publishAudit, readAuditMessages, type AuditEvent } from "@casheth/hedera";
-import { hashscan, loadAddresses, type Addresses, type DemoAccount } from "@casheth/shared";
+import type { AquaAddresses, LenderWallet } from "@credeth/aqua";
+import { evmClients, mirror, publishAudit, readAuditMessages, type AuditEvent } from "@credeth/hedera";
+import { hashscan, loadAddresses, type Addresses, type DemoAccount } from "@credeth/shared";
 import { decodeErrorResult, getAddress, type Abi, type Address, type Hex, type WalletClient } from "viem";
 import { env, gasOf, mirrorGet, txRecord, type ContractResult } from "../spikes/lib.js";
 import type { Rejection } from "../c4-state.js";
@@ -22,7 +22,7 @@ function need<T>(name: string, value: T | undefined): T {
 
 export type Deployment = {
   addresses: Addresses;
-  /** The contracts `@casheth/aqua` talks to. */
+  /** The contracts `@credeth/aqua` talks to. */
   aqua: Required<AquaAddresses>;
   creditFacility: Address;
   /** Block of the Aqua registry creation: where log discovery starts. */

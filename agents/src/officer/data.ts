@@ -4,8 +4,8 @@
  * `maxPriceUnits`; the paying fetch is guarded too, so a price change between quote and payment cannot overpay.
  * The purchase is recorded as `DataPurchased` through the cycle's decision record and counts toward the daily budget.
  */
-import { createClientHederaSigner, createX402Fetch, payX402, PrivateKey, type FetchLike, type X402Result } from "@casheth/hedera";
-import { hashscan } from "@casheth/shared";
+import { createClientHederaSigner, createX402Fetch, payX402, PrivateKey, type FetchLike, type X402Result } from "@credeth/hedera";
+import { hashscan } from "@credeth/shared";
 import { z } from "zod";
 import type { DataPort } from "./execute.js";
 import type { PriceSample } from "./types.js";

@@ -1,5 +1,5 @@
-/** `pnpm card` (`pnpm -F @casheth/card start`): the card job service, with a sweep every 30 seconds. */
-import { listenHost, loadEnv } from "@casheth/shared";
+/** `pnpm card` (`pnpm -F @credeth/card start`): the card job service, with a sweep every 30 seconds. */
+import { listenHost, loadEnv } from "@credeth/shared";
 import { loadCardConfig } from "./config.js";
 import { liveCard, logLine, startSweeper } from "./live.js";
 import { createCardApp } from "./server.js";

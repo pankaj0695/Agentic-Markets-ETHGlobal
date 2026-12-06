@@ -1,4 +1,4 @@
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createMerchantApp } from "./server.js";

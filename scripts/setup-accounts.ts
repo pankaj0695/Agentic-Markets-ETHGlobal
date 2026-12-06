@@ -1,5 +1,5 @@
 /**
- * Creates the CashETH demo accounts on Hedera testnet, associates USDC and funds the lenders
+ * Creates the CredETH demo accounts on Hedera testnet, associates USDC and funds the lenders
  * and the buyer. Idempotent: accounts already in `.env.accounts` are reused, and association and
  * funding are skipped when the mirror node shows them done.
  *
@@ -14,8 +14,8 @@ import {
   mirror,
   pickUsdcSource,
   transferUsdc,
-} from "@casheth/hedera";
-import { DEMO_ACCOUNTS, hashscan, loadEnv, type DemoAccount } from "@casheth/shared";
+} from "@credeth/hedera";
+import { DEMO_ACCOUNTS, hashscan, loadEnv, type DemoAccount } from "@credeth/shared";
 
 const INITIAL_HBAR = 20;
 const MIN_HBAR_TINYBARS = 19n * 100_000_000n;

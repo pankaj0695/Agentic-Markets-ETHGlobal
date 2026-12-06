@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { ROLES } from "@casheth/shared";
+import { ROLES } from "@credeth/shared";
 import { getAddress, keccak256, toHex } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INVOICE_PO_1003, INVOICE_PO_1003_DUE_UNIX, INVOICE_PO_1003_PDF } from "./fixtures.js";

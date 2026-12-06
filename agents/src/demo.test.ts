@@ -1,11 +1,11 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Env } from "@casheth/shared";
+import type { Env } from "@credeth/shared";
 import { describe, expect, it } from "vitest";
-import { creditArgs, type LenderStrategy } from "@casheth/aqua";
+import { creditArgs, type LenderStrategy } from "@credeth/aqua";
 import { keccak256, toHex, type Address } from "viem";
-import { computeReceivableId } from "@casheth/shared";
+import { computeReceivableId } from "@credeth/shared";
 import { checkQuotePlan, expiredReservation, findShippedStrategy, formatTable, formatUsdc, purchaseAttempt, topUpShortfall } from "./demo/checks.js";
 import { appendEvidence, formatEvidenceSection, formatStepLine } from "./demo/evidence.js";
 import { loadIdentity } from "./demo/identity.js";
@@ -33,7 +33,7 @@ import { ToolCallError } from "./mcpClient.js";
 import type { Quotes } from "./seller.js";
 
 const noSleep = async () => {};
-const tmp = () => mkdtempSync(join(tmpdir(), "casheth-demo-"));
+const tmp = () => mkdtempSync(join(tmpdir(), "credeth-demo-"));
 
 const ok = (label: string, txId = "0.0.1@1.1"): StepResult => ({ label, txId, link: `https://hashscan.io/testnet/transaction/${txId}` });
 
@@ -598,7 +598,7 @@ function fakeContext() {
 }
 
 describe("the eight lifecycle steps against fake agents", () => {
-  it("runs every step in the order of BUILD.md section 16 and every step has proof", async () => {
+  it("runs every step in the order of docs/BUILD.md section 16 and every step has proof", async () => {
     const { ctx, calls } = fakeContext();
     const results = await runSteps(STEPS, ctx);
 

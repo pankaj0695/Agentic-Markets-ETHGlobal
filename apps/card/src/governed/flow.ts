@@ -11,7 +11,7 @@
  * - the attestors' `VoidHold` of a cancelled card hold on the failure path, so the vault may cover at once.
  * Every state change goes through the host (`JobService`), which persists and audits it.
  */
-import { MAX_ADVANCE_BPS, centsToUsdc, type JobEvent } from "@casheth/engine";
+import { MAX_ADVANCE_BPS, centsToUsdc, type JobEvent } from "@credeth/engine";
 import {
   cardTypedData,
   computeReceivableId,
@@ -26,7 +26,7 @@ import {
   type Verdict,
   type VoidHold,
   VerdictRegistryAbi,
-} from "@casheth/shared";
+} from "@credeth/shared";
 import { encodeFunctionData, keccak256, recoverTypedDataAddress, toHex, type Address, type Hex } from "viem";
 import { z } from "zod";
 import { holdRef, jobCommitment } from "../commitment.js";

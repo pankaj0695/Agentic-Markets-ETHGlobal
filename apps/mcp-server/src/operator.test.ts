@@ -1,4 +1,4 @@
-/** Cash2ETH: the bridge's `POST /operator/events` (operator token, one record per event key). */
+/** CredETH: the bridge's `POST /operator/events` (operator token, one record per event key). */
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { fakeOrchestrator, testApp } from "./test/fakes.js";

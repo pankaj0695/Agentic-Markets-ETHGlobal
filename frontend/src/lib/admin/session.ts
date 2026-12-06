@@ -2,7 +2,7 @@
 // Never import this from a client component.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-export const SESSION_COOKIE = "casheth_admin";
+export const SESSION_COOKIE = "credeth_admin";
 export const SESSION_MAX_AGE = 43200; // 12 hours, in seconds
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
@@ -18,8 +18,8 @@ export function checkPassword(input: string): boolean {
 
 /** Deterministic session value: HMAC of a fixed label under the server secret. */
 export function sessionToken(): string {
-  const secret = process.env.ADMIN_SESSION_SECRET || "casheth-demo-admin-secret";
-  return createHmac("sha256", secret).update("casheth-admin-v1").digest("hex");
+  const secret = process.env.ADMIN_SESSION_SECRET || "credeth-demo-admin-secret";
+  return createHmac("sha256", secret).update("credeth-admin-v1").digest("hex");
 }
 
 export function isValidSession(value: string | undefined): boolean {
