@@ -958,6 +958,26 @@
   gap: 14px;
 }
 
+/* Columns: 1 agent, 2 status, 3 last action, 4 credit score, 5 money moved. */
+@media (max-width: 900px) {
+  .agentsTable th:nth-child(3),
+  .agentsTable td:nth-child(3) {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .agentsTable th:nth-child(4),
+  .agentsTable td:nth-child(4) {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .agentsTable th:nth-child(5),
+  .agentsTable td:nth-child(5) {
+    display: none;
+  }
+}
+
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
   .agentGrid {
@@ -1004,6 +1024,18 @@
   }
 }
 @media (max-width: 720px) {
+  .who {
+    min-width: 160px;
+  }
+  .table th,
+  .table td {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .table th:first-child,
+  .table td:first-child {
+    padding-left: 16px;
+  }
   .bar {
     height: auto;
     flex-wrap: wrap;
@@ -1037,5 +1069,10 @@
   }
   .hstep::after {
     display: none;
+  }
+}
+@media (max-width: 480px) {
+  .who {
+    min-width: 0;
   }
 }

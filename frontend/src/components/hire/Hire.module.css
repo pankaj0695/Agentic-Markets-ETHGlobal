@@ -15,6 +15,7 @@
   margin: 0 auto;
   padding: 56px 20px 96px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 26px;
 }
 .hero {
@@ -177,6 +178,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   min-width: 84px;
   padding: 10px 16px;
   border: 1px solid var(--glass-bd);
@@ -529,6 +531,9 @@
   font-family: ui-monospace, monospace;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.txLink.addr {
+  white-space: normal;
 }
 
 .facts {

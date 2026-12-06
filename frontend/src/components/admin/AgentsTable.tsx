@@ -10,7 +10,7 @@ export function AgentsTable({ rows, lenders, nowMs, onSelect }: Props) {
   if (!rows.length) return <Empty title="No agents registered yet">Agents appear here once they register through the MCP server.</Empty>;
   return (
     <div className={styles.tableWrap}>
-      <table className={styles.table}>
+      <table className={`${styles.table} ${styles.agentsTable}`}>
         <thead>
           <tr>
             <th>Agent</th>

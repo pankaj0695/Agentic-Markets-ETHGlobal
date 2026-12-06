@@ -275,3 +275,23 @@
 .rulesInline .input {
   width: 64px;
 }
+
+/* Columns: 1 job, 2 captured, 3 card paid, 4 settled on chain, 5 match. */
+@media (max-width: 560px) {
+  .table th,
+  .table td {
+    padding: 11px 12px;
+  }
+  .reservesTable th:nth-child(2),
+  .reservesTable td:nth-child(2) {
+    display: none;
+  }
+  .reservesTable th {
+    white-space: normal;
+  }
+  .reservesTable td:first-child {
+    min-width: 9em;
+    overflow-wrap: anywhere;
+    font-size: 12.5px;
+  }
+}

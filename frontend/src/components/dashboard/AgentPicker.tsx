@@ -117,7 +117,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, badge, o
           </Empty>
         ) : (
           <div className={a.tableWrap} style={{ paddingTop: 0 }}>
-            <table className={a.table}>
+            <table className={`${a.table} ${d.pickTable}`}>
               <thead>
                 <tr>
                   <th>Agent</th>

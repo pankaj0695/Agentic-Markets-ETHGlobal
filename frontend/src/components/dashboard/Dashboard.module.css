@@ -906,6 +906,31 @@
   border-top: 1px solid var(--line);
 }
 
+/* The registered-agents table drops its less important columns as the screen narrows.
+   Columns: 1 agent, 2 role, 3 address, 4 KYA, 5 credit score, 6 last call, 7 open. */
+@media (max-width: 900px) {
+  .pickTable th:nth-child(4),
+  .pickTable td:nth-child(4),
+  .pickTable th:nth-child(6),
+  .pickTable td:nth-child(6) {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .pickTable th:nth-child(3),
+  .pickTable td:nth-child(3),
+  .pickTable th:nth-child(5),
+  .pickTable td:nth-child(5) {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .pickTable th:nth-child(2),
+  .pickTable td:nth-child(2) {
+    display: none;
+  }
+}
+
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
   .split,

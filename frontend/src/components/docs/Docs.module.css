@@ -438,6 +438,13 @@
 }
 .kv span:last-child {
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 .rule {
   display: grid;
@@ -637,4 +644,14 @@
 .callout code {
   font-family: var(--font-mono);
   font-size: 12.5px;
+}
+
+@media (max-width: 560px) {
+  .rule {
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+  .rule > :nth-child(3) {
+    grid-column: 2;
+  }
 }

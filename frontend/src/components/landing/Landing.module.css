@@ -164,13 +164,14 @@
   box-shadow: 0 20px 60px rgb(255 90 25 / 0.16);
 }
 .sparkle {
+  flex: none;
   width: 22px;
   height: 22px;
   fill: var(--accent);
   filter: drop-shadow(0 0 8px rgb(255 106 31 / 0.6));
 }
 .who {
-  margin-top: auto;
+  margin-top: 18px;
   font-size: 13px;
   color: #ffb27a;
 }
@@ -185,7 +186,8 @@
   line-height: 1.5;
 }
 .sideCta {
-  margin-top: 8px;
+  margin-top: auto;
+  padding-top: 8px;
   font-size: 14px;
   color: var(--ink);
 }
@@ -252,6 +254,7 @@
   color: #fff;
 }
 .askGo {
+  flex: none;
   display: grid;
   place-items: center;
   width: 48px;
@@ -311,22 +314,95 @@
   }
 }
 @media (max-width: 860px) {
-  .sides,
-  .ideas {
-    grid-template-columns: 1fr;
+  .sides {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .side:last-child {
+    grid-column: 1 / -1;
   }
   .side {
     min-height: 0;
   }
-  .who {
-    margin-top: 12px;
-  }
   .build {
-    padding: 44px 22px 22px;
+    padding: 48px 28px 28px;
+    border-radius: 28px;
   }
   .idea {
     min-height: 0;
+    gap: 22px;
+  }
+}
+@media (max-width: 640px) {
+  .heroGrid {
+    padding: 40px 18px 16px;
+    gap: 28px;
+  }
+  .title {
+    font-size: clamp(38px, 11vw, 48px);
+  }
+  .sub {
+    font-size: 16px;
+  }
+  .ctas {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 340px;
+  }
+  .hero {
+    padding-bottom: 48px;
+  }
+  .section {
+    padding: 56px 16px;
+  }
+  .sides,
+  .ideas {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 32px;
+  }
+  .side {
+    padding: 22px;
+    border-radius: 20px;
+  }
+  .who {
+    margin-top: 10px;
+  }
+  .side b {
+    font-size: 20px;
+  }
+  .build {
+    padding: 36px 18px 18px;
+    border-radius: 24px;
+  }
+  .ideas {
+    gap: 10px;
+    margin-top: 28px;
+  }
+  .idea {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+    padding: 16px 18px;
+    border-radius: 18px;
+    font-size: 15px;
+  }
+  .ask {
+    padding: 8px 8px 8px 20px;
+    font-size: 15px;
+    gap: 12px;
+  }
+  .askGo {
+    width: 42px;
+    height: 42px;
+  }
+  .footer {
+    flex-direction: column;
+    align-items: flex-start;
     gap: 18px;
+    padding: 32px 18px 40px;
+  }
+  .footLinks {
+    gap: 12px 20px;
   }
   .footNote {
     margin-left: 0;

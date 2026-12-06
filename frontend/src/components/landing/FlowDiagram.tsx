@@ -59,13 +59,13 @@ export function FlowDiagram() {
   return (
     <div className={styles.wrap} onPointerEnter={() => setHold(true)} onPointerLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
       <div className={styles.stage} data-testid="flow-stage">
-        <svg className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+        <svg className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} preserveAspectRatio="none" aria-hidden="true">
           {(Object.keys(EDGES) as EdgeId[]).map((id) => (
             <path key={id} d={EDGES[id]} className={styles.rail} />
           ))}
         </svg>
         {/* A fresh SVG per step: its animation clock starts at zero, so every packet sets off from the start of its path. */}
-        <svg key={step} className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+        <svg key={step} className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id="fd-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="560">
               <stop offset="0" stopColor="#ff6a1f" />
@@ -121,7 +121,7 @@ export function FlowDiagram() {
           <div
             key={id}
             className={`${styles.node} ${lit.has(id) ? (s.failsafe ? styles.nodeRed : styles.nodeOn) : ""}`}
-            style={{ left: pct(NODE_POS[id].x, VIEW.w), top: pct(NODE_POS[id].y, VIEW.h) }}
+            style={{ left: `clamp(var(--node-inset), ${pct(NODE_POS[id].x, VIEW.w)}, calc(100% - var(--node-inset)))`, top: pct(NODE_POS[id].y, VIEW.h) }}
             data-testid={`node-${id}`}
           >
             <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">

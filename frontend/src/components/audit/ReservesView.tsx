@@ -172,7 +172,7 @@ export function ReservesView({ deps = defaultDeps }: { deps?: ReservesDeps }) {
             <section aria-label="Captured jobs" className={hire.hero}>
               <h2 className={hire.panelTitle}>Card payments against settlements</h2>
               <div className={styles.tableWrap}>
-                <table className={styles.table}>
+                <table className={`${styles.table} ${styles.reservesTable}`}>
                   <thead>
                     <tr>
                       <th>Job</th>

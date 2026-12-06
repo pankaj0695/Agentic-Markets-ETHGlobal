@@ -3,7 +3,7 @@
 /** The header every CredETH page shares: the wordmark (home), the main pages and the "Hire an agent" button. */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Logo } from "./Logo";
 import ui from "./ui/ui.module.css";
 import styles from "./SiteNav.module.css";
@@ -21,6 +21,12 @@ export function SiteNav() {
   const path = usePathname() ?? "/";
   const [open, setOpen] = useState(false);
   const active = (href: string) => !href.includes("#") && (path === href || path.startsWith(`${href}/`));
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   return (
     <header className={styles.wrap}>
       <div className={styles.bar}>
@@ -31,6 +37,9 @@ export function SiteNav() {
               {n.label}
             </Link>
           ))}
+          <Link href="/hire" className={`${ui.primary} ${styles.menuOnly}`} onClick={() => setOpen(false)}>
+            Hire an agent
+          </Link>
         </nav>
         <div className={styles.right}>
           <span className={styles.net}>
