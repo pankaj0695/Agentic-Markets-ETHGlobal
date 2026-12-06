@@ -1,4 +1,4 @@
-# CashETH demo script (3 to 4 minutes)
+# CredETH demo script (3 to 4 minutes)
 
 Source: BUILD.md section 16. Links are Hedera testnet HashScan links taken from [EVIDENCE.md](EVIDENCE.md) and the deployment records in `deployments/testnet/`. Rows point to the recorded on-chain evidence for each step. The agent-driven end-to-end run on PO-1003 is being recorded: the demo runner appends its funding and repayment ids to the "Demo run" section of EVIDENCE.md.
 

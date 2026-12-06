@@ -55,7 +55,7 @@ pnpm servers
 **Terminal 2: the paid-API merchant** (port 3003)
 
 ```bash
-pnpm -F @casheth/merchant start
+pnpm -F @credeth/merchant start
 ```
 
 **Terminal 3: Stripe webhooks**

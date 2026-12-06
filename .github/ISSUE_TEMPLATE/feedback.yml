@@ -1,4 +1,4 @@
-name: Try CashETH and give feedback
+name: Try CredETH and give feedback
 description: Ran the demo or read the docs? Tell us what worked and what did not.
 title: "[Feedback] "
 labels: ["feedback"]
@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying CashETH. The quickest path is the Claude Code seller (`docs/CLAUDE_CODE_DEMO.md`) or `pnpm demo` (`docs/DEMO.md`). Five minutes of answers is plenty.
+        Thanks for trying CredETH. The quickest path is the Claude Code seller (`docs/CLAUDE_CODE_DEMO.md`) or `pnpm demo` (`docs/DEMO.md`). Five minutes of answers is plenty.
   - type: dropdown
     id: role
     attributes:
@@ -26,7 +26,7 @@ body:
       label: What did you try?
       multiple: true
       options:
-        - Claude Code seller (/casheth-demo)
+        - Claude Code seller (/credeth-demo)
         - pnpm demo
         - Read the README and docs only
         - Looked at the contracts

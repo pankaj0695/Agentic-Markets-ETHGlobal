@@ -1,8 +1,8 @@
-# CashETH Implementation Plan
+# CredETH Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build CashETH end to end on Hedera testnet: a seller agent turns a buyer-signed EIP-712 receivable into USDC working capital funded through a redeployed 1inch Aqua + modified SwapVM (one new credit opcode), worker agents spend it through real x402 payments, and the buyer's repayment pays lenders first. Nothing mocked on the demo path.
+**Goal:** Build CredETH end to end on Hedera testnet: a seller agent turns a buyer-signed EIP-712 receivable into USDC working capital funded through a redeployed 1inch Aqua + modified SwapVM (one new credit opcode), worker agents spend it through real x402 payments, and the buyer's repayment pays lenders first. Nothing mocked on the demo path.
 
 **Architecture:** One Foundry project holds our five core contracts plus the modified SwapVM router and credit opcode (1inch aqua and swap-vm vendored as pinned git submodules). One pnpm TypeScript monorepo holds shared types/ABIs, a Hedera package (viem for EVM, Hiero SDK for HTS/HCS/accounts, x402 client), an Aqua package (order builder, ship, solver), a deterministic engine (score, spend policy, co-signer policy, event store), an x402 merchant, an OAuth 2.1 authorization server with KYA, an MCP server exposing the agent tools, scripted agents, and a one-page dashboard. Every checkpoint ends with a gate that is verified on testnet and committed.
 
@@ -81,15 +81,15 @@ contracts/                      Foundry
   test/{KYARegistry,ReceivableRegistry,ReceivableCreditNote,CreditFacility,RepaymentRouter,ReceivableCredit,CashEthSwapVMRouter}.t.sol
   test/invariants/FacilityInvariants.t.sol
   script/{00_DeployAquaSpike,01_DeployCore,02_DeployAquaRouter,03_Wire}.s.sol
-packages/shared     @casheth/shared     env, addresses, ABIs, EIP-712 types, error codes, hashscan helpers
-packages/hedera     @casheth/hedera     viem clients, Hiero SDK helpers, accounts, HCS, NFT, HCS-14, x402 client signer
-packages/aqua       @casheth/aqua       order builder calls, ship/dock, strategy discovery, solver
-packages/engine     @casheth/engine     score, borrowing base, spend policy, co-signer policy, event store, idempotency
-apps/merchant       @casheth/merchant   x402 research API
-apps/auth-server    @casheth/auth       OAuth 2.1 AS with KYA
-apps/mcp-server     @casheth/mcp        MCP tools + orchestrator wiring
-apps/web            @casheth/web        dashboard (Vite + React)
-agents/             @casheth/agents     seller, buyer, worker, lender, demo runner
+packages/shared     @credeth/shared     env, addresses, ABIs, EIP-712 types, error codes, hashscan helpers
+packages/hedera     @credeth/hedera     viem clients, Hiero SDK helpers, accounts, HCS, NFT, HCS-14, x402 client signer
+packages/aqua       @credeth/aqua       order builder calls, ship/dock, strategy discovery, solver
+packages/engine     @credeth/engine     score, borrowing base, spend policy, co-signer policy, event store, idempotency
+apps/merchant       @credeth/merchant   x402 research API
+apps/auth-server    @credeth/auth       OAuth 2.1 AS with KYA
+apps/mcp-server     @credeth/mcp        MCP tools + orchestrator wiring
+apps/web            @credeth/web        dashboard (Vite + React)
+agents/             @credeth/agents     seller, buyer, worker, lender, demo runner
 scripts/            account setup, funding, sweep, abi sync
 docs/               EVIDENCE.md, superpowers/
 ```
@@ -113,10 +113,10 @@ docs/               EVIDENCE.md, superpowers/
 - Produces: `hashscan.tx(txId)`, `hashscan.contract(addr)`, `hashscan.account(id)`, `hashscan.token(id)`, `hashscan.topic(id)`, `hashscan.schedule(id)` returning `https://hashscan.io/testnet/...` URLs.
 
 - [ ] **Step 1: Write failing tests** `env.test.ts`: `loadEnv throws when HEDERA_OPERATOR_KEY missing`, `loadEnv parses chain id 296 as number`; `errors.test.ts`: `isErrorCode('DUPLICATE_RECEIVABLE') is true`, `isErrorCode('nope') is false`.
-- [ ] **Step 2: Run** `pnpm -F @casheth/shared test` → FAIL (modules missing).
+- [ ] **Step 2: Run** `pnpm -F @credeth/shared test` → FAIL (modules missing).
 - [ ] **Step 3: Implement** workspace files. Root scripts: `build` (`pnpm -r build`), `test` (`pnpm -r test`), `lint` (`tsc -b`). `foundry.toml`: `solc = "0.8.30"`, `via_ir = true`, `evm_version = "prague"`, `optimizer_runs = 600`, `src = "src"`, `test = "test"`, `libs = ["lib"]`, profile `[rpc_endpoints] testnet = "${HEDERA_JSON_RPC_URL}"`. `remappings.txt`: `forge-std/=lib/forge-std/src/`, `@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/`, `@1inch/solidity-utils/=lib/solidity-utils/`, `@1inch/aqua/=lib/aqua/`, `@1inch/swap-vm/=lib/swap-vm/`.
 - [ ] **Step 4: Add submodules** `git submodule add` forge-std@v1.11.0, openzeppelin-contracts@v5.6.1, solidity-utils@v7.0.3, aqua@86abe30f, swap-vm@f9f4acfe into `contracts/lib/` and `forge build` → PASS (swap-vm and aqua compile under our profile; if a library path differs, fix remappings, never edit submodules).
-- [ ] **Step 5: Run** `pnpm install && pnpm -r build && pnpm -F @casheth/shared test` → PASS.
+- [ ] **Step 5: Run** `pnpm install && pnpm -r build && pnpm -F @credeth/shared test` → PASS.
 - [ ] **Step 6: Commit** `chore: scaffold pnpm workspace and foundry project with pinned 1inch submodules`
 
 ### Task 0.2: Testnet demo accounts and funding scripts
@@ -136,7 +136,7 @@ docs/               EVIDENCE.md, superpowers/
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement** the four modules and `setup-accounts.ts` (creates the ten accounts with 20 HBAR each, associates USDC, funds: lenderA 4 USDC, lenderB 2 USDC, lenderC 1 USDC from the operator; buyer 10 USDC from the merchant account; skips accounts already present in `.env.accounts`). `sweep-usdc.ts` moves all demo-account USDC back to the operator.
 - [ ] **Step 4: Run** `pnpm tsx scripts/setup-accounts.ts` on testnet. Verify every account on the mirror node has ≥ 19 HBAR and the USDC balances above. Append the account ids as HashScan links to `docs/EVIDENCE.md` under "Accounts".
-- [ ] **Step 5: Run** `pnpm -F @casheth/hedera test` → PASS.
+- [ ] **Step 5: Run** `pnpm -F @credeth/hedera test` → PASS.
 - [ ] **Step 6: Commit** `feat(hedera): account, token and mirror helpers; testnet demo account setup`
 
 ---
@@ -185,7 +185,7 @@ docs/               EVIDENCE.md, superpowers/
 - [ ] **Step 3: Implement** merchant and signer. Start the merchant locally on port `4021`.
 - [ ] **Step 4: Run** `s3-x402.ts` part A: pay from `WORKER_RESEARCH` (single key). Expect HTTP 200 and a settlement `transactionId`; verify the 0.25 USDC transfer on the mirror node.
 - [ ] **Step 5: Run** part B: create a 2-of-2 account `KeyList([workerPub, cosignerPub], 2)` with `setKeyWithoutAlias`, associate USDC (both keys sign), fund it 0.5 USDC, pay with the co-signed signer. Expect 200. If the facilitator rejects the threshold signature, retry against the two fallback facilitators; if all reject, record the failure and switch this plan to the single-key fallback (D-P9) in Tasks 5.1–5.3.
-- [ ] **Step 6: Record** both transaction ids in EVIDENCE under "Spike S3" (this is the headline x402 evidence) and `pnpm -F @casheth/hedera test` → PASS.
+- [ ] **Step 6: Record** both transaction ids in EVIDENCE under "Spike S3" (this is the headline x402 evidence) and `pnpm -F @credeth/hedera test` → PASS.
 - [ ] **Step 7: Commit** `spike(x402): merchant endpoint and co-signed worker payment settled on Hedera testnet`
 
 ### Task 1.4: S4 HSS self-scheduled contract call
@@ -533,7 +533,7 @@ docs/               EVIDENCE.md, superpowers/
 - [ ] **Step 4: Record** all addresses, the registration tx, and `forge build --sizes` output in EVIDENCE under "C4".
 - [ ] **Step 5: Commit** `feat: deploy Aqua registry and modified SwapVM router to Hedera testnet and wire the core contracts`
 
-### Task 4.4: `@casheth/aqua` strategy builder, ship, discovery
+### Task 4.4: `@credeth/aqua` strategy builder, ship, discovery
 
 **Files:**
 - Create: `packages/aqua/src/{orderBuilder.ts,ship.ts,discover.ts,index.ts}`
@@ -659,7 +659,7 @@ docs/               EVIDENCE.md, superpowers/
 - [ ] **Step 1: Write failing tests** (supertest; fake KYA, fake chain via an in-memory `Orchestrator` interface for unit tests): `unauthenticated POST /mcp returns 401 with WWW-Authenticate resource_metadata`, `token for another audience is rejected 401`, `expired token rejected`, `level-1 token calling confirm_receivable returns INSUFFICIENT_SCOPE`, `idempotent replay returns the first result`, `tools/list returns all 12 tools`.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
 - [ ] **Step 5: Run live**: start AS + MCP, use the MCP Inspector or a small script to obtain a token via JWT-bearer for the seller and call `get_receivable_status` for the C4 id. Record the 401 body and a successful call in EVIDENCE "C6".
-- [ ] **Step 6: Commit** `feat(mcp): MCP server with protected-resource metadata, audience-bound bearer auth and the CashETH tool set`
+- [ ] **Step 6: Commit** `feat(mcp): MCP server with protected-resource metadata, audience-bound bearer auth and the CredETH tool set`
 
 ### Task 6.3: Wire the orchestrator to the chain end to end
 
@@ -693,7 +693,7 @@ docs/               EVIDENCE.md, superpowers/
 ### Task 7.2: Demo runner writes EVIDENCE
 
 **Files:**
-- Create: `agents/src/demo.ts`, root script `"demo": "pnpm -F @casheth/agents demo"`
+- Create: `agents/src/demo.ts`, root script `"demo": "pnpm -F @credeth/agents demo"`
 
 - [ ] **Step 1: Implement** the eight steps plus the duplicate submission and the two rejections, each printing the HashScan link and appending to `docs/EVIDENCE.md` under a dated "Demo run" heading; exit non-zero if any step lacks a Hedera transaction id. Starts and stops the merchant, AS and MCP servers itself (or expects them via `DEMO_SERVERS=external`).
 - [ ] **Step 2: Run** `pnpm demo` on testnet → PASS with all links.
@@ -716,7 +716,7 @@ docs/               EVIDENCE.md, superpowers/
 
 - [ ] **Step 1: Write failing test** `renders lenders 6.036985 and seller 3.963015 for the demo repayment`.
 - [ ] **Step 2: Implement**: polls `GET /events` every 3 s; eight-step rail with status per step; evidence list with HashScan links; waterfall table; rejection badges (`DUPLICATE_RECEIVABLE`, `AGENT_BUDGET_EXCEEDED`, `GLOBAL_CREDIT_LIMIT_EXCEEDED`); "AI explains, never approves" panel showing `explain_decision` output. Use the `frontend-design` skill for the visual pass; keep one page.
-- [ ] **Step 3: Run** test → PASS; `pnpm -F @casheth/web build` → PASS.
+- [ ] **Step 3: Run** test → PASS; `pnpm -F @credeth/web build` → PASS.
 - [ ] **Step 4: Commit** `feat(web): eight-step rail, evidence links and repayment waterfall`
 
 ### Task 8.2: README, EVIDENCE, video script
@@ -780,7 +780,7 @@ Task 8.1 (dashboard) is dropped: the frontend is built by a teammate on `origin/
 
 ### Task 8.4: Integrate the teammate's frontend (last task)
 
-- [ ] Merge `origin/feat/nextjs-frontend` into `main` (keep `frontend/` as the app directory, add it to the pnpm workspace as `@casheth/frontend` if it is not already a workspace package; do not rewrite its UI).
+- [ ] Merge `origin/feat/nextjs-frontend` into `main` (keep `frontend/` as the app directory, add it to the pnpm workspace as `@credeth/frontend` if it is not already a workspace package; do not rewrite its UI).
 - [ ] Point it at the backend: `NEXT_PUBLIC_API_URL` → MCP server read API; add a thin `frontend/src/lib/api.ts` client for the four endpoints with the R14 types; wire the pages that show lifecycle state, evidence links, agent stats and lender yield to live data where the UI has slots for them (no new pages beyond what the teammate built).
-- [ ] `pnpm -F @casheth/frontend build` and its Vitest suite pass; one smoke test renders live-shaped fixture data.
-- [ ] Commit `feat(frontend): integrate Next.js frontend with the CashETH read API`; document how to run it in the README.
+- [ ] `pnpm -F @credeth/frontend build` and its Vitest suite pass; one smoke test renders live-shaped fixture data.
+- [ ] Commit `feat(frontend): integrate Next.js frontend with the CredETH read API`; document how to run it in the README.

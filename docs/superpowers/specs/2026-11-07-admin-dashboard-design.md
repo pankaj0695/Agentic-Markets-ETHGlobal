@@ -4,7 +4,7 @@ Date: 2026-11-07 · Branch: `feat/admin-dashboard` · Frontend: `frontend/` (Nex
 
 ## Intent
 
-Sponsors need to *see* CashETH working: AI agents connected to the CashETH MCP server doing real things (uploading invoices, confirming, lending, spending through x402, repaying) and every one of those actions recorded on Hedera. Today that evidence lives in `GET /events` JSON and HashScan. The admin dashboard turns it into a page a non-technical sponsor understands at a glance, live while a demo runs, with previous runs kept.
+Sponsors need to *see* CredETH working: AI agents connected to the CredETH MCP server doing real things (uploading invoices, confirming, lending, spending through x402, repaying) and every one of those actions recorded on Hedera. Today that evidence lives in `GET /events` JSON and HashScan. The admin dashboard turns it into a page a non-technical sponsor understands at a glance, live while a demo runs, with previous runs kept.
 
 The public docs page also lags the MCP server (it lists 12 of the 20 tools and has no connection / auth / read-API guidance). It must match `docs/API.md` and `apps/mcp-server/src/tools.ts`.
 
@@ -34,7 +34,7 @@ The public docs page also lags the MCP server (it lists 12 of the 20 tools and h
 
 The approved mockup is `.superpowers/brainstorm/29690-1793998483/content/dashboard-console.html` in the main checkout (git-ignored; the plan's task briefs restate what matters). Summary:
 
-- **Top bar** (52px): CashETH logo, "Network Hedera testnet" pill, search box (filters agents/activity by text), live status pill (`● Live · MCP connected` in accent, or `MCP offline` in error colour), theme toggle, admin avatar with sign-out.
+- **Top bar** (52px): CredETH logo, "Network Hedera testnet" pill, search box (filters agents/activity by text), live status pill (`● Live · MCP connected` in accent, or `MCP offline` in error colour), theme toggle, admin avatar with sign-out.
 - **Left nav** (190px): Overview, Agents, Activity, Runs; group "Proof": Hedera audit log (external HashScan topic link), Contracts (external HashScan link to the facility or registry contract, from env or omitted); group "Help": Docs (`/docs`).
 - **Page header**: title + one-line description, time-range segmented control `1h · 24h · 7d · All` (default All) that scopes KPIs, chart and feed.
 - **KPI row** (4 cards, each with a sparkline): Agents connected (sub: "N active now"), Invoices financed ($, sub: "+$X in range"), Agent spending x402 ($, sub: "N payments"), On-chain records (count, sub: "Last: Ns ago").
@@ -59,7 +59,7 @@ All from the MCP read API, base URL `NEXT_PUBLIC_API_URL` (default `http://local
 - `GET /agents` → agent list, labels, roles, scores, stats.
 - `GET /lenders` → lender capital / APR for lender rows.
 
-Actor attribution: `event.agent` (caller EVM address) matched case-insensitively to `/agents[].address`; else `agentUaid` to `uaid`; else inferred from type (e.g. ReceivableUploaded → seller, ReceivableConfirmed/Repaid → buyer, Spend* → worker, StrategyShipped/Docked → lender, FacilityFunded → lenders); else "CashETH MCP".
+Actor attribution: `event.agent` (caller EVM address) matched case-insensitively to `/agents[].address`; else `agentUaid` to `uaid`; else inferred from type (e.g. ReceivableUploaded → seller, ReceivableConfirmed/Repaid → buyer, Spend* → worker, StrategyShipped/Docked → lender, FacilityFunded → lenders); else "CredETH MCP".
 
 Proof link: `event.hashscan` if present; else `https://hashscan.io/testnet/topic/<HCS topic>/message/<hcsSeq>` when `hcsSeq` is set; else no link. HCS topic from `NEXT_PUBLIC_HCS_TOPIC_ID`, default `0.0.11338927` (`deployments/testnet/hedera.json`).
 

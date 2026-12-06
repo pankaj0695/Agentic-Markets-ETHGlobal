@@ -1,6 +1,6 @@
-# Bloxchain builder feedback: Cash2ETH
+# Bloxchain builder feedback: CredETH
 
-Feedback from building the Cash2ETH governed treasury: one `BasicAccount` on Base Sepolia, minted through the official `BasicFactory`, with `@bloxchain/contracts` 2.0.0 and `@bloxchain/sdk` 2.0.2. An AI Credit Officer holds a narrow runtime role that can only request top-ups from a capped contract. The owner approves or cancels large requests from a phone passkey through meta-transactions, and a broadcaster pays the gas. Setup and evidence: [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md). Code: `packages/treasury`.
+Feedback from building the CredETH governed treasury: one `BasicAccount` on Base Sepolia, minted through the official `BasicFactory`, with `@bloxchain/contracts` 2.0.0 and `@bloxchain/sdk` 2.0.2. An AI Credit Officer holds a narrow runtime role that can only request top-ups from a capped contract. The owner approves or cancels large requests from a phone passkey through meta-transactions, and a broadcaster pays the gas. Setup and evidence: [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md). Code: `packages/treasury`.
 
 ## What worked well
 

@@ -26,7 +26,7 @@ observe ──► signals ──► propose (LLM) ──► check (officerPolicy
    | `overdueEligible` | A financed receivable is past its due date + 7 days, so `CreditFacility.markOverdue` will accept it |
 
    A cycle with no signals is skipped if the last one ran less than 10 minutes ago (`--once` always runs).
-3. **Propose.** The model (`CASHETH_LLM_PROVIDER`: a local Ollama model or Anthropic) gets the system prompt (`prompt.ts`) and a JSON situation report: context, mandate, signals, its own recent decisions, the latest price feed. Every amount is shown as decimal USDC. It must answer with JSON only, at most 3 actions from this menu:
+3. **Propose.** The model (`CREDETH_LLM_PROVIDER`: a local Ollama model or Anthropic) gets the system prompt (`prompt.ts`) and a JSON situation report: context, mandate, signals, its own recent decisions, the latest price feed. Every amount is shown as decimal USDC. It must answer with JSON only, at most 3 actions from this menu:
 
    | Action | What happens if allowed | MCP tool |
    |---|---|---|
@@ -35,7 +35,7 @@ observe ──► signals ──► propose (LLM) ──► check (officerPolicy
    | `mark_overdue {receivableId}` | Calls `CreditFacility.markOverdue` on Hedera, which freezes the facility | `mark_overdue` |
    | `place_hold {facilityId, reason, evidence[]}` | Pauses new spending from a facility the lender funded (`reserve_spend` fails with `FACILITY_ON_HOLD`) | `place_hold` |
    | `release_hold {facilityId}` | Lifts the lender's pause | `release_hold` |
-   | `request_topup {amountUsdc}` | Asks the Bloxchain treasury on Base Sepolia for capital: instant when small, owner-approved when large | treasury (`@casheth/treasury`) |
+   | `request_topup {amountUsdc}` | Asks the Bloxchain treasury on Base Sepolia for capital: instant when small, owner-approved when large | treasury (`@credeth/treasury`) |
    | `buy_data {service: "price-feed"}` | Buys `/price-feed` from the live `casheth-paid-apis` service over x402, paid from the officer's own Hedera account | x402 (`data.ts`) |
    | `no_op` | Nothing | none |
 
@@ -48,7 +48,7 @@ observe ──► signals ──► propose (LLM) ──► check (officerPolicy
 
 ## 2. The mandate and the policy
 
-The lender's mandate comes from the environment (`agents/src/officer/mandate.ts`; defaults in brackets). When `TOPUP_ADDRESS` is set, the officer refuses to start unless both top-up limits equal the caps of the deployed `Cash2EthTopUp`, so the policy and the contract cannot disagree.
+The lender's mandate comes from the environment (`agents/src/officer/mandate.ts`; defaults in brackets). When `TOPUP_ADDRESS` is set, the officer refuses to start unless both top-up limits equal the caps of the deployed `CredEthTopUp`, so the policy and the contract cannot disagree.
 
 | Mandate | Env | Default |
 |---|---|---|
@@ -83,9 +83,9 @@ An allowed `request_topup` gets a route: **instant** at or below the small cap, 
 
 1. **Menu and schema.** The model can only name 8 actions, at most 3 per cycle, and each field is validated.
 2. **`officerPolicy`.** This is the mandate above, checked in code before anything is sent.
-3. **MCP server.** The existing CashETH checks still apply: KYA levels, the lender-only `mark_overdue` and holds, idempotency keys on every call.
+3. **MCP server.** The existing CredETH checks still apply: KYA levels, the lender-only `mark_overdue` and holds, idempotency keys on every call.
 4. **Hedera contracts.** Unchanged. `markOverdue` reverts `NOT_DUE` early, and Aqua only fills against confirmed receivables.
-5. **Bloxchain treasury.** On Base Sepolia, the officer's key can only request `Cash2EthTopUp` calls. Anything else, such as a raw USDC transfer or another contract, is rejected on chain. Instant top-ups are capped per call and per day. Large ones need the owner's passkey. See [BLOXCHAIN.md](BLOXCHAIN.md).
+5. **Bloxchain treasury.** On Base Sepolia, the officer's key can only request `CredEthTopUp` calls. Anything else, such as a raw USDC transfer or another contract, is rejected on chain. Instant top-ups are capped per call and per day. Large ones need the owner's passkey. See [BLOXCHAIN.md](BLOXCHAIN.md).
 6. **x402 data.** The price is read from the 402 quote first and the purchase is refused above the limit. The paying fetch is guarded too, so a price change between quote and payment cannot overpay.
 7. **Humans.** Holds are visible on `/officer`. Large top-ups wait on `/treasury`.
 
@@ -116,4 +116,4 @@ pnpm officer --once          # one cycle now, even with no new signals
 pnpm officer --watch 60      # a cycle every 60 s until Ctrl-C (quiet cycles skipped)
 ```
 
-Env: `OFFICER_ACCOUNT` (which `.env.accounts` lender, default `lenderA`), the `OFFICER_*` mandate, `CASHETH_LLM_PROVIDER`, `MCP_RESOURCE_URL`, `OFFICER_DATA_URL` (x402 price feed), and for top-ups `TOPUP_ADDRESS`, `TREASURY_OFFICER_KEY` and `BRIDGE_URL`. Tests: `pnpm -F @casheth/agents test` (officer suites in `agents/src/officer/*.test.ts`) and `pnpm -F @casheth/engine test` (policy).
+Env: `OFFICER_ACCOUNT` (which `.env.accounts` lender, default `lenderA`), the `OFFICER_*` mandate, `CREDETH_LLM_PROVIDER`, `MCP_RESOURCE_URL`, `OFFICER_DATA_URL` (x402 price feed), and for top-ups `TOPUP_ADDRESS`, `TREASURY_OFFICER_KEY` and `BRIDGE_URL`. Tests: `pnpm -F @credeth/agents test` (officer suites in `agents/src/officer/*.test.ts`) and `pnpm -F @credeth/engine test` (policy).

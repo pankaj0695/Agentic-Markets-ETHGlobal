@@ -75,7 +75,7 @@ The editable source is `diagrams/architecture-hedera.excalidraw` (open it at exc
 | D7 | **MCP auth = OAuth 2.1 (MCP spec) with KYA at the authorization server.** | The MCP spec forbids passing third-party tokens through, so KYA proofs are exchanged for our own audience-bound token (section 5) |
 | D8 | Worker agents pay from **2-of-2 threshold-key spend wallets** funded just in time by the facility. | x402 on Hedera debits the client's own account, so a contract cannot pay directly. The threshold key keeps the policy engine in the loop (section 9). |
 | D9 | Overdue and default checks are **scheduled on-chain** with HIP-1215. | No keeper bot is needed |
-| D10 (changed for Cash2ETH, `CASH2ETH_BUILD.md` §6) | **Receivable approval and pricing stay deterministic** (score and APR on chain). **Capital allocation and risk actions are decided by the Credit Officer agent** inside `officerPolicy` limits. | Keeps the on-chain credit guarantee while letting an agent make the lender-side decisions; the policy, not the model, decides what executes |
+| D10 (changed for CredETH, `CREDETH_BUILD.md` §6) | **Receivable approval and pricing stay deterministic** (score and APR on chain). **Capital allocation and risk actions are decided by the Credit Officer agent** inside `officerPolicy` limits. | Keeps the on-chain credit guarantee while letting an agent make the lender-side decisions; the policy, not the model, decides what executes |
 
 ---
 

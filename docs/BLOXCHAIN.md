@@ -1,4 +1,4 @@
-# The Cash2ETH governed treasury (Bloxchain on Base Sepolia)
+# The CredETH governed treasury (Bloxchain on Base Sepolia)
 
 The lender's reserve sits in a Bloxchain `BasicAccount` on **Base Sepolia (chain id 84532)**. The Credit Officer agent can ask it for capital, and that is all it can do. Small top-ups go through instantly under the caps. Large ones become time-locked requests that the owner approves or cancels with a phone passkey. Anything else the officer's key tries is rejected on chain.
 
@@ -9,19 +9,19 @@ Bloxchain is not deployed on Hedera, so the treasury lives on Base Sepolia, and 
 | Packages | `@bloxchain/contracts` **2.0.0**, `@bloxchain/sdk` **2.0.2** (exact versions) |
 | Mint | Official `BasicFactory` [`0xd0B7fb73518a6F02A06213c909EcB9F410C48Da8`](https://sepolia.basescan.org/address/0xd0B7fb73518a6F02A06213c909EcB9F410C48Da8), `BasicAccount` implementation [`0xcD82b509a099B69e612eBC8c20bBe9f900b17402`](https://sepolia.basescan.org/address/0xcD82b509a099B69e612eBC8c20bBe9f900b17402), both read from the SDK's `official-deployed-addresses.json` (`resolveOfficialNetwork`, `getOfficialBasicMint`) |
 | Treasury account | *pending the live provision*: `deployments/base-sepolia/treasury.json` |
-| `Cash2EthTopUp` | *pending the live deploy*: `deployments/base-sepolia/topup.json` |
-| Code | `packages/treasury` (provision, configure, requests, review, status), `contracts/src/treasury/Cash2EthTopUp.sol`, `apps/bridge`, `frontend/src/lib/passkey`, `frontend/src/lib/treasury` |
+| `CredEthTopUp` | *pending the live deploy*: `deployments/base-sepolia/topup.json` |
+| Code | `packages/treasury` (provision, configure, requests, review, status), `contracts/src/treasury/CredEthTopUp.sol`, `apps/bridge`, `frontend/src/lib/passkey`, `frontend/src/lib/treasury` |
 
 ## 1. The pieces
 
 ```
-officer key ──(meta-tx: requestAndApprove)──► bridge (broadcaster) ──► BasicAccount ──► Cash2EthTopUp.topUpInstant ──► USDC to reserve, TopUp event
+officer key ──(meta-tx: requestAndApprove)──► bridge (broadcaster) ──► BasicAccount ──► CredEthTopUp.topUpInstant ──► USDC to reserve, TopUp event
 officer key ──(executeWithTimeLock)──────────────────────────────────► BasicAccount  (PENDING, time-locked)
-owner passkey ──(meta-tx: approve / cancel)─► bridge (broadcaster) ──► BasicAccount ──► Cash2EthTopUp.topUpReviewed ──► TopUp event
+owner passkey ──(meta-tx: approve / cancel)─► bridge (broadcaster) ──► BasicAccount ──► CredEthTopUp.topUpReviewed ──► TopUp event
 TopUp event ──► bridge watcher ──► mirror check ──► USDC on Hedera to the officer's lender wallet (memo c2e:<ref>)
 ```
 
-**`Cash2EthTopUp`** is the only contract the officer may reach. A Bloxchain whitelist says *which* contract a role may call, not *how much*, so the limits live in this contract:
+**`CredEthTopUp`** is the only contract the officer may reach. A Bloxchain whitelist says *which* contract a role may call, not *how much*, so the limits live in this contract:
 
 - `topUpInstant(amount, ref)`: at most `SMALL_CAP` per call and `DAILY_CAP` per UTC day.
 - `topUpReviewed(amount, ref)`: at most `LARGE_CAP`, reachable only through the time-locked path.
@@ -43,8 +43,8 @@ Function grants added by `treasury:configure` (everything else comes from `initi
 
 | Selector | Operation | Officer | Owner | Broadcaster | Whitelisted target |
 |---|---|---|---|---|---|
-| `topUpInstant(uint256,bytes32)` `0x0f2fa671` | `CASH2ETH_TOPUP_INSTANT` | `SIGN_META_REQUEST_AND_APPROVE` | none | `EXECUTE_META_REQUEST_AND_APPROVE` | `Cash2EthTopUp` |
-| `topUpReviewed(uint256,bytes32)` `0x1913a5e1` | `CASH2ETH_TOPUP_REVIEWED` | `EXECUTE_TIME_DELAY_REQUEST` | `SIGN_META_APPROVE`, `SIGN_META_CANCEL` | `EXECUTE_META_APPROVE`, `EXECUTE_META_CANCEL` | `Cash2EthTopUp` |
+| `topUpInstant(uint256,bytes32)` `0x0f2fa671` | `CASH2ETH_TOPUP_INSTANT` | `SIGN_META_REQUEST_AND_APPROVE` | none | `EXECUTE_META_REQUEST_AND_APPROVE` | `CredEthTopUp` |
+| `topUpReviewed(uint256,bytes32)` `0x1913a5e1` | `CASH2ETH_TOPUP_REVIEWED` | `EXECUTE_TIME_DELAY_REQUEST` | `SIGN_META_APPROVE`, `SIGN_META_CANCEL` | `EXECUTE_META_APPROVE`, `EXECUTE_META_CANCEL` | `CredEthTopUp` |
 | `approve(address,uint256)` `0x095ea7b3` | `CASH2ETH_USDC_APPROVE` | none | `SIGN_META_REQUEST_AND_APPROVE` | `EXECUTE_META_REQUEST_AND_APPROVE` | USDC |
 | `requestAndApproveExecution` (handler) | built-in | `SIGN_META_REQUEST_AND_APPROVE` | from `initialize` | from `initialize` | |
 | `executeWithTimeLock` (handler) | built-in | `EXECUTE_TIME_DELAY_REQUEST` | from `initialize` | from `initialize` | |
@@ -128,7 +128,7 @@ Before the rejected-action runs are recorded, both will be run once to confirm t
 
 ## 7. Tests
 
-- `pnpm -F @casheth/treasury test`: batch and grant computation (no conflicting grants, idempotent re-runs), config parsing, the review builders. `TREASURY_LIVE=1` adds a live read-only smoke test.
-- `cd contracts && forge test --match-path 'test/treasury/*'`: `Cash2EthTopUp` caps, daily window, single-use refs, caller and recipient checks.
-- `pnpm -F @casheth/bridge test`: what the bridge will and will not submit, exactly-once payouts, the retry window, rejected events.
+- `pnpm -F @credeth/treasury test`: batch and grant computation (no conflicting grants, idempotent re-runs), config parsing, the review builders. `TREASURY_LIVE=1` adds a live read-only smoke test.
+- `cd contracts && forge test --match-path 'test/treasury/*'`: `CredEthTopUp` caps, daily window, single-use refs, caller and recipient checks.
+- `pnpm -F @credeth/bridge test`: what the bridge will and will not submit, exactly-once payouts, the retry window, rejected events.
 - `cd frontend && npx vitest run src/lib/passkey src/lib/treasury src/components/owner`: vault encryption, the digest check against the SDK fixture, the approve / cancel flow.

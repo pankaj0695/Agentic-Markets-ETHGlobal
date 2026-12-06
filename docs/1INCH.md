@@ -1,13 +1,13 @@
-# CashETH on 1inch: Build an Aqua App
+# CredETH on 1inch: Build an Aqua App
 
-How CashETH uses 1inch Aqua and SwapVM, mapped to the requirements of the 1inch track *Build an Aqua App* at ETHGlobal Mumbai.
+How CredETH uses 1inch Aqua and SwapVM, mapped to the requirements of the 1inch track *Build an Aqua App* at ETHGlobal Mumbai.
 
-**In one line:** CashETH turns a lender's idle USDC into a **receivable-backed credit line**, written as a SwapVM program on Aqua. A new SwapVM instruction, `ReceivableCredit`, lets lender capital move only to the CashETH credit facility. It moves only against an invoice that a buyer has signed on-chain, and only at the rate the seller's on-chain credit score sets. The same wallet balance also backs a regular constant-product strategy that earns swap fees.
+**In one line:** CredETH turns a lender's idle USDC into a **receivable-backed credit line**, written as a SwapVM program on Aqua. A new SwapVM instruction, `ReceivableCredit`, lets lender capital move only to the CredETH credit facility. It moves only against an invoice that a buyer has signed on-chain, and only at the rate the seller's on-chain credit score sets. The same wallet balance also backs a regular constant-product strategy that earns swap fees.
 
 Powered by Aqua — © Degensoft Ltd 2025
 
 <p align="center">
-  <img src="../diagrams/casheth-architecture-aqua.png" alt="CashETH on 1inch Aqua: lender strategies, the modified SwapVM router and the ReceivableCredit opcode" width="100%">
+  <img src="../diagrams/credeth-architecture-aqua.png" alt="CredETH on 1inch Aqua: lender strategies, the modified SwapVM router and the ReceivableCredit opcode" width="100%">
 </p>
 
 ## Contents
@@ -26,7 +26,7 @@ Powered by Aqua — © Degensoft Ltd 2025
 
 ## 1. Qualification requirements
 
-| Requirement | How CashETH meets it | Evidence |
+| Requirement | How CredETH meets it | Evidence |
 |---|---|---|
 | Official Aqua / SwapVM contracts (redeploying a modified SwapVM is allowed) | The **Aqua registry is the official contract, deployed unmodified** from the `1inch/aqua` submodule. `CashEthSwapVMRouter` is 1inch's `AquaSwapVMRouter` from the `1inch/swap-vm` submodule, with one added instruction and no other logic changes. | Aqua [0xc65A…d54c](https://hashscan.io/testnet/contract/0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c), router [0x458b…ce1b](https://hashscan.io/testnet/contract/0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b) |
 | On-chain token transfers shown in the demo (local forks are fine) | Real USDC (an HTS token) moves from lender wallets into the credit facility through Aqua fills on **Hedera testnet**, not a fork. Base-yield swaps move USDC and tUSDT. | [`openAndFund`](https://hashscan.io/testnet/transaction/0.0.7314364@1793982496.157443985), [section 6](#6-on-chain-token-transfers) |
@@ -36,7 +36,7 @@ Powered by Aqua — © Degensoft Ltd 2025
 
 ## 2. The DeFi position
 
-A CashETH lender is not a pool depositor. Its USDC stays **in its own wallet**, and Aqua tracks virtual balances for the strategies it ships. One balance backs two strategies at once ("shared liquidity"):
+A CredETH lender is not a pool depositor. Its USDC stays **in its own wallet**, and Aqua tracks virtual balances for the strategies it ships. One balance backs two strategies at once ("shared liquidity"):
 
 | Strategy | SwapVM program | Pair | What the lender earns |
 |---|---|---|---|
@@ -59,7 +59,7 @@ So the same dollar can earn swap fees while it is idle and credit yield while it
 | Contract | [contracts/src/aqua/CashEthSwapVMRouter.sol](../contracts/src/aqua/CashEthSwapVMRouter.sol): `is Simulator, SwapVM, AquaOpcodes`, the same base and constructor arguments as 1inch's `AquaSwapVMRouter` |
 | New instruction | [contracts/src/aqua/ReceivableCredit.sol](../contracts/src/aqua/ReceivableCredit.sol) on the free slot `Opcode._21` of the conditions bank, written in the SwapVM instruction-library style (`CalldataParse`, `MemoryPtr`, `InstructionBuilder`) |
 | Pricing library | [contracts/src/core/libs/RiskPricing.sol](../contracts/src/core/libs/RiskPricing.sol), called by the opcode |
-| Removed | `XYCConcentrateSwap`, so the runtime fits EIP-170: 24,650 B with it and 23,759 B without, against a 24,576 B limit. A program that uses it reverts `UnknownOpcode`. CashETH ships no concentrated strategies. |
+| Removed | `XYCConcentrateSwap`, so the runtime fits EIP-170: 24,650 B with it and 23,759 B without, against a 24,576 B limit. A program that uses it reverts `UnknownOpcode`. CredETH ships no concentrated strategies. |
 | Added state and views | Immutables `REGISTRY`, `KYA`, `FACILITY`. `exposure(maker, buyer)`: how much a lender has advanced against a buyer in total, kept in its own storage slot `keccak256("casheth.ReceivableCredit.v1")` |
 | Order building | All order and taker bytes are built on-chain by [CashEthOrderBuilder.sol](../contracts/src/aqua/CashEthOrderBuilder.sol) through `eth_call`, so nothing is hand-encoded off-chain |
 | Taker gate | The default 1inch taker gate (a KYC NFT check) is replaced by `taker == facility`. Identity checks (KYA levels, owner separation, buyer signature) already ran when the receivable was registered. |
@@ -68,7 +68,7 @@ So the same dollar can earn swap fees while it is idle and credit yield while it
 
 The first failing check reverts the whole swap.
 
-1. `taker == facility`: only the CashETH credit facility can fill a credit strategy.
+1. `taker == facility`: only the CredETH credit facility can fill a credit strategy.
 2. The taker args are exactly `[bytes32 receivableId, uint16 advanceBps]`, which is what the facility vouches for.
 3. `ReceivableRegistry.get(id).state == Confirmed`: without a buyer-signed, registered receivable, no USDC moves.
 4. If the lender named sellers, the seller must be one of them. The list narrows who can borrow, and the score still applies.
@@ -163,8 +163,8 @@ Every link is listed with context in [EVIDENCE.md](EVIDENCE.md) (sections "Spike
 | [RiskPricing.t.sol](../contracts/test/RiskPricing.t.sol) | Score and rate breakpoints, continuity across slabs, the cutoff below 500 (the same table as the TypeScript engine) | `forge test --match-contract RiskPricing` |
 | [CashEthSwapVMRouter.t.sol](../contracts/test/CashEthSwapVMRouter.t.sol) | The router still runs stock Aqua programs (`XYCSwap`) and dispatches `_21` to the new instruction. The order builder round-trips, and an order hash equals Aqua's strategy hash. End to end with the real router: `openAndFund` fills A and B and skips C. It reverts on an unconfirmed id or a taker other than the facility, and on a strategy that skips the seller's slab. It skips a lender that does not fund the seller, and the coordinator cannot charge a different rate. | `forge test --match-contract CashEthSwapVMRouter` |
 | [contracts/test/invariants/](../contracts/test/invariants) | Fuzz and invariant tests: debt never exceeds the borrowing base, the seller gets nothing while lenders are owed, and state only moves forward | `forge test` |
-| [packages/aqua/src/aqua.anvil.test.ts](../packages/aqua/src/aqua.anvil.test.ts) | End to end on anvil with the real Aqua and router, in five steps. Ship with slab masks and seller lists. Discover the strategies from logs, with the strategy hash equal to the `Shipped` event's hash. The solver fills the seller's slab at the seller's rate, largest first. The chain, not the caller, decides the rate and the slab. Then `openAndFund` funds the receivable on-chain. | `FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @casheth/aqua test` |
-| [packages/aqua/src/solver.test.ts](../packages/aqua/src/solver.test.ts) | Slab and seller filtering, largest strategy first, borrowing base | `pnpm -F @casheth/aqua test` |
+| [packages/aqua/src/aqua.anvil.test.ts](../packages/aqua/src/aqua.anvil.test.ts) | End to end on anvil with the real Aqua and router, in five steps. Ship with slab masks and seller lists. Discover the strategies from logs, with the strategy hash equal to the `Shipped` event's hash. The solver fills the seller's slab at the seller's rate, largest first. The chain, not the caller, decides the rate and the slab. Then `openAndFund` funds the receivable on-chain. | `FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @credeth/aqua test` |
+| [packages/aqua/src/solver.test.ts](../packages/aqua/src/solver.test.ts) | Slab and seller filtering, largest strategy first, borrowing base | `pnpm -F @credeth/aqua test` |
 
 `forge test` runs about 190 Solidity tests (unit, fuzz and invariant).
 
@@ -190,7 +190,7 @@ forge build --sizes | grep CashEthSwapVMRouter   # under the 24,576 B limit
 forge test                                       # opcode, pricing, router, invariants
 
 cd .. && pnpm install && pnpm -r build
-FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @casheth/aqua test   # Aqua flow on anvil
+FOUNDRY_BIN=$HOME/.foundry/bin pnpm -F @credeth/aqua test   # Aqua flow on anvil
 
 pnpm servers && pnpm demo                        # the testnet lifecycle (needs .env.accounts)
 ```

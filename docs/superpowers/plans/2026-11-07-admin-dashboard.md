@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A password-gated `/admin` console (GCP-style, CashETH theme) that shows, live and historically, every on-chain action of the AI agents connected to the CashETH MCP server, plus a docs page that matches the MCP server.
+**Goal:** A password-gated `/admin` console (GCP-style, CredETH theme) that shows, live and historically, every on-chain action of the AI agents connected to the CredETH MCP server, plus a docs page that matches the MCP server.
 
 **Architecture:** Pure, tested TypeScript modules in `frontend/src/lib/admin/` turn the MCP read API (`/health`, `/events`, `/agents`, `/lenders`) into plain-English rows, runs, KPIs and chart buckets. A polling hook feeds a client-side `AdminApp` (views: Overview, Agents, Activity, Runs) built from small components in `frontend/src/components/admin/`. A server-side password check sets an HMAC cookie that the `/admin` route verifies. No backend changes.
 
@@ -18,7 +18,7 @@
 - Amounts from the API are USDC base units as decimal strings, 6 decimals. Display as `$1,234.56`.
 - Read API base URL: `process.env.NEXT_PUBLIC_API_URL || "http://localhost:4030"`. Poll interval 3000 ms.
 - HCS audit topic: `process.env.NEXT_PUBLIC_HCS_TOPIC_ID || "0.0.11338927"`. HCS proof URL: `https://hashscan.io/testnet/topic/<topic>/message/<hcsSeq>`.
-- Password: `process.env.ADMIN_PASSWORD || "admin@01"`, checked server-side only. Session cookie `casheth_admin`, httpOnly, SameSite=Lax, path `/`, max-age 43200 s, value = HMAC-SHA256 hex of `"casheth-admin-v1"` keyed by `process.env.ADMIN_SESSION_SECRET || "casheth-demo-admin-secret"`.
+- Password: `process.env.ADMIN_PASSWORD || "admin@01"`, checked server-side only. Session cookie `credeth_admin`, httpOnly, SameSite=Lax, path `/`, max-age 43200 s, value = HMAC-SHA256 hex of `"credeth-admin-v1"` keyed by `process.env.ADMIN_SESSION_SECRET || "credeth-demo-admin-secret"`.
 - "Active" agent = it was the actor of an event in the last 120 s; otherwise "Idle".
 - Primary row text is a plain-English sentence, never a raw event type. Sample data appears only with the visible label `Sample data · MCP server offline`.
 - Keep the design system: tokens in `src/app/globals.css` (both `:root` dark and `html[data-theme="light"]`), Geist fonts, `Logo`, `ThemeToggle`. Role colours `var(--seller)`, `var(--buyer)`, `var(--worker)`, `var(--lender)`; add `--mcp` (neutral, e.g. `var(--muted)`) if needed.
@@ -105,13 +105,13 @@ export function narrateAll(events: AuditEvent[], agents: AgentStats[], hcsTopicI
 
 Before writing templates, read the real event fields: `grep -n "record(o, {" -A14 ../apps/mcp-server/src/orchestrator/*.ts` (e.g. which events carry `amount`, `merchant`, `fills`/lenders, `evmAddress`, `name`, `role`, `level`, `code`). Use those field names.
 
-Actor resolution order: `e.agent` matched case-insensitively to `agents[].address` → `e.agentUaid` to `agents[].uaid` → for `AgentRegistered`, `e.evmAddress`/`e.name`/`e.role` of the registered agent → type-inferred generic actor (`ReceivableUploaded`/`InvoiceDocumentStored`/`BudgetsSet` → "Seller" seller; `ReceivableConfirmed`/`Repaid` → "Buyer" buyer; `Spend*` → "Worker" worker; `StrategyShipped`/`StrategyDocked`/`FacilityFunded` → "Lenders" lender) → `{ name: "CashETH MCP", role: "mcp" }`. `key` = lowercase address when known, else `role:name`. Name = agent `label` (`AgentStats.label`).
+Actor resolution order: `e.agent` matched case-insensitively to `agents[].address` → `e.agentUaid` to `agents[].uaid` → for `AgentRegistered`, `e.evmAddress`/`e.name`/`e.role` of the registered agent → type-inferred generic actor (`ReceivableUploaded`/`InvoiceDocumentStored`/`BudgetsSet` → "Seller" seller; `ReceivableConfirmed`/`Repaid` → "Buyer" buyer; `Spend*` → "Worker" worker; `StrategyShipped`/`StrategyDocked`/`FacilityFunded` → "Lenders" lender) → `{ name: "CredETH MCP", role: "mcp" }`. `key` = lowercase address when known, else `role:name`. Name = agent `label` (`AgentStats.label`).
 
 Sentence (actor rendered separately, so the sentence omits it) / detail / tone:
 
 | type | sentence | detail | tone |
 |---|---|---|---|
-| AgentRegistered | `joined CashETH` | `Identity registered on Hedera · trust level {level}` | info |
+| AgentRegistered | `joined CredETH` | `Identity registered on Hedera · trust level {level}` | info |
 | InvoiceDocumentStored | `stored an invoice document` | `Only its fingerprint goes on Hedera` | info |
 | ReceivableUploaded | `uploaded invoice {id} for {amount}` | `Waiting for the buyer to confirm` | ok |
 | ReceivableConfirmed | `confirmed it owes {amount} on invoice {id}` | `Signed by the buyer's agent` | ok |
@@ -133,11 +133,11 @@ Sentence (actor rendered separately, so the sentence omits it) / detail / tone:
 | LlmRunFinished | `finished its task` | `Status: {status}` | info |
 | anything else | `recorded {type}` | `""` | info |
 
-Missing placeholders degrade cleanly: no amount → drop ` for {amount}` / use `money`; no id → `an invoice`; merchant → `shortAddress(merchant)`, or `a merchant`. Never emit `undefined`/`NaN`. Overdue/Defaulted actor is "CashETH MCP" unless `agent` resolves. Proof: `e.hashscan` (string) → else HCS URL when `typeof e.hcsSeq === "number"` → else undefined. `amount` set for FacilityFunded, SpendCommitted, Repaid, ReceivableUploaded, ReceivableConfirmed, SpendReserved, SpendRejected when present.
+Missing placeholders degrade cleanly: no amount → drop ` for {amount}` / use `money`; no id → `an invoice`; merchant → `shortAddress(merchant)`, or `a merchant`. Never emit `undefined`/`NaN`. Overdue/Defaulted actor is "CredETH MCP" unless `agent` resolves. Proof: `e.hashscan` (string) → else HCS URL when `typeof e.hcsSeq === "number"` → else undefined. `amount` set for FacilityFunded, SpendCommitted, Repaid, ReceivableUploaded, ReceivableConfirmed, SpendReserved, SpendRejected when present.
 
 - [ ] **Step 1: Write failing tests**: one test per table row asserting `sentence`, `tone`, and `actor.name` with a realistic event; plus:
   - `resolveActor` matches `agent: "0xABCDEF…"` to an `/agents` entry `address: "0xabcdef…"` (case-insensitive).
-  - unknown type `"SomethingNew"` with no fields → `sentence === "recorded SomethingNew"`, actor "CashETH MCP".
+  - unknown type `"SomethingNew"` with no fields → `sentence === "recorded SomethingNew"`, actor "CredETH MCP".
   - `SpendCommitted` without `amount` or `merchant` → sentence contains no `undefined`/`NaN`.
   - proof: `hashscan` wins over `hcsSeq`; `hcsSeq: 12` with topic `0.0.1` → `https://hashscan.io/testnet/topic/0.0.1/message/12`; neither → `undefined`.
   - `narrateAll` returns seq-descending.
@@ -210,17 +210,17 @@ Money label by role: worker → sum of `spendByMerchant` values `"{$} spent"`; l
 - Test: `frontend/src/lib/admin/session.test.ts`, `frontend/src/app/api/admin/login/route.test.ts`, `frontend/src/components/admin/LoginForm.test.tsx`
 
 **Interfaces:**
-- Produces (`session.ts`, server-only, `node:crypto`): `SESSION_COOKIE = "casheth_admin"`; `SESSION_MAX_AGE = 43200`; `checkPassword(input: string): boolean` (constant-time compare of SHA-256 digests against `ADMIN_PASSWORD || "admin@01"`); `sessionToken(): string`; `isValidSession(value: string | undefined): boolean` (constant-time).
+- Produces (`session.ts`, server-only, `node:crypto`): `SESSION_COOKIE = "credeth_admin"`; `SESSION_MAX_AGE = 43200`; `checkPassword(input: string): boolean` (constant-time compare of SHA-256 digests against `ADMIN_PASSWORD || "admin@01"`); `sessionToken(): string`; `isValidSession(value: string | undefined): boolean` (constant-time).
 - Produces (routes): `POST /api/admin/login` body `{ password: string }` → 200 `{ ok: true }` + `Set-Cookie` per Global Constraints (`secure` when `NODE_ENV === "production"`), 401 `{ ok: false, error: "Wrong password" }`, 400 on bad JSON; `POST /api/admin/logout` → 200, cookie cleared (max-age 0).
 - `/admin` without a valid cookie → redirect to `/admin/login`. `/admin/login` with a valid cookie → redirect to `/admin`.
 
 Read `node_modules/next/dist/docs/01-app/02-guides/authentication-with-cache-components.md` first and use its pattern for reading `cookies()` under `cacheComponents: true` (Suspense boundary or proxy, as it prescribes).
 
-Login page look: centred card (max-width 380px) on `var(--bg)` with the soft green glow used by the hero (`--glow-a/b`), `Logo`, title `Admin console`, subtitle `Live view of the agents on the CashETH MCP server`, password input (label `Password`, `autoFocus`, `type="password"`), full-width accent button `Sign in` (shows `Signing in…` while pending), inline error in `var(--err)`; on success `router.replace("/admin")`. Theme toggle in a corner.
+Login page look: centred card (max-width 380px) on `var(--bg)` with the soft green glow used by the hero (`--glow-a/b`), `Logo`, title `Admin console`, subtitle `Live view of the agents on the CredETH MCP server`, password input (label `Password`, `autoFocus`, `type="password"`), full-width accent button `Sign in` (shows `Signing in…` while pending), inline error in `var(--err)`; on success `router.replace("/admin")`. Theme toggle in a corner.
 
 - [ ] **Step 1: Write failing tests**
   - `session.test.ts`: `checkPassword("admin@01") === true`; `checkPassword("admin@02") === false`; `checkPassword("") === false`; with `process.env.ADMIN_PASSWORD = "x"` (restored after) `checkPassword("x") === true`; `isValidSession(sessionToken()) === true`; `isValidSession(undefined) === false`; `isValidSession(sessionToken().slice(1) + "0") === false`.
-  - `route.test.ts`: call the exported `POST` with `new Request(…, { method: "POST", body: JSON.stringify({ password: "admin@01" }) })` → status 200 and a `set-cookie` header containing `casheth_admin=` and `HttpOnly`; wrong password → 401 with JSON `error: "Wrong password"` and no cookie; body `"not json"` → 400.
+  - `route.test.ts`: call the exported `POST` with `new Request(…, { method: "POST", body: JSON.stringify({ password: "admin@01" }) })` → status 200 and a `set-cookie` header containing `credeth_admin=` and `HttpOnly`; wrong password → 401 with JSON `error: "Wrong password"` and no cookie; body `"not json"` → 400.
   - `LoginForm.test.tsx` (mock `fetch` and `next/navigation`): typing a password and submitting POSTs `{ password }` to `/api/admin/login`; on 401 shows `Wrong password`; on 200 calls `replace("/admin")`.
 - [ ] **Step 2: Run** `npx vitest run src/lib/admin/session.test.ts src/app/api src/components/admin/LoginForm.test.tsx` → FAIL.
 - [ ] **Step 3: Implement** session, routes, login page, gate in `/admin/page.tsx` (placeholder body `Admin console` + sign-out button for now).
@@ -278,7 +278,7 @@ Layout and look (approved mockup; dark + light via tokens):
 - **TopBar** 52px: `Logo`, pill `Network · Hedera testnet`, search input `Search agents, invoices, transactions` (sets `query`; filters feed rows and agent rows by actor name, sentence, or id, case-insensitive), status pill (`● Live · MCP connected` accent on accent-tint; `MCP offline` err colour; `Connecting…` muted), `ThemeToggle`, avatar `AD` button with a menu item `Sign out` (POST `/api/admin/logout`, then `location.href = "/admin/login"`).
 - When `sample` is true: a full-width banner under the top bar: `Sample data · MCP server offline — start the MCP server on {API_URL} to see live agents`.
 - **SideNav** 200px: Overview, Agents, Activity, Runs (active item accent tint + accent text); group label `PROOF`: `Hedera audit log ↗` → `https://hashscan.io/testnet/topic/{HCS_TOPIC_ID}`; group `HELP`: `Docs` → `/docs`. Simple inline-SVG line icons.
-- **Header**: `h1` per view (`Overview`), subtitle `AI agents financing invoices through the CashETH MCP server, recorded on Hedera`, segmented control `1h · 24h · 7d · All`.
+- **Header**: `h1` per view (`Overview`), subtitle `AI agents financing invoices through the CredETH MCP server, recorded on Hedera`, segmented control `1h · 24h · 7d · All`.
 - **KPI row** (4 cards, sparkline under each, accent stroke): `Agents connected` / `{activeNow} active now`; `Invoices financed` / `+{financedInRange} in range`; `Agent spending (x402)` / `{payments} payments`; `On-chain records` / `Last: {relativeTime}` (or `No records yet`).
 - **Row 2** (1.6fr / 1fr): `Activity by agent role` stacked bar chart (SVG, 12 bars, role colours, light gridlines, legend, `<title>` tooltips per segment `Workers: 5 actions`), and `Live run · Invoice {id}` with `StatusChip` + `RunStepper` (vertical, done = accent filled check, current = ring glow) for the newest non-setup run; empty → `No invoice in flight yet`.
 - **Agents table** (top 6 rows, `View all` link → agents view): Agent (Avatar initials in role colour + name + plain job line: seller `Borrows against its invoices`, buyer `Confirms and pays invoices`, worker `Spends the loan on paid APIs`, lender `Lends capital · {blended APR}% return` when known), Status chip, Last action (sentence + relative time), Trust score (bar + number), Money moved.

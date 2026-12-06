@@ -1,6 +1,6 @@
 # Network impact
 
-What CashETH puts on Hedera, counted from the code paths in `apps/mcp-server/src/orchestrator/` and the transactions recorded in [EVIDENCE.md](EVIDENCE.md). Every audit event is also an HCS message (`orchestrator/audit.ts`), so each step below costs at least one consensus transaction.
+What CredETH puts on Hedera, counted from the code paths in `apps/mcp-server/src/orchestrator/` and the transactions recorded in [EVIDENCE.md](EVIDENCE.md). Every audit event is also an HCS message (`orchestrator/audit.ts`), so each step below costs at least one consensus transaction.
 
 ## Transactions per receivable
 
@@ -55,6 +55,6 @@ Almost all of the volume (100,000 of 105,200) comes from the per-request x402 pa
 
 ## Who it brings to Hedera
 
-- **AI-agent developers.** The seller runs from Claude Code over MCP (`/casheth-demo`), and every agent gets a Hedera account and an HCS-14 identity.
+- **AI-agent developers.** The seller runs from Claude Code over MCP (`/credeth-demo`), and every agent gets a Hedera account and an HCS-14 identity.
 - **API sellers.** x402 merchants are paid in HTS USDC on `hedera:testnet` with no accounts or API keys on the buyer side; `casheth-paid-apis/` is a live example.
 - **DeFi liquidity.** 1inch Aqua lenders put idle USDC to work on Hedera, with one balance backing a base-yield and a credit strategy.

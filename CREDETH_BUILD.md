@@ -1,6 +1,6 @@
-# CASH2ETH_BUILD.md: build spec for Cash2ETH (Agentic Markets)
+# CREDETH_BUILD.md: build spec for CredETH (Agentic Markets)
 
-**For coding agents (Claude Code, Cursor, Codex):** this file is an implementation spec for the existing CashETH
+**For coding agents (Claude Code, Cursor, Codex):** this file is an implementation spec for the existing CredETH
 repository. Read `AGENTS.md` first, then work through the work packages in section 7 **in order**. Each package lists
 the files to create or change, the code shape, the tests, the acceptance check and the commit message. Do not skip
 the acceptance checks. Stop and ask the owner wherever this file says **ASK**.
@@ -9,15 +9,15 @@ the acceptance checks. Stop and ask the owner wherever this file says **ASK**.
 demo scripts, section 11 the submission checklist.
 
 > File name: this file is deliberately not called `Build.md`. On macOS (case-insensitive disk) `Build.md` would
-> overwrite the existing `BUILD.md`, which documents the original CashETH build and must stay.
+> overwrite the existing `BUILD.md`, which documents the original CredETH build and must stay.
 
 ---
 
 ## Contents
 
-1. [What Cash2ETH is](#1-what-cash2eth-is)
+1. [What CredETH is](#1-what-credeth-is)
 2. [Prize targets and their exact rules](#2-prize-targets-and-their-exact-rules)
-3. [CashETH vs Cash2ETH](#3-casheth-vs-cash2eth)
+3. [CredETH vs CredETH](#3-credeth-vs-credeth)
 4. [Ground rules for this build](#4-ground-rules-for-this-build)
 5. [Architecture](#5-architecture)
 6. [Decisions](#6-decisions)
@@ -31,13 +31,13 @@ demo scripts, section 11 the submission checklist.
 
 ---
 
-## 1. What Cash2ETH is
+## 1. What CredETH is
 
 **One line:** an autonomous **Credit Officer** agent manages a lender's money on Hedera, funding AI-agent businesses
 against their invoices and stepping in before loans go bad, while a **governed treasury** makes sure the agent can
 never move more than its owner allowed.
 
-Cash2ETH is CashETH plus three things:
+CredETH is CredETH plus three things:
 
 1. **Credit Officer agent (Hedera).** An AI agent that acts for a lender. It reads live on-chain data (repayments,
    overdue receivables, seller scores, idle capital, yield) and paid market data bought over x402, then decides and
@@ -51,7 +51,7 @@ Cash2ETH is CashETH plus three things:
 3. **No-crypto owner experience.** The owner signs in with a phone **passkey** (no seed phrase, no extension, no gas),
    sees balances in dollars, and approves or cancels the agent's large requests with one tap.
 
-Everything from CashETH keeps working unchanged: receivables, risk-priced credit, Aqua strategies, x402 spending,
+Everything from CredETH keeps working unchanged: receivables, risk-priced credit, Aqua strategies, x402 spending,
 2-of-2 spend wallets, HSS schedules, HCS audit.
 
 ---
@@ -62,7 +62,7 @@ Everything from CashETH keeps working unchanged: receivables, risk-priced credit
 
 Judged on how smart and useful the agent is, not how much it makes.
 
-| Requirement | How Cash2ETH meets it | Work package |
+| Requirement | How CredETH meets it | Work package |
 |---|---|---|
 | An AI agent decides on and executes at least one DeFi action on Hedera testnet (trade, order, deposit, repayment or vote) | The Credit Officer ships and docks Aqua credit strategies (deposit / withdraw of lending capital) and calls `CreditFacility.markOverdue` | WP3, WP4 |
 | Public GitHub repo, README covering setup, architecture and **how the agent makes its decisions** | `docs/CREDIT_OFFICER.md` + README section | WP10 |
@@ -72,7 +72,7 @@ Judged on how smart and useful the agent is, not how much it makes.
 |---|---|---|
 | Reacts to live data (oracle prices, news, on-chain events) | Mirror-node and read-API events (new receivables, repayments, overdue), x402 price feed | WP3, WP5 |
 | Guardrails: spending limits or human approval for large moves | `officerPolicy` caps + Bloxchain time-locked requests approved by the owner | WP1, WP6-WP9 |
-| Useful decision audit trail on HCS | `OfficerDecision` messages on the CashETH audit topic, readable at `/officer/decisions` | WP2, WP3 |
+| Useful decision audit trail on HCS | `OfficerDecision` messages on the CredETH audit topic, readable at `/officer/decisions` | WP2, WP3 |
 | Multiple agents coordinating or competing | Officer acts on facilities opened by seller agents; optional second officer for lender B with a different mandate | WP3 |
 | Pays for its own data via x402 | The officer's own Hedera account buys `/price-feed` from the live `casheth-paid-apis` service | WP5 |
 | On-chain agent identity (ERC-8004 or HCS-14) | Officer gets an HCS-14 UAID and a `KYARegistry` entry (existing helpers) | WP3 |
@@ -87,14 +87,14 @@ Judged on how smart and useful the agent is, not how much it makes.
 | 2-4 minute demo video with **both an allowed and a rejected action enforced on chain** | Section 10.2 | WP10 |
 | Root-level `FEEDBACK.md`, Bloxchain Builder Feedback Form filled in, completion noted in the submission | WP10 | WP10 |
 
-Bloxchain is not deployed on Hedera, so the treasury lives on Base Sepolia and a CashETH bridge relayer moves approved
+Bloxchain is not deployed on Hedera, so the treasury lives on Base Sepolia and a CredETH bridge relayer moves approved
 top-ups to Hedera (WP8). Say this openly in the README: it is a trusted relayer for the demo.
 
 ---
 
-## 3. CashETH vs Cash2ETH
+## 3. CredETH vs CredETH
 
-| Area | CashETH (today) | Cash2ETH (this build) |
+| Area | CredETH (today) | CredETH (this build) |
 |---|---|---|
 | Lender | Picks risk slabs by hand through `fund_agents` | Credit Officer agent decides slabs, size, exits and holds, inside a written mandate |
 | Credit approval of a receivable | Deterministic score on chain (`RiskPricing`) | **Unchanged** |
@@ -103,7 +103,7 @@ top-ups to Hedera (WP8). Say this openly in the README: it is a trusted relayer 
 | Where lender money sits | Lender's Hedera wallet | Reserve in a Bloxchain treasury on Base Sepolia, working capital on Hedera |
 | Sign-in | Keys and OAuth for agents | Passkey for the human owner |
 | Contracts on Hedera | Live stack in `deployments/testnet/addresses.json` | **No redeploy.** All Hedera changes are off-chain code plus normal transactions |
-| New contracts | None | `Cash2EthTopUp` on Base Sepolia only |
+| New contracts | None | `CredEthTopUp` on Base Sepolia only |
 
 Agent autonomy stays: worker and seller agents spend and borrow on their own exactly as today, and the lender side
 becomes autonomous too. Humans only step in above set thresholds.
@@ -127,7 +127,7 @@ Everything in `AGENTS.md` sections 4, 5 and 7 still applies. In addition:
    attribution trailers**. Push `main` after about every 5 commits, never force-push.
 8. Frontend rules from `AGENTS.md` section 6: add pages, keep the design system, `tsconfig` targets ES2017 (no BigInt
    literals in the frontend).
-9. Branding: the product name in README, docs and UI copy becomes **Cash2ETH**. Package names (`@casheth/*`), env
+9. Branding: the product name in README, docs and UI copy becomes **CredETH**. Package names (`@credeth/*`), env
    variables and file paths stay as they are.
 
 ---
@@ -141,7 +141,7 @@ flowchart TB
     Business["AI-agent business<br/>(existing seller flow)"]
   end
 
-  subgraph App["Cash2ETH app and agents"]
+  subgraph App["CredETH app and agents"]
     UI["frontend /treasury, /officer<br/>dollars, approve / cancel"]
     Officer["Credit Officer agent<br/>agents/src/officer"]
     Policy["officerPolicy + holds<br/>packages/engine"]
@@ -151,7 +151,7 @@ flowchart TB
 
   subgraph Base["Base Sepolia (Bloxchain)"]
     Acct["BasicAccount treasury<br/>roles: owner, officer, broadcaster"]
-    TopUp["Cash2EthTopUp<br/>caps, fixed recipient"]
+    TopUp["CredEthTopUp<br/>caps, fixed recipient"]
   end
 
   subgraph Hedera["Hedera testnet (unchanged contracts)"]
@@ -189,9 +189,9 @@ The Excalidraw version shared earlier also shows this layout (drop the ENS box: 
 | Read API | `apps/mcp-server/src/server.ts`, `stats.ts` | changed | `/officer/decisions`, `/holds`, `/treasury` |
 | Credit Officer | `agents/src/officer/*` | new | Observe, propose (LLM), check, act, log |
 | x402 data buyer | `agents/src/officer/data.ts` | new | Officer's own Hedera account pays for `/price-feed` |
-| Top-up contract | `contracts/src/treasury/Cash2EthTopUp.sol` | new | The only thing the officer may call from the treasury |
-| Treasury package | `packages/treasury` (`@casheth/treasury`) | new | Bloxchain SDK wrapper: provision, configure, request, approve, cancel, read |
-| Bridge relayer | `apps/bridge` (`@casheth/bridge`) | new | Broadcaster for meta-txs, watches `TopUp` events, pays out on Hedera |
+| Top-up contract | `contracts/src/treasury/CredEthTopUp.sol` | new | The only thing the officer may call from the treasury |
+| Treasury package | `packages/treasury` (`@credeth/treasury`) | new | Bloxchain SDK wrapper: provision, configure, request, approve, cancel, read |
+| Bridge relayer | `apps/bridge` (`@credeth/bridge`) | new | Broadcaster for meta-txs, watches `TopUp` events, pays out on Hedera |
 | Owner UI | `frontend/src/app/treasury`, `frontend/src/app/officer`, `frontend/src/lib/passkey` | new | Passkey vault, approvals, decision feed |
 
 ---
@@ -204,9 +204,9 @@ The Excalidraw version shared earlier also shows this layout (drop the ENS box: 
 | D11 | The LLM picks from a **fixed action menu** and returns JSON validated by zod. Unknown or malformed actions are dropped and logged. | No free-form calldata, no prompt-injection path to funds |
 | D12 | The officer acts **for one lender account** (lender A in `.env.accounts`) with that lender's key held in process (`LENDER_KEYS_IN_PROCESS=true`). A second officer for lender B is optional. | Reuses the existing lender role, scopes and `fund_agents` path |
 | D13 | A **hold** is enforced off chain by the engine on the `reserve_spend` path, which every worker payment already goes through. Only a lender with an open position in that facility can place one. | No Hedera redeploy needed; the co-signer already refuses payments without a reservation |
-| D14 | The treasury is a Bloxchain `BasicAccount` on **Base Sepolia**. The officer can only call `Cash2EthTopUp`. Small top-ups run instantly; large ones are time-locked requests the owner approves (meta-tx) or cancels. | Matches Bloxchain's request → hold → review model and its "allowed vs rejected" demo rule |
-| D15 | `Cash2EthTopUp` has a **fixed Hedera recipient** (the officer's lender wallet) and on-chain caps. | A whitelist is not a spend limit (Bloxchain docs): the caps and fixed recipient live in our contract |
-| D16 | The Base Sepolia → Hedera move is a **trusted relayer** that pays out from a CashETH reserve on Hedera, idempotent per event. | No supported bridge between the two testnets; stated openly in the README |
+| D14 | The treasury is a Bloxchain `BasicAccount` on **Base Sepolia**. The officer can only call `CredEthTopUp`. Small top-ups run instantly; large ones are time-locked requests the owner approves (meta-tx) or cancels. | Matches Bloxchain's request → hold → review model and its "allowed vs rejected" demo rule |
+| D15 | `CredEthTopUp` has a **fixed Hedera recipient** (the officer's lender wallet) and on-chain caps. | A whitelist is not a spend limit (Bloxchain docs): the caps and fixed recipient live in our contract |
+| D16 | The Base Sepolia → Hedera move is a **trusted relayer** that pays out from a CredETH reserve on Hedera, idempotent per event. | No supported bridge between the two testnets; stated openly in the README |
 | D17 | The owner's Bloxchain key is an EOA generated in the browser and **encrypted with a key derived from the passkey (WebAuthn PRF)**. Without PRF support, the vault falls back to a passkey-gated session key. | Bloxchain meta-tx signing needs an ECDSA EOA; the owner still never sees a seed phrase |
 
 ---
@@ -276,8 +276,8 @@ export type Mandate = {
   minIdleBps: number;             // keep at least this share of capital idle in the wallet
   maxActionsPerHour: number;
   dataBudgetDailyUsdc: bigint;    // x402 data spend
-  instantTopUpUsdc: bigint;       // must equal Cash2EthTopUp.smallCap
-  reviewedTopUpUsdc: bigint;      // must equal Cash2EthTopUp.largeCap
+  instantTopUpUsdc: bigint;       // must equal CredEthTopUp.smallCap
+  reviewedTopUpUsdc: bigint;      // must equal CredEthTopUp.largeCap
 };
 
 export type OfficerContext = {
@@ -318,7 +318,7 @@ Export everything from `packages/engine/src/index.ts`.
 **Tests:** `holds.test.ts`, `officerPolicy.test.ts` (one test per row above, plus a happy path per action),
 extend `spendPolicy.test.ts` with the hold case.
 
-**Acceptance:** `pnpm -F @casheth/engine test` passes.
+**Acceptance:** `pnpm -F @credeth/engine test` passes.
 
 **Commits:** `feat(engine): facility holds block new spend reservations`,
 `feat(engine): officer policy checks every credit officer action`.
@@ -404,17 +404,17 @@ logs everything.
 
 | File | Content |
 |---|---|
-| `mandate.ts` | `loadMandate(env)`: reads `OFFICER_*` env vars (section 8) into `Mandate`; validates `instantTopUpUsdc` / `reviewedTopUpUsdc` against the deployed `Cash2EthTopUp` caps when `TOPUP_ADDRESS` is set |
+| `mandate.ts` | `loadMandate(env)`: reads `OFFICER_*` env vars (section 8) into `Mandate`; validates `instantTopUpUsdc` / `reviewedTopUpUsdc` against the deployed `CredEthTopUp` caps when `TOPUP_ADDRESS` is set |
 | `observe.ts` | `observe(client, data)`: calls `get_officer_context`, reads `/events` since the last cycle, merges the latest paid price-feed sample (WP5), returns `{ context: OfficerContext, signals: Signal[] }` |
 | `signals.ts` | Pure feature extraction: `newReceivable`, `repaidOnTime`, `repaidLate`, `defaulted`, `overdueEligible`, `scoreDrop` (slab moved down), `concentration` (seller share > 80% of the cap), `idleTooHigh` (idle > 2× `minIdleBps`), `idleTooLow`, `marketStress` (price feed move > `OFFICER_STRESS_BPS` in 24 h) |
 | `prompt.ts` | System prompt and the JSON schema of the action menu (section 7.3.1) |
 | `plan.ts` | `propose(model, situation): OfficerAction[]` using `createModel(selectProvider(env))` from `agents/src/llm/provider.ts`; parse with zod; drop invalid items with a logged reason; cap at 3 actions per cycle |
-| `execute.ts` | Executes allowed actions: `ship_credit` → MCP `fund_agents`; `dock_strategy` → `close_strategy`; `place_hold` / `release_hold` / `mark_overdue` → WP2 tools; `request_topup` → `@casheth/treasury` (WP7); `buy_data` → WP5. Idempotency keys = `officer:${cycleId}:${index}` |
+| `execute.ts` | Executes allowed actions: `ship_credit` → MCP `fund_agents`; `dock_strategy` → `close_strategy`; `place_hold` / `release_hold` / `mark_overdue` → WP2 tools; `request_topup` → `@credeth/treasury` (WP7); `buy_data` → WP5. Idempotency keys = `officer:${cycleId}:${index}` |
 | `log.ts` | Builds the `OfficerDecision` record, calls `record_officer_decision` |
 | `run.ts` | `runCycle()` and `watch(intervalSec)`; stops on `SIGINT` after finishing the current cycle |
-| `bin.ts` | CLI: `pnpm -F @casheth/agents officer [--once] [--watch 60] [--dry-run]` |
+| `bin.ts` | CLI: `pnpm -F @credeth/agents officer [--once] [--watch 60] [--dry-run]` |
 
-Add the script `"officer": "tsx src/officer/bin.ts"` to `agents/package.json` and `"officer": "pnpm -F @casheth/agents officer"`
+Add the script `"officer": "tsx src/officer/bin.ts"` to `agents/package.json` and `"officer": "pnpm -F @credeth/agents officer"`
 to the root `package.json`.
 
 **3.1 Cycle**
@@ -444,7 +444,7 @@ gives the "multiple agents competing" extra point: both ship strategies, the sol
 System prompt (`prompt.ts`), keep it short and concrete:
 
 ```
-You are the Credit Officer for one lender on Cash2ETH. You manage working capital that funds AI-agent businesses
+You are the Credit Officer for one lender on CredETH. You manage working capital that funds AI-agent businesses
 against invoices on Hedera. Your goals, in order: 1) avoid losses, 2) keep capital earning more than plain farming,
 3) keep enough idle cash for new good receivables.
 You get a situation report as JSON. Reply with JSON only: {"actions":[...]} with at most 3 actions from this menu:
@@ -487,9 +487,9 @@ No new code beyond WP2/WP3; this package is the live checklist.
 4. Wait for (or pick from `deployments/testnet` records) a receivable past `dueDate + 7 days`; let the officer call
    `mark_overdue`. If none is eligible during the event, record that in `docs/EVIDENCE.md` and show the policy
    rejecting an ineligible one instead.
-5. Place a hold on a facility lender A funded; run `pnpm -F @casheth/agents buy` for a worker of that facility and see
+5. Place a hold on a facility lender A funded; run `pnpm -F @credeth/agents buy` for a worker of that facility and see
    `FACILITY_ON_HOLD`; release the hold; the same buy goes through.
-6. Append every HashScan link to `docs/EVIDENCE.md` under a new heading `Cash2ETH (Agentic Markets)`; run
+6. Append every HashScan link to `docs/EVIDENCE.md` under a new heading `CredETH (Agentic Markets)`; run
    `pnpm verify:evidence`.
 
 **Commit:** `docs(evidence): credit officer actions on testnet`.
@@ -511,7 +511,7 @@ export async function buyPriceFeed(opts: {
 }): Promise<{ sample: PriceSample; transactionId: string; priceUnits: bigint }>;
 ```
 
-Use `createClientHederaSigner` and `createX402Fetch` / `payX402` from `@casheth/hedera` (see
+Use `createClientHederaSigner` and `createX402Fetch` / `payX402` from `@credeth/hedera` (see
 `packages/hedera/src/x402/client.ts`). Read the 402 requirements first (`discoverServices` / `priceUnits` in
 `packages/hedera/src/x402/discover.ts`) and refuse above `maxPriceUnits`. Record `DataPurchased` with the Hedera
 transaction id and HashScan link. Count it in `dataSpentToday`.
@@ -527,14 +527,14 @@ Do not edit `casheth-paid-apis/` (AGENTS.md rule); it is an external merchant. C
 
 ---
 
-### WP6. `Cash2EthTopUp` contract (Base Sepolia)
+### WP6. `CredEthTopUp` contract (Base Sepolia)
 
 **Goal:** the only target the officer may call from the treasury, with on-chain caps and a fixed recipient.
 
-Create `contracts/src/treasury/Cash2EthTopUp.sol` (Solidity 0.8.30, same foundry project, OpenZeppelin from `lib/`):
+Create `contracts/src/treasury/CredEthTopUp.sol` (Solidity 0.8.30, same foundry project, OpenZeppelin from `lib/`):
 
 ```solidity
-contract Cash2EthTopUp {
+contract CredEthTopUp {
     IERC20 public immutable USDC;
     address public immutable ACCOUNT;          // the Bloxchain BasicAccount; only caller
     address public immutable RESERVE;          // bridge custody address on Base Sepolia
@@ -560,7 +560,7 @@ Both functions: `msg.sender == ACCOUNT`, `amount > 0`, ref unused, then `USDC.sa
 and emit `TopUp`. The account must first approve this contract for an **exact** total (done by the owner through
 Bloxchain in WP7; that allowance is the total budget the officer can ever move).
 
-**Tests** `contracts/test/treasury/Cash2EthTopUp.t.sol` with a mock ERC20: only the account; caps; daily reset across
+**Tests** `contracts/test/treasury/CredEthTopUp.t.sol` with a mock ERC20: only the account; caps; daily reset across
 a `vm.warp` of one day; ref replay; event fields; allowance exhaustion reverts.
 
 **Deploy script** `contracts/script/DeployTopUp.s.sol` reading `ACCOUNT`, `RESERVE`, `HEDERA_RECIPIENT`, caps and
@@ -576,11 +576,11 @@ The account must exist first (WP7 step 1), so deploy order is: mint account → 
 **Acceptance:** `forge test --match-path test/treasury/*` passes; the contract is verified on the Base Sepolia
 explorer (`forge verify-contract`).
 
-**Commits:** `feat(contracts): Cash2EthTopUp with capped instant and reviewed top-ups`, `chore(deployments): Cash2EthTopUp on Base Sepolia`.
+**Commits:** `feat(contracts): CredEthTopUp with capped instant and reviewed top-ups`, `chore(deployments): CredEthTopUp on Base Sepolia`.
 
 ---
 
-### WP7. `@casheth/treasury`: the Bloxchain integration
+### WP7. `@credeth/treasury`: the Bloxchain integration
 
 **Goal:** one package that provisions and operates the governed treasury with the official SDK.
 
@@ -632,7 +632,7 @@ submits. That allowance caps everything the officer can ever move.
 **Tests:** unit tests for batch encoding (compare with SDK encoders) and for decoding pending top-ups; a live smoke
 test behind `TREASURY_LIVE=1` that runs `flowReadiness` against the deployed account.
 
-**Acceptance:** `pnpm -F @casheth/treasury treasury:status` prints owner, broadcaster, recovery, time lock, roles,
+**Acceptance:** `pnpm -F @credeth/treasury treasury:status` prints owner, broadcaster, recovery, time lock, roles,
 whitelists, the USDC allowance to TopUp and `flowReadiness: open` for both top-up flows.
 
 **Commits:** `feat(treasury): provision a Bloxchain BasicAccount on Base Sepolia`, `feat(treasury): guard and role batches for capped top-ups`,
@@ -644,7 +644,7 @@ whitelists, the USDC allowance to TopUp and `flowReadiness: open` for both top-u
 
 **Goal:** submit signed meta-txs, watch `TopUp` events, pay out on Hedera exactly once per event.
 
-Create `apps/bridge` (`@casheth/bridge`, Express, port **4040**, `HOST` default `127.0.0.1`, CORS like the MCP server):
+Create `apps/bridge` (`@credeth/bridge`, Express, port **4040**, `HOST` default `127.0.0.1`, CORS like the MCP server):
 
 | Endpoint | Purpose |
 |---|---|
@@ -655,7 +655,7 @@ Create `apps/bridge` (`@casheth/bridge`, Express, port **4040**, `HOST` default 
 `data/bridge.json`). For each event key `txHash:logIndex` not yet processed:
 
 1. Check the Hedera recipient equals `HEDERA_RECIPIENT` from `treasury.json`.
-2. Send the same USDC amount on Hedera from the bridge reserve account with `transferUsdc` from `@casheth/hedera`.
+2. Send the same USDC amount on Hedera from the bridge reserve account with `transferUsdc` from `@credeth/hedera`.
 3. Before any retry, check the mirror node for a transfer with the same memo `c2e:${ref}` (AGENTS.md: never double-pay).
 4. Record `TreasuryTopUpBridged` (Base tx, Hedera tx id, amount) to the event store and HCS via the MCP server's
    `record` path (expose a small authenticated MCP tool `record_bridge_event` with an operator-only scope, or have the
@@ -697,7 +697,7 @@ Add dependencies to `frontend/package.json`: `viem` and `@bloxchain/sdk` (exact 
 - Data from `GET /treasury` (via the MCP server proxy) every 5 s.
 - Each pending reviewed top-up shows amount in dollars, the officer's rationale (looked up by `ref` in
   `/officer/decisions`), and **Approve** / **Cancel** buttons. On click: `unlock()` (passkey prompt), build the
-  unsigned meta-tx with `@casheth/treasury`'s `buildApproval` logic (port the pure builder into
+  unsigned meta-tx with `@credeth/treasury`'s `buildApproval` logic (port the pure builder into
   `frontend/src/lib/treasury/` if importing the package into Next is awkward), sign the raw digest (not
   `personal_sign`, see the meta-transactions doc), `POST /meta/submit`, show both explorer links.
 
@@ -706,7 +706,7 @@ saw (signals), what it proposed, what the policy allowed or rejected and why, li
 Active holds from `GET /holds` with who placed them and the evidence.
 
 **9d. Copy:** rename visible "strategy" to "lending offer", "dock" to "withdraw", "slab" to "risk level" on these new
-pages only. Brand name in the header: Cash2ETH.
+pages only. Brand name in the header: CredETH.
 
 **Tests:** vitest + Testing Library for both pages with mocked fetch (pending list, approve click calls submit, rejected
 decision shows its reason); unit tests for the vault's encrypt / decrypt with a fake PRF output.
@@ -721,7 +721,7 @@ fingerprint / Face ID → request executes on Base Sepolia → bridged amount ap
 
 ### WP10. Docs, feedback, demos, evidence
 
-1. `README.md`: new top section "Cash2ETH (ETHGlobal Agentic Markets)" with the one-liner, the mermaid diagram from
+1. `README.md`: new top section "CredETH (ETHGlobal Agentic Markets)" with the one-liner, the mermaid diagram from
    section 5, a **"What existed before / what is new"** table (link the baseline commit `e59be2e` and list new
    packages and files), setup, and the prize sections below.
 2. `docs/CREDIT_OFFICER.md`: how the officer decides (signals, prompt, action menu, policy table, examples of an
@@ -739,7 +739,7 @@ fingerprint / Face ID → request executes on Base Sepolia → bridged amount ap
 6. `docs/EVIDENCE.md`: every new on-chain action, both chains; `pnpm verify:evidence` for the Hedera ones.
 7. Record the two demo videos (section 10).
 
-**Commits:** `docs: Cash2ETH overview and what changed`, `docs: credit officer decision model`, `docs: Bloxchain treasury setup and evidence`,
+**Commits:** `docs: CredETH overview and what changed`, `docs: credit officer decision model`, `docs: Bloxchain treasury setup and evidence`,
 `docs: FEEDBACK.md for Bloxchain`.
 
 ---
@@ -760,7 +760,7 @@ OFFICER_DATA_BUDGET_DAILY_USDC=0.50
 OFFICER_DATA_URL=                       # live casheth-paid-apis /price-feed URL (see casheth-paid-apis/README.md)
 OFFICER_STRESS_BPS=500
 OFFICER_INTERVAL_SEC=60
-CASHETH_LLM_PROVIDER=                   # ollama | anthropic (existing variable)
+CREDETH_LLM_PROVIDER=                   # ollama | anthropic (existing variable)
 
 # Treasury (packages/treasury, apps/bridge)
 BASE_SEPOLIA_RPC=https://sepolia.base.org
@@ -875,7 +875,7 @@ These were not confirmed while writing this spec. Check each before relying on i
 - **Bank card as a second signer** (Tap2ETH pattern): the EMV chip's bank-loaded RSA key signs approvals; verified on
   chain with the modexp precompile (available on Hedera's EVM). Needs a native Android app for NFC card commands.
 - **Owner treasury on Hedera** once a governance stack runs there, removing the bridge.
-- **HTS KYC and freeze keys** on a Cash2ETH credit-note token so only verified lenders can hold positions.
+- **HTS KYC and freeze keys** on a CredETH credit-note token so only verified lenders can hold positions.
 - **Withdrawals** from Hedera back to the treasury (reverse bridge) and a business-side treasury for borrowers.
 - **Fiat on and off ramps** through a regulated partner for owners who never touch crypto.
-- **ENS names** for public, portable agent credit records, if Cash2ETH opens to other platforms.
+- **ENS names** for public, portable agent credit records, if CredETH opens to other platforms.
