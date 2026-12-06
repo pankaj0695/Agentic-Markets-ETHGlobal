@@ -104,7 +104,7 @@ export function DueLabel({ invoice, nowMs }: { invoice: Invoice; nowMs: number }
 export function InvoiceName({ invoice }: { invoice: Invoice }) {
   return (
     <span>
-      <b>{invoice.ref ?? `Invoice ${shortAddress(invoice.id)}`}</b>
+      <b>{invoice.ref ?? `Card job ${shortAddress(invoice.id)}`}</b>
       {invoice.ref && <span className={`${d.sub} ${a.mono}`}>{shortAddress(invoice.id)}</span>}
     </span>
   );

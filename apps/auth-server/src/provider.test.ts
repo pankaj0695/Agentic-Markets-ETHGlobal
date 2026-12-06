@@ -166,7 +166,7 @@ describe("auth code + PKCE (demo grant page)", () => {
     const clientId = await registerClient(app);
 
     const page = await request(app).get("/authorize").query(authorizeQuery(clientId, pkce().challenge, { scope: scopesForRole(1, 2).join(" ") })).expect(200);
-    expect(page.text).toContain("Upload invoices and register receivables");
+    expect(page.text).toContain("Register receivables backed by card holds");
     expect(page.text).toContain("Open a credit facility");
     expect(page.text).toContain("receivable:write");
   });

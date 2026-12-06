@@ -6,7 +6,7 @@ import type { Address, Hex } from "viem";
 import { idempotencyKey, type ToolCaller } from "./mcpClient.js";
 import { sendInOrder, type CallSender, type Calldata } from "./sendCalls.js";
 
-export interface Invoice {
+export interface ReceivableTerms {
   buyer: Address;
   /** USDC base units (6 decimals). */
   amount: bigint;
@@ -108,15 +108,15 @@ export function createSellerAgent(client: ToolCaller, send?: CallSender) {
      * `confirmationRequest`. A repeat replays the first upload; a different `submission` is a separate attempt for
      * the same receivable (the server then answers `DUPLICATE_RECEIVABLE` once the first one is registered).
      */
-    async run({ invoice, submission }: { invoice: Invoice; submission?: string }): Promise<UploadResult> {
-      if (!invoice.detailsCommitment) throw new Error("run needs invoice.detailsCommitment");
+    async run({ terms, submission }: { terms: ReceivableTerms; submission?: string }): Promise<UploadResult> {
+      if (!terms.detailsCommitment) throw new Error("run needs terms.detailsCommitment");
       return client.call<UploadResult>("upload_receivable", {
-        buyer: invoice.buyer,
-        amount: invoice.amount.toString(),
-        dueDate: Number(invoice.dueDate),
-        buyerRef: invoice.buyerRef,
-        detailsCommitment: invoice.detailsCommitment,
-        idempotencyKey: idempotencyKey("upload", invoice.buyer, invoice.buyerRef, ...(submission ? [submission] : [])),
+        buyer: terms.buyer,
+        amount: terms.amount.toString(),
+        dueDate: Number(terms.dueDate),
+        buyerRef: terms.buyerRef,
+        detailsCommitment: terms.detailsCommitment,
+        idempotencyKey: idempotencyKey("upload", terms.buyer, terms.buyerRef, ...(submission ? [submission] : [])),
       });
     },
 

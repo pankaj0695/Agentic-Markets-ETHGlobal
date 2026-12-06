@@ -1,11 +1,11 @@
 import { getAddress, keccak256, toHex } from "viem";
 import { describe, expect, it } from "vitest";
 import type { ToolCaller } from "./mcpClient.js";
-import { createSellerAgent, type Invoice } from "./seller.js";
+import { createSellerAgent, type ReceivableTerms } from "./seller.js";
 
 const buyer = getAddress("0x00000000000000000000000000000000000000b7");
 const commitment = keccak256(toHex("card-job"));
-const invoice: Invoice = { buyer, amount: 26_000_000n, dueDate: 1_800_000_000n, buyerRef: "card-hold-1", detailsCommitment: commitment };
+const terms: ReceivableTerms = { buyer, amount: 26_000_000n, dueDate: 1_800_000_000n, buyerRef: "card-hold-1", detailsCommitment: commitment };
 
 describe("seller agent", () => {
   it("uploads the receivable with its details commitment, and refuses to run without one", async () => {
@@ -16,10 +16,10 @@ describe("seller agent", () => {
         return {} as never;
       },
     };
-    await createSellerAgent(client).run({ invoice });
+    await createSellerAgent(client).run({ terms });
     expect(calls.map((c) => c.tool)).toEqual(["upload_receivable"]);
     expect(calls[0]!.args).toMatchObject({ detailsCommitment: commitment, buyerRef: "card-hold-1", amount: "26000000" });
     expect(calls[0]!.args).not.toHaveProperty("documentKeccak");
-    await expect(createSellerAgent(client).run({ invoice: { ...invoice, detailsCommitment: undefined as never } })).rejects.toThrow(/detailsCommitment/);
+    await expect(createSellerAgent(client).run({ terms: { ...terms, detailsCommitment: undefined as never } })).rejects.toThrow(/detailsCommitment/);
   });
 });

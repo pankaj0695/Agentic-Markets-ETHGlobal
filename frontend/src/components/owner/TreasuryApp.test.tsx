@@ -29,7 +29,7 @@ const treasury: TreasuryView = {
 };
 
 const decisions: Decision[] = [
-  { cycleId: "c1", at: "", signals: [], proposals: [], verdicts: [], executed: [{ kind: "topUp", ref: REF }], rationale: "Invoice INV-7 is confirmed; a $15 bridge covers the supplier.", hcsSequence: 4, seq: 1 },
+  { cycleId: "c1", at: "", signals: [], proposals: [], verdicts: [], executed: [{ kind: "topUp", ref: REF }], rationale: "Card job JOB-7 is confirmed; a $15 bridge covers the supplier.", hcsSequence: 4, seq: 1 },
 ];
 
 function deps(over: Partial<TreasuryDeps> = {}) {
@@ -52,7 +52,7 @@ describe("TreasuryApp", () => {
     render(<TreasuryApp deps={deps()} />);
     const pending = await screen.findByRole("region", { name: "Waiting for your approval" });
     expect(within(pending).getByText("$15.00")).toBeInTheDocument();
-    expect(within(pending).getByText(/Invoice INV-7 is confirmed/)).toBeInTheDocument();
+    expect(within(pending).getByText(/Card job JOB-7 is confirmed/)).toBeInTheDocument();
     const reserve = screen.getByRole("region", { name: "Your reserve" });
     expect(within(reserve).getByText("$40.00")).toBeInTheDocument();
     const sent = screen.getByRole("region", { name: "Sent to your Credit Officer" });

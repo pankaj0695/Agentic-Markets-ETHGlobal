@@ -54,7 +54,7 @@ describe("narrate: one row per event type", () => {
       tone: "info",
       detail: "Identity registered on Hedera · trust level 2",
     },
-    { name: "InvoiceDocumentStored", event: ev("InvoiceDocumentStored", { agent: SELLER }), sentence: "stored an invoice document", actor: "Acme Seller", tone: "info", detail: "Only its fingerprint goes on Hedera" },
+    { name: "InvoiceDocumentStored", event: ev("InvoiceDocumentStored", { agent: SELLER }), sentence: "recorded the card job's details", actor: "Acme Seller", tone: "info", detail: "Only its fingerprint goes on Hedera" },
     {
       name: "ReceivableUploaded",
       event: ev("ReceivableUploaded", { agent: SELLER, id: "INV-1", amount: "800000000" }),
@@ -322,7 +322,7 @@ describe("narrateAll: PO labels from invoice documents", () => {
     expect(funded.ref).toBe("JOB-1003");
     expect(doc.id).toBe(ID);
     expect(up.id).toBe(ID);
-    expect(doc.sentence).toBe("stored an invoice document");
+    expect(doc.sentence).toBe("recorded the card job's details");
   });
 
   it("matches the document hash case-insensitively and regardless of event order", () => {

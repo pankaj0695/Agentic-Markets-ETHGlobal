@@ -14,8 +14,6 @@ export { aprBpsFor, creditScore, MIN_FINANCEABLE_SCORE, slabOf } from "./pricing
 export type { Reputation, Slab } from "./pricing.js";
 export { MAX_ADVANCE_BPS, scoreReceivable } from "./score.js";
 export type { Decision, ScoreInput } from "./score.js";
-export { isoDate, verifyInvoiceFields } from "./invoice.js";
-export type { FieldMismatch, InvoiceFields, InvoiceVerification, SubmittedTerms, VerifyOptions } from "./invoice.js";
 export { HoldStore } from "./holds.js";
 export type { Hold } from "./holds.js";
 export { checkOfficerAction, MAX_SELLERS_PER_SHIP, OFFICER_ACTION_KINDS, usdcString } from "./officerPolicy.js";

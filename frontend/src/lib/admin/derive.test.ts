@@ -72,7 +72,7 @@ describe("groupRuns", () => {
   it("merges ids that differ only in case and reports a repaid run with every step done", () => {
     const r = groupRuns(fixture()).find((x) => x.ref === "JOB-1002")!;
     expect(r.status).toBe("repaid");
-    expect(r.steps.map((s) => s.label)).toEqual(["Invoice uploaded", "Buyer confirmed", "Lenders funded", "Agents spending", "Repaid"]);
+    expect(r.steps.map((s) => s.label)).toEqual(["Hold uploaded", "Guarantor confirmed", "Lenders funded", "Agents spending", "Repaid"]);
     expect(r.steps.every((s) => s.done)).toBe(true);
     expect(r.steps.some((s) => s.current)).toBe(false);
     expect(r.amount).toBe("9007199254740993");

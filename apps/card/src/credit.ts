@@ -125,7 +125,7 @@ export function mcpCredit(o: {
         if (status.decision && !status.decision.approved) throw new CreditDeclined(status.decision.reasons);
       } else {
         // Nothing, or only a pending upload: the same idempotency key replays that upload rather than adding one.
-        const upload = await seller.run({ invoice: { buyer: o.guarantorAddress, amount: amountUsdc, dueDate, buyerRef, detailsCommitment } });
+        const upload = await seller.run({ terms: { buyer: o.guarantorAddress, amount: amountUsdc, dueDate, buyerRef, detailsCommitment } });
         if (!sameAddress(upload.id, receivableId)) throw new Error(`upload_receivable returned id ${upload.id}, expected ${receivableId}`);
         const message = upload.confirmationRequest.typedData.message;
         checkSeller(message.seller);

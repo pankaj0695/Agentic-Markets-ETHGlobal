@@ -74,12 +74,12 @@ describe("seller uploads, buyer confirms (through the real auth and MCP servers)
     const buyer = createBuyerAgent({ client: connect(buyerKya, "buyer"), account: privateKeyToAccount(buyerKya.privateKey) });
 
     const upload: UploadResult = await seller.run({
-      invoice: {
+      terms: {
         buyer: buyerKya.address,
         amount: 10_000_000_000n,
         dueDate: NOW + 30n * 86_400n,
         buyerRef: "PO-2001",
-        detailsCommitment: keccak256(toHex("invoice-doc")),
+        detailsCommitment: keccak256(toHex("terms-doc")),
       },
     });
     expect(upload.confirmationRequest.typedData.message.payTo).toBe(ADDRS.repaymentRouter);

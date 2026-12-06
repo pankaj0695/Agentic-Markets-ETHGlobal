@@ -121,8 +121,8 @@ describe("mcpCredit through the real auth and MCP servers", () => {
     detailsCommitment: jobCommitment(spec),
   });
 
-  /** The invoice `finance` uploads for `input`, so a test can drive the first steps itself with the same idempotency key. */
-  const invoiceOf = (guarantor: Address, input: ReturnType<typeof financeInput>) => ({
+  /** The terms `finance` uploads for `input`, so a test can drive the first steps itself with the same idempotency key. */
+  const termsOf = (guarantor: Address, input: ReturnType<typeof financeInput>) => ({
     buyer: guarantor,
     amount: input.amountUsdc,
     dueDate: input.dueDate,
@@ -351,7 +351,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
       const input = financeInput("pi_lookup_states");
       const receivableId = computeReceivableId(kya.address, input.buyerRef);
 
-      const upload = await seller.run({ invoice: invoiceOf(kya.address, input) });
+      const upload = await seller.run({ terms: termsOf(kya.address, input) });
       expect(await credit.lookup(input.buyerRef)).toEqual({ state: "unfunded", receivableId });
       await guarantor.confirm(upload);
       expect(await credit.lookup(input.buyerRef)).toEqual({ state: "unfunded", receivableId });
@@ -398,7 +398,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
 
     it("after a first call that stopped after upload: replays that upload, confirms and opens; one receivable", async () => {
       const { kya, credit, input, receivableId, sellerTools, guarantorTools, reset } = setup("pi_again_uploaded");
-      await recordingSeller([]).run({ invoice: invoiceOf(kya.address, input) });
+      await recordingSeller([]).run({ terms: termsOf(kya.address, input) });
       reset();
 
       const out = await credit.finance(input);
@@ -412,7 +412,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
 
     it("after a first call whose confirmation landed but was never answered: opens the facility only", async () => {
       const { kya, client, account, credit, input, receivableId, sellerTools, guarantorTools, reset } = setup("pi_again_confirmed");
-      const upload = await recordingSeller([]).run({ invoice: invoiceOf(kya.address, input) });
+      const upload = await recordingSeller([]).run({ terms: termsOf(kya.address, input) });
       // The registration landed, but under another idempotency key than the adapter's (its result was never stored).
       const signature = await signConfirmation(account, upload.confirmationRequest.typedData);
       await client.call("confirm_receivable", { pendingId: upload.pendingId, signature, idempotencyKey: "confirm-first-attempt" });
@@ -431,7 +431,7 @@ describe("mcpCredit through the real auth and MCP servers", () => {
       const { kya, credit, agent: guarantor } = guarantorOf({ seller: risky.agent });
       fundWith(4_000_000n);
       const input = { ...financeInput("pi_again_declined"), seller: risky.kya.address };
-      await guarantor.confirm(await risky.agent.run({ invoice: invoiceOf(kya.address, input) }));
+      await guarantor.confirm(await risky.agent.run({ terms: termsOf(kya.address, input) }));
       const facilityCalls = () => stack.orchestrator.chain.sent.filter((s) => s.call.to === ADDRS.creditFacility).length;
       const before = facilityCalls();
 

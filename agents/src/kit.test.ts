@@ -46,8 +46,8 @@ describe("kit tool parameters", () => {
 describe("agent kit", () => {
   it("note posts the text to the notes topic and returns the transaction id", async () => {
     const { kit, submit } = kitWith({});
-    expect(await kit.note("seller: invoice PO-1 uploaded")).toBe(TX_ID);
-    expect(submit).toEqual([{ topicId: TOPIC, message: "seller: invoice PO-1 uploaded" }]);
+    expect(await kit.note("seller: card job JOB-1 uploaded")).toBe(TX_ID);
+    expect(submit).toEqual([{ topicId: TOPIC, message: "seller: card job JOB-1 uploaded" }]);
   });
 
   it("associate links the token to the agent's own account", async () => {

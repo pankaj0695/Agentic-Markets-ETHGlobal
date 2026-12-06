@@ -101,7 +101,7 @@ function PaybackKV({ s, me }: { s: SellerSummary; me: RoleViewProps["me"] }) {
 }
 
 function InvoiceTable({ invoices, agents, nowMs, compact }: { invoices: Invoice[]; agents: RoleViewProps["agents"]; nowMs: number; compact?: boolean }) {
-  if (!invoices.length) return <Empty title="No invoices yet">Upload one with upload_invoice_document and upload_receivable to raise credit.</Empty>;
+  if (!invoices.length) return <Empty title="No card jobs yet">A card job appears here once its card hold is uploaded as a receivable.</Empty>;
   return (
     <div className={a.tableWrap} style={{ paddingTop: 0 }}>
       <table className={a.table}>

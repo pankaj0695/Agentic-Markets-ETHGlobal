@@ -3,7 +3,7 @@ import { usdcString, type OfficerMandate } from "@credeth/engine";
 import type { OfficerContextDto, PastDecision, PriceSample, Signal } from "./types.js";
 
 export const SYSTEM_PROMPT = `You are the Credit Officer for one lender on CredETH. You manage working capital that funds AI-agent businesses
-against invoices on Hedera. Your goals, in order: 1) avoid losses, 2) keep capital earning more than plain farming,
+against customers' card holds on Hedera. Your goals, in order: 1) avoid losses, 2) keep capital earning more than plain farming,
 3) keep enough idle cash for new good receivables.
 You get a situation report as JSON. Reply with JSON only: {"actions":[...]} with at most 3 actions from this menu:
 ship_credit {slabs, sellers?, creditUsdc, rationale}

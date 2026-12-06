@@ -19,7 +19,7 @@ export type ConsentPageInput = {
 };
 
 const SCOPE_TEXT: Record<string, string> = {
-  "receivable:write": "Upload invoices and register receivables",
+  "receivable:write": "Register receivables backed by card holds",
   "receivable:read": "Read receivables and their status",
   "credit:read": "Read credit scores and quotes",
   "facility:open": "Open a credit facility funded by the lenders",

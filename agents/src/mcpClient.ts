@@ -57,7 +57,7 @@ export interface ToolCaller {
   call<T = Record<string, unknown>>(tool: string, args: Record<string, unknown>): Promise<T>;
 }
 
-/** Key for an operation that is naturally unique (an invoice, a pending receivable): a repeat replays the first result. */
+/** Key for an operation that is naturally unique (a receivable, a pending upload): a repeat replays the first result. */
 export function idempotencyKey(scope: string, ...parts: string[]): string {
   return `${scope}:${keccak256(toHex(parts.join("|"))).slice(2, 34)}`;
 }

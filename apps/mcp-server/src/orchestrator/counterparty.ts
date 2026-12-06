@@ -82,7 +82,7 @@ async function reserveOnce(o: Orchestrator, worker: Caller, input: Parameters<ty
   }
 }
 
-/** `settle_receivable`: the buyer pays the full invoice into the RepaymentRouter (lenders first, the seller the rest). */
+/** `settle_receivable`: the buyer pays the full receivable amount into the RepaymentRouter (lenders first, the seller the rest). */
 export async function settleReceivable(o: Orchestrator, caller: Caller, input: { id: string }) {
   const id = bytes32(input.id, "id");
   const r = await o.chain.receivable(id);

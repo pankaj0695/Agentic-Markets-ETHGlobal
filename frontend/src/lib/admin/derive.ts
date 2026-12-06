@@ -66,8 +66,8 @@ export type Run = {
 };
 
 const STEPS: { label: string; types: string[] }[] = [
-  { label: "Invoice uploaded", types: ["ReceivableUploaded", "InvoiceDocumentStored"] },
-  { label: "Buyer confirmed", types: ["ReceivableConfirmed", "NftMinted"] },
+  { label: "Hold uploaded", types: ["ReceivableUploaded", "InvoiceDocumentStored"] },
+  { label: "Guarantor confirmed", types: ["ReceivableConfirmed", "NftMinted"] },
   { label: "Lenders funded", types: ["FacilityFunded"] },
   { label: "Agents spending", types: ["SpendReserved", "SpendCommitted"] },
   { label: "Repaid", types: ["Repaid"] },

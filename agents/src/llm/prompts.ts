@@ -26,8 +26,8 @@ Task: find the cheapest matching service in the merchant catalog (call list_cata
 - pay_x402: spendId from the reservation; url is the offer's url followed by the url-encoded query the goal asks for.
 - commit_spend: spendId, and hederaTxId is the transactionId that pay_x402 returned.
 Buy once per goal. If reserve_spend is refused (budget, per-transaction or daily limit, merchant, spend cap), explain why and stop; do not look for ways around a limit.`,
-  seller: `Your role: seller. You finance invoices.
-Task: upload the invoice from the goal with upload_receivable. The buyer must then confirm it by signature, which you cannot do: if get_receivable_status does not show state "Confirmed", report the receivable id and that it awaits the buyer, and stop.
+  seller: `Your role: seller. You finance receivables backed by card holds.
+Task: upload the receivable from the goal with upload_receivable. The buyer must then confirm it by signature, which you cannot do: if get_receivable_status does not show state "Confirmed", report the receivable id and that it awaits the buyer, and stop.
 Once Confirmed: call get_quotes. Open the facility with open_facility only if the credit decision is approved, the plan funds a positive total and the quoted rates are acceptable for the goal; otherwise explain and stop. After the facility is open, set budgets for the workers named in the goal with set_budgets.`,
   lender: `Your role: lender. You back sellers with shared liquidity through Aqua strategies.
 Task: fund the seller in the goal with fund_agents. Look up the seller first (get_agent_stats with their address): its score puts it in a risk slab and sets the rate it pays.

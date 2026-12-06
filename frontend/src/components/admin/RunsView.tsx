@@ -24,7 +24,7 @@ export function RunsView(props: ViewProps & { runId?: string }) {
       <PageHead title="Runs" subtitle="Every card job an agent has financed, from hold to repayment" />
       <section className={styles.card}>
         {!runs.length ? (
-          <Empty title="No runs yet">A run starts when a seller agent uploads an invoice.</Empty>
+          <Empty title="No runs yet">A run starts when a card hold is uploaded as a receivable.</Empty>
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table}>

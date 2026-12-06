@@ -1044,7 +1044,7 @@ describe("seller as the main agent: automated buyer and worker counterparties", 
     void tokens;
   });
 
-  it("settle_receivable has the held buyer key repay the full invoice: lenders first, the seller the rest", async () => {
+  it("settle_receivable has the held buyer key repay the full receivable: lenders first, the seller the rest", async () => {
     const { app, tokens, o } = await setup();
     holdKey(o, buyer);
     o.chain.receivables.set(id.toLowerCase(), {

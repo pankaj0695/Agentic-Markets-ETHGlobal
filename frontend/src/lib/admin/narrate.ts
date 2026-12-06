@@ -168,7 +168,7 @@ const TEXT: Record<string, (e: AuditEvent, refs?: Refs) => Text> = {
     detail: `Identity registered on Hedera${typeof e.level === "number" && Number.isFinite(e.level) ? ` · trust level ${e.level}` : ""}`,
     tone: "info",
   }),
-  InvoiceDocumentStored: () => ({ sentence: "stored an invoice document", detail: "Only its fingerprint goes on Hedera", tone: "info" }),
+  InvoiceDocumentStored: () => ({ sentence: "recorded the card job's details", detail: "Only its fingerprint goes on Hedera", tone: "info" }),
   ReceivableUploaded: (e, refs) => {
     const amount = money(e);
     return { sentence: `uploaded ${invoiceRef(e, refs)}${amount ? ` for ${amount}` : ""}`, detail: "Waiting for the guarantor to confirm", tone: "ok" };

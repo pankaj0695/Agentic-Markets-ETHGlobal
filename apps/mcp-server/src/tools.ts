@@ -340,7 +340,7 @@ export function registerTools(server: McpServer, o: Orchestrator): void {
   add({
     name: "settle_receivable",
     description:
-      "Seller: settle a financed receivable. The buyer counterparty (server-held key, demo) pays the full invoice amount into the RepaymentRouter: lenders get principal plus fee first, the seller the rest, and the receivable becomes Repaid.",
+      "Seller: settle a financed receivable. The buyer counterparty (server-held key, demo) pays the full receivable amount into the RepaymentRouter: lenders get principal plus fee first, the seller the rest, and the receivable becomes Repaid.",
     roles: ["seller"],
     scope: "receivable:write",
     mutating: true,

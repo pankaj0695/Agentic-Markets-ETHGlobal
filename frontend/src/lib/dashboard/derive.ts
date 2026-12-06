@@ -320,7 +320,7 @@ export function toolOf(e: AuditEvent): string {
     case "AgentRegistered":
       return "register_agent";
     case "InvoiceDocumentStored":
-      return "upload_invoice_document";
+      return "upload_receivable";
     case "ReceivableUploaded":
       return "upload_receivable";
     case "ReceivableConfirmed":

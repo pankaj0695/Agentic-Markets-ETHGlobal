@@ -1,7 +1,7 @@
 export { AgentClient, ToolCallError, freshKey, idempotencyKey } from "./mcpClient.js";
 export type { AgentClientOptions, AgentRole, ToolCaller } from "./mcpClient.js";
 export { createSellerAgent } from "./seller.js";
-export type { FacilityOpened, Invoice, PlannedFill, Quotes, SellerAgent, UploadResult, WireTypedData, WorkerBudget } from "./seller.js";
+export type { FacilityOpened, ReceivableTerms, PlannedFill, Quotes, SellerAgent, UploadResult, WireTypedData, WorkerBudget } from "./seller.js";
 export { confirmationMessage, createBuyerAgent, signConfirmation } from "./buyer.js";
 export type { BuyerAgent, BuyerOptions, ConfirmResult } from "./buyer.js";
 export { createWorkerAgent, pickOffer, PurchaseError } from "./worker.js";

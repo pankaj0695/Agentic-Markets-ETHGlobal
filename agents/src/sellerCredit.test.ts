@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import type { ToolCaller } from "./mcpClient.js";
-import { createSellerAgent, type Invoice } from "./seller.js";
+import { createSellerAgent, type ReceivableTerms } from "./seller.js";
 
 const buyer: Address = "0x00000000000000000000000000000000000000b1";
 const worker: Address = "0x00000000000000000000000000000000000000d1";
 const merchant: Address = "0x0000000000000000000000000000000000000a01";
 const id = keccak256(toHex("PO-1"));
-const invoice: Invoice = { buyer, amount: 8_000_000n, dueDate: 1_800_000_000n, buyerRef: "PO-1", detailsCommitment: keccak256(toHex("details")) };
+const terms: ReceivableTerms = { buyer, amount: 8_000_000n, dueDate: 1_800_000_000n, buyerRef: "PO-1", detailsCommitment: keccak256(toHex("details")) };
 
 function setup(result: unknown) {
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
@@ -21,10 +21,10 @@ function setup(result: unknown) {
 }
 
 describe("sellerAgent.run", () => {
-  it("uploads with a key that is stable for the invoice and distinct for another submission", async () => {
+  it("uploads with a key that is stable for the terms and distinct for another submission", async () => {
     const keyOf = async (submission?: string) => {
       const { client, calls } = setup({});
-      await createSellerAgent(client).run({ invoice, ...(submission ? { submission } : {}) });
+      await createSellerAgent(client).run({ terms, ...(submission ? { submission } : {}) });
       return calls[0]!.args.idempotencyKey;
     };
     const first = await keyOf();
