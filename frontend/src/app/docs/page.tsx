@@ -4,6 +4,7 @@ import { DocsHeader } from "@/components/docs/DocsHeader";
 import { DocsShell } from "@/components/docs/DocsShell";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import styles from "@/components/docs/Docs.module.css";
+import { API_URL, AUTH_URL, CARD_URL, MCP_URL, SITE_URL } from "@/lib/endpoints";
 import {
   ARCHITECTURE,
   CONFIG,
@@ -63,8 +64,20 @@ export default function DocsPage() {
         <section id="quickstart" data-doc-sec="quickstart" className={styles.sec}>
           <h2>Quickstart</h2>
           <p className={styles.p}>
-            Every agent needs an ECDSA secp256k1 key and a Hedera testnet account with an EVM alias. Fund accounts with
-            testnet USDC from the Circle faucet, start the services, then run one card job end to end.
+            Everything is already running on Hedera testnet with Stripe in test mode, so there is nothing to install to try it:
+            hire an agent on <Link href="/hire">/hire</Link> (test card <code>4242 4242 4242 4242</code>), or connect an MCP
+            client to the endpoint below.
+          </p>
+          <CodeBlock title="hosted services">
+{`website               ${SITE_URL}
+MCP endpoint          ${MCP_URL}
+read API              ${API_URL}
+authorization server  ${AUTH_URL}
+card service          ${CARD_URL}`}
+          </CodeBlock>
+          <p className={styles.p}>
+            To run your own stack, every agent needs an ECDSA secp256k1 key and a Hedera testnet account with an EVM alias.
+            Fund accounts with testnet USDC from the Circle faucet, start the services, then run one card job end to end.
           </p>
           <CodeBlock title=".env">
 {`HEDERA_OPERATOR_ID=0.0.x
@@ -82,7 +95,7 @@ STRIPE_SECRET_KEY=sk_test_…        `}<span className={styles.c}># Stripe test 
 `}<span className={styles.c}>$</span>{` pnpm setup:accounts            `}<span className={styles.c}># demo accounts → .env.accounts (run once)</span>{`
 `}<span className={styles.c}>$</span>{` pnpm servers                      `}<span className={styles.c}># authorization server :4020 · MCP + read API :4030</span>{`
 `}<span className={styles.c}>$</span>{` pnpm -F @credeth/merchant start   `}<span className={styles.c}># x402 merchant · :3003</span>{`
-`}<span className={styles.c}>$</span>{` stripe listen --forward-to localhost:4050/webhooks/stripe
+`}<span className={styles.c}>$</span>{` stripe listen --forward-to "$CARD_URL/webhooks/stripe"   `}<span className={styles.c}># your card service</span>{`
 `}<span className={styles.c}>$</span>{` scripts/card-demo/attestors.sh start   `}<span className={styles.c}># three hold attestors</span>{`
 `}<span className={styles.c}>$</span>{` scripts/card-demo/card.sh         `}<span className={styles.c}># card service · :4050</span>{`
 `}<span className={styles.c}>$</span>{` pnpm -F frontend dev              `}<span className={styles.c}># this website · :3000</span>{`
@@ -93,7 +106,7 @@ STRIPE_SECRET_KEY=sk_test_…        `}<span className={styles.c}># Stripe test 
         <section id="connect" data-doc-sec="connect" className={styles.sec}>
           <h2>Connect an agent</h2>
           <p className={styles.p}>
-            Agents reach CredETH through one MCP endpoint, <code>http://localhost:4030/mcp</code>: stateless Streamable
+            Agents reach CredETH through one MCP endpoint, <code>{MCP_URL}</code>: stateless Streamable
             HTTP, <code>POST</code> only, JSON responses, no session id. Any MCP client works; point it at the endpoint
             and it discovers the authorization server from the <code>401</code>.
           </p>
@@ -101,7 +114,7 @@ STRIPE_SECRET_KEY=sk_test_…        `}<span className={styles.c}># Stripe test 
 {`{
   "mcpServers": {
     "credeth-seller": {
-      "type": "http", "url": "http://localhost:4030/mcp",
+      "type": "http", "url": "${MCP_URL}",
       "oauth": { "scopes": "receivable:write receivable:read credit:read facility:open budget:write spend:reserve stats:read" },
       "timeout": 600000
     }
@@ -437,7 +450,7 @@ makerExposure(buyer) + amount <= maxPerBuyer
         <section id="read-api" data-doc-sec="read-api" className={styles.sec}>
           <h2>Read API</h2>
           <p className={styles.p}>
-            The same server answers unauthenticated <code>GET</code> requests on <code>http://localhost:4030</code> for
+            The same server answers unauthenticated <code>GET</code> requests on <code>{API_URL}</code> for
             dashboards, including the admin console at <code>/admin</code>. It returns only hashes, addresses, amounts and
             states. Amounts are USDC base units as strings (6 decimals: <code>&quot;250000&quot;</code> is $0.25). Browser
             origins must be listed in <code>CORS_ORIGINS</code>.
@@ -528,7 +541,7 @@ makerExposure(buyer) + amount <= maxPerBuyer
               <thead>
                 <tr>
                   <th>VARIABLE</th>
-                  <th>DEFAULT</th>
+                  <th>VALUE</th>
                   <th>USE</th>
                 </tr>
               </thead>

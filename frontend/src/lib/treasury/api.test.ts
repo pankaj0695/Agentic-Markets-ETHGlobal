@@ -47,7 +47,7 @@ describe("bridge calls", () => {
   it("posts build and submit, and surfaces the bridge's error", async () => {
     const f = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ unsigned: {}, typedData: {} })));
     await buildMeta({ kind: "approve", txId: "7" }, f);
-    expect(f.mock.calls[0][0]).toBe("http://localhost:4040/meta/build");
+    expect(f.mock.calls[0][0]).toBe("https://bridge.34-100-202-7.sslip.io/meta/build");
     expect(JSON.parse(String(f.mock.calls[0][1]?.body))).toEqual({ kind: "approve", txId: "7" });
     const bad = vi.fn(async () => new Response(JSON.stringify({ error: "tx 7 is COMPLETED, not PENDING" }), { status: 409 }));
     await expect(submitMeta(built.unsigned, bad)).rejects.toThrow(/not PENDING/);

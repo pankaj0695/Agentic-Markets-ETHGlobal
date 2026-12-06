@@ -1,3 +1,4 @@
+import { API_URL, AUTH_URL, CARD_URL, MCP_URL, SITE_URL } from "@/lib/endpoints";
 export type Role = "seller" | "buyer" | "worker" | "lender" | "owner" | "any";
 
 export const ROLE_COLOR: Record<Role, string> = {
@@ -168,9 +169,11 @@ export const CONFIG: [string, string][] = [
   ["System contracts", "HTS 0x167 · HAS 0x16a · HSS 0x16b"],
   ["x402 facilitators", "api.testnet.blocky402.com · x402.org/facilitator · testnet.facilitator.launa.dev"],
   ["Explorer", "https://hashscan.io/testnet"],
-  ["MCP endpoint", "http://localhost:4030/mcp · POST · stateless Streamable HTTP"],
-  ["Read API", "http://localhost:4030 · GET · no auth"],
-  ["Authorization server", "http://localhost:4020"],
+  ["Website", `${SITE_URL}`],
+  ["MCP endpoint", `${MCP_URL} · POST · stateless Streamable HTTP`],
+  ["Read API", `${API_URL} · GET · no auth`],
+  ["Authorization server", AUTH_URL],
+  ["Card service", `${CARD_URL} · hire, job pages, operator API`],
   ["HCS audit topic", "0.0.11338927"],
   ["Receivable NFT", "0.0.11338934"],
 ];
@@ -178,16 +181,16 @@ export const CONFIG: [string, string][] = [
 /** MCP server environment (docs/API.md §6). */
 export const MCP_ENV: [string, string, string][] = [
   ["MCP_PORT", "4030", "Listen port"],
-  ["HOST", "127.0.0.1", "Interface the MCP and authorization servers bind to"],
-  ["MCP_RESOURCE_URL", "http://localhost:4030/mcp", "Token audience and MCP path"],
-  ["AUTH_ISSUER", "http://localhost:4020", "Authorization server; metadata fetched at boot, issuer must match"],
+  ["HOST", "0.0.0.0", "Interface the MCP and authorization servers bind to (a local run defaults to loopback only)"],
+  ["MCP_RESOURCE_URL", MCP_URL, "Token audience and MCP path"],
+  ["AUTH_ISSUER", AUTH_URL, "Authorization server; metadata fetched at boot, issuer must match"],
   ["COORDINATOR_KEY, COSIGNER_KEY", "required", "Coordinator writes; x402 co-signature"],
   ["KYA_ISSUER_KEY", "-", "register_agent"],
   ["HCS_AUDIT_TOPIC_ID, RECEIVABLE_NFT_TOKEN_ID", "deployments/testnet/hedera.json", "Audit topic and receivable NFT collection"],
   ["DATA_DIR", "apps/mcp-server/data", "events.jsonl, idempotency.json, pending.json"],
-  ["CORS_ORIGINS", "http://localhost:3000", "Browser origins allowed on the read API (add the admin console's origin)"],
+  ["CORS_ORIGINS", SITE_URL, "Browser origins allowed on the read API (add the admin console's origin)"],
   ["ANTHROPIC_API_KEY", "-", "explain_decision via claude-haiku-5-5"],
-  ["OLLAMA_BASE_URL, CREDETH_LLM_MODEL", "http://localhost:11434, qwen2.5:7b", "Ollama OpenAI-compatible endpoint"],
+  ["OLLAMA_BASE_URL, CREDETH_LLM_MODEL", "-, qwen2.5:7b", "Ollama OpenAI-compatible endpoint (optional; the hosted backend does not use it)"],
   ["AGENT_KEYS_IN_PROCESS", "false", "Demo: the server signs as seller, buyer and workers (true), or only the listed roles (seller,worker); other roles get calldata"],
   ["LENDER_KEYS_IN_PROCESS", "false", "Demo: the server signs as lenders"],
   ["AQUA_FROM_BLOCK", "swap router creation block", "First block for Aqua log discovery"],

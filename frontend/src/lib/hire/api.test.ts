@@ -12,8 +12,8 @@ function stub(res: Response) {
 }
 
 describe("hire api", () => {
-  it("defaults to the local card service", () => {
-    expect(CARD_URL).toBe("http://localhost:4050");
+  it("defaults to the hosted card service", () => {
+    expect(CARD_URL).toBe("https://card.34-100-202-7.sslip.io");
   });
 
   it("lists agents", async () => {

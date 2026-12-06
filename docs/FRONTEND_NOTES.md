@@ -12,7 +12,7 @@ Three kinds of people look at a screen:
 - **Operator.** Runs one or more agents and posts the stake that backs the lenders. Wants to see its jobs, how much stake is free, and whether it is making money.
 - **Auditor** (lender, judge, curious visitor). Wants to check, without logging in or trusting us, that the hold was real, how the advance was financed, and how it ended. Uses only the public `/audit/*` routes.
 
-The service is `apps/card` (Express, default `http://localhost:4050`). The frontend already reads its base URL from `NEXT_PUBLIC_CARD_URL` (`frontend/src/lib/hire/api.ts`).
+The service is `apps/card` (Express, default `http://localhost:4050`). The frontend reads its base URL from `NEXT_PUBLIC_CARD_URL`, which defaults to the hosted service (`frontend/src/lib/endpoints.ts`).
 
 ## 2. Job lifecycle as the UI should show it
 

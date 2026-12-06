@@ -37,6 +37,22 @@ It uses the same read API as the admin console (`/events`, `/agents`, `/lenders`
 | `NEXT_PUBLIC_MIRROR_URL` | `https://testnet.mirrornode.hedera.com` | Hedera mirror node for wallet balances |
 | `NEXT_PUBLIC_USDC_TOKEN_ID` | `0.0.429274` | USDC token whose balance is shown |
 
+## Backend URLs
+
+Every backend URL defaults to the hosted backend (`src/lib/endpoints.ts`), so the site and its docs point at the deployed services. Against a local stack, set them when starting the dev server:
+
+```bash
+NEXT_PUBLIC_API_URL=http://localhost:4030 NEXT_PUBLIC_AUTH_URL=http://localhost:4020 \
+NEXT_PUBLIC_CARD_URL=http://localhost:4050 NEXT_PUBLIC_BRIDGE_URL=http://localhost:4040 pnpm -F frontend dev
+```
+
+| Variable | Default | Use |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | `https://api.34-100-202-7.sslip.io` | MCP server and read API (the MCP endpoint is `<url>/mcp`) |
+| `NEXT_PUBLIC_AUTH_URL` | `https://auth.34-100-202-7.sslip.io` | Authorization server shown in the docs |
+| `NEXT_PUBLIC_CARD_URL` | `https://card.34-100-202-7.sslip.io` | Card jobs service |
+| `NEXT_PUBLIC_BRIDGE_URL` | `https://bridge.34-100-202-7.sslip.io` | Treasury bridge |
+
 ## Admin console
 
 `/admin` is a live view of the AI agents connected to the CredETH MCP server: who they are, what they did, and the Hedera proof of every action. It polls the MCP server's read API in two loops: `/health` and `/events` every 3 seconds (they set the connection status), and the slower, chain-derived `/agents` and `/lenders` every 10 seconds, so the activity shows before the stats arrive. The last live data is kept in localStorage and shown at once on reload. Previous runs (one per invoice) come from the server's persisted audit log.
@@ -50,7 +66,7 @@ If the MCP server is unreachable, the console keeps showing the last data it rec
 |---|---|---|
 | `ADMIN_PASSWORD` | `admin@01` | Admin console password (checked server-side) |
 | `ADMIN_SESSION_SECRET` | demo constant | Signs the session cookie; set your own outside a local demo |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:4030` | MCP server read API |
+| `NEXT_PUBLIC_API_URL` | `https://api.34-100-202-7.sslip.io` (hosted) | MCP server read API |
 | `NEXT_PUBLIC_HCS_TOPIC_ID` | `0.0.11338927` | HCS audit topic used for proof links |
 
 The password gates the page only. The read API it displays is public by design (hashes, addresses and amounts), and the session is a demo-grade signed cookie with no revocation.

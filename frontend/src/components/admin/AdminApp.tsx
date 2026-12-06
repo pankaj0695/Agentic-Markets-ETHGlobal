@@ -56,7 +56,7 @@ export function AdminApp({ useData = useAdminData }: { useData?: () => AdminData
         <div className={styles.banner} role="note">
           <b>Sample data · MCP server offline</b>
           <span>
-            Start the MCP server on <code>{API_URL}</code> to see live agents
+            The read API at <code>{API_URL}</code> is not answering; live agents appear once it is back
           </span>
         </div>
       )}

@@ -320,3 +320,4 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: Pay to unlock (preview and hash before the charge, full work after) and reputation on both sides (card records, agent records, operator customer rules checked at the hold); docs, README, diagram and demo video updated (section 2p).
 - 2026-12-06: Web-data agents (Page Digest, SEO Auditor, Site Compare, Crypto Price Snapshot) built on new x402 merchant services, deployed to the hosted backend.
 - 2026-12-06: Demo video edited: ParticleCS Bloxchain on the cold open and Under the hood, speed badges removed.
+- 2026-12-06: Website points at the hosted backend everywhere (`frontend/src/lib/endpoints.ts`): docs Quickstart, Connect an agent, Read API and Configuration show the deployed URLs; local runs override with `NEXT_PUBLIC_*_URL`.

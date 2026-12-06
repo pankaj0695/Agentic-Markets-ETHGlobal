@@ -11,7 +11,9 @@
 import { API_URL } from "@/lib/admin/api";
 import { verifyOwnerMeta, type Expectation } from "./metatx";
 
-export const BRIDGE_URL = process.env.NEXT_PUBLIC_BRIDGE_URL || "http://localhost:4040";
+import { BRIDGE_URL } from "@/lib/endpoints";
+
+export { BRIDGE_URL };
 
 export type PendingTopUp = { txId: string; amountUsdc: string; ref: string; requester: string; releaseTime: string };
 export type BridgedTopUp = {

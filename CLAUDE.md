@@ -26,7 +26,7 @@ The gitignored `.env`, `.env.accounts` and `.env.card-signers` come from the pro
 | Balances and vault state (read-only) | `scripts/card-demo/status.sh` |
 | Proof of reserves | `pnpm card:reconcile` |
 | Governance changes (Council and Timelock) | `pnpm card:gov status` |
-| Frontend (:3000) | `pnpm -F frontend dev` |
+| Frontend (:3000), against the hosted backend by default; local services via `NEXT_PUBLIC_*_URL` ([frontend/README.md](frontend/README.md#backend-urls)) | `pnpm -F frontend dev` |
 | Card service in memory for frontend work (:4051, nothing moves) | `pnpm -F @credeth/card dev:fake`, then the frontend with `NEXT_PUBLIC_CARD_URL=http://127.0.0.1:4051 NEXT_PUBLIC_CARD_HCS_TOPIC_ID=` |
 | Tests | `pnpm -r test`, and `forge test` in `contracts/` |
 

@@ -3,7 +3,9 @@
  * Amounts are USDC base-unit decimal strings.
  */
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4030";
+import { API_URL } from "@/lib/endpoints";
+
+export { API_URL };
 export const HCS_TOPIC_ID = process.env.NEXT_PUBLIC_HCS_TOPIC_ID || "0.0.11338927";
 
 export type KnownAuditEventType =

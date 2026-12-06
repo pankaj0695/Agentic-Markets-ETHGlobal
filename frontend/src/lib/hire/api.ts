@@ -1,11 +1,13 @@
 /**
- * Card service client (`apps/card`, port 4050). Types mirror `PublicJob` and the `/agents` payload there; the
+ * Card service client (`apps/card`; the hosted service by default, see `@/lib/endpoints`). Types mirror `PublicJob` and the `/agents` payload there; the
  * frontend cannot import from the pnpm workspace. Amounts are integer cents. The customer's per-job token travels as
  * a bearer token.
  */
 import type { JobState } from "./format";
 
-export const CARD_URL = process.env.NEXT_PUBLIC_CARD_URL || "http://localhost:4050";
+import { CARD_URL } from "@/lib/endpoints";
+
+export { CARD_URL };
 /**
  * The HCS topic the card service publishes its events, ledger entries and reserve digests to, for HashScan links:
  * the project's audit topic by default (as `scripts/card-demo/card.sh` uses); set it empty to show sequence numbers
