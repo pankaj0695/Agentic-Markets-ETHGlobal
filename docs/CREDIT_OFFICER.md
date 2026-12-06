@@ -36,7 +36,7 @@ observe ──► signals ──► propose (LLM) ──► check (officerPolicy
    | `place_hold {facilityId, reason, evidence[]}` | Pauses new spending from a facility the lender funded (`reserve_spend` fails with `FACILITY_ON_HOLD`) | `place_hold` |
    | `release_hold {facilityId}` | Lifts the lender's pause | `release_hold` |
    | `request_topup {amountUsdc}` | Asks the Bloxchain treasury on Base Sepolia for capital: instant when small, owner-approved when large | treasury (`@credeth/treasury`) |
-   | `buy_data {service: "price-feed"}` | Buys `/price-feed` from the live `casheth-paid-apis` service over x402, paid from the officer's own Hedera account | x402 (`data.ts`) |
+   | `buy_data {service: "price-feed"}` | Buys `token-prices` (0.10 USDC, CoinGecko prices) from the hosted CredETH merchant, `https://merchant.34-100-202-7.sslip.io/token-prices?q=HBAR,ETH,BTC`, over x402, paid from the officer's own Hedera account | x402 (`data.ts`) |
    | `no_op` | Nothing | none |
 
    Each action carries a `rationale` that names the numbers it relies on. The reply is parsed with a strict schema (`plan.ts`): anything malformed or off the menu is dropped and recorded as dropped. Without a model the cycle records a `no_op` with "model unavailable", so every executed action comes from a model decision.
@@ -116,4 +116,4 @@ pnpm officer --once          # one cycle now, even with no new signals
 pnpm officer --watch 60      # a cycle every 60 s until Ctrl-C (quiet cycles skipped)
 ```
 
-Env: `OFFICER_ACCOUNT` (which `.env.accounts` lender, default `lenderA`), the `OFFICER_*` mandate, `CREDETH_LLM_PROVIDER`, `MCP_RESOURCE_URL`, `OFFICER_DATA_URL` (x402 price feed), and for top-ups `TOPUP_ADDRESS`, `TREASURY_OFFICER_KEY` and `BRIDGE_URL`. Tests: `pnpm -F @credeth/agents test` (officer suites in `agents/src/officer/*.test.ts`) and `pnpm -F @credeth/engine test` (policy).
+Env: `OFFICER_ACCOUNT` (which `.env.accounts` lender, default `lenderA`), the `OFFICER_*` mandate, `CREDETH_LLM_PROVIDER`, `MCP_RESOURCE_URL`, `OFFICER_DATA_URL` (x402 price feed; default the hosted merchant's `token-prices`), and for top-ups `TOPUP_ADDRESS`, `TREASURY_OFFICER_KEY` and `BRIDGE_URL`. Tests: `pnpm -F @credeth/agents test` (officer suites in `agents/src/officer/*.test.ts`) and `pnpm -F @credeth/engine test` (policy).

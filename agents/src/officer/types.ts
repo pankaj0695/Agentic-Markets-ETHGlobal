@@ -17,7 +17,7 @@ export type SignalKind =
 /** One observation that may call for an action, with the numbers behind it. */
 export type Signal = { kind: SignalKind; detail: string; data: Record<string, string | number> };
 
-/** One paid `/price-feed` answer (casheth-paid-apis). */
+/** One paid price-feed answer (the merchant's `token-prices`). */
 export type PriceSample = {
   asOf: string;
   prices: { symbol: string; price: number; change24hPct: number }[];

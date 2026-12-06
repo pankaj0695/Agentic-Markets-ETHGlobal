@@ -188,7 +188,8 @@ export function createMerchantApp(env: Env, opts: MerchantOptions = {}): express
   }));
   app.get("/token-prices", web(async (q) => {
     const r = await pricesReport(q, fetchImpl);
-    return { service: "token-prices", report: r.report, tickers: r.tickers, sources: [r.source] };
+    // `asOf` and `prices` are the machine-readable copy of the report (the Credit Officer's price feed reads them).
+    return { service: "token-prices", report: r.report, tickers: r.tickers, asOf: r.asOf, prices: r.prices, sources: [r.source] };
   }));
   return app;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { guardedFetch, parsePriceFeed, priceFeedPort, quotePrice, requiredAmount } from "./data.js";
+import { DEFAULT_PRICE_FEED_URL, guardedFetch, parsePriceFeed, priceFeedPort, quotePrice, requiredAmount } from "./data.js";
 
-/** Recorded from the live casheth-paid-apis `GET /price-feed?symbols=HBAR,ETH,BTC`. */
+/** A recorded price feed in the shape the officer reads (first recorded from an earlier `/price-feed` merchant). */
 const RECORDED = {
   service: "price-feed",
   source: "credeth-demo-oracle",
@@ -22,6 +22,25 @@ const paywall = (amount: string) => new Response("{}", { status: 402, headers: {
 describe("parsePriceFeed", () => {
   it("parses the recorded response into a sample", () => {
     expect(parsePriceFeed(RECORDED, "0.0.5005@1.2")).toEqual({ asOf: RECORDED.asOf, prices: RECORDED.prices, transactionId: "0.0.5005@1.2" });
+  });
+
+  it("parses the CredETH merchant's token-prices response (the default feed)", () => {
+    // The shape apps/merchant answers on GET /token-prices: a text report plus asOf and prices.
+    const body = {
+      service: "token-prices",
+      report: "Prices in USD at 2026-12-06 10:00 UTC: …",
+      tickers: ["HBAR", "ETH", "BTC"],
+      asOf: "2026-12-06T10:00:00.000Z",
+      prices: [
+        { symbol: "HBAR", price: 0.2345, change24hPct: 4.5 },
+        { symbol: "ETH", price: 3461.2, change24hPct: 2.01 },
+        { symbol: "BTC", price: 97000.5, change24hPct: -1.25 },
+      ],
+      sources: ["https://api.coingecko.com/api/v3/simple/price?ids=hedera-hashgraph,ethereum,bitcoin"],
+      paidWith: { transactionId: null },
+    };
+    expect(parsePriceFeed(body, "0.0.5005@1.3")).toEqual({ asOf: body.asOf, prices: body.prices, transactionId: "0.0.5005@1.3" });
+    expect(DEFAULT_PRICE_FEED_URL).toBe("https://merchant.34-100-202-7.sslip.io/token-prices?q=HBAR,ETH,BTC");
   });
 
   it("rejects a body that is not a price feed", () => {

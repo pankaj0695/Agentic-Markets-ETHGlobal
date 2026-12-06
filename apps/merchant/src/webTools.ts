@@ -372,7 +372,14 @@ const big = (n: number) => (n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 
 
 export const COINGECKO = "https://api.coingecko.com/api/v3/simple/price";
 
-export async function pricesReport(q: string, fetchImpl: typeof fetch = fetch, now = () => new Date()): Promise<{ report: string; tickers: string[]; source: string }> {
+/** One token's price as machine-readable data (the shape the Credit Officer's price feed reads). */
+export type TokenPrice = { symbol: string; price: number; change24hPct: number };
+
+export async function pricesReport(
+  q: string,
+  fetchImpl: typeof fetch = fetch,
+  now = () => new Date(),
+): Promise<{ report: string; tickers: string[]; source: string; asOf: string; prices: TokenPrice[] }> {
   const tickers = tickersFrom(q);
   const ids = tickers.map((t) => TOKEN_IDS[t]!);
   const source = `${COINGECKO}?ids=${ids.join(",")}&vs_currencies=usd&include_24hr_change=true&include_market_cap=true&include_last_updated_at=true`;
@@ -388,8 +395,9 @@ export async function pricesReport(q: string, fetchImpl: typeof fetch = fetch, n
   if (rows.length === 0) throw new WebToolError(502, "PRICES_UNAVAILABLE", "the price source returned no prices");
   const movers = rows.filter((r) => typeof r.d!.usd_24h_change === "number").sort((a, b) => Math.abs(b.d!.usd_24h_change!) - Math.abs(a.d!.usd_24h_change!));
   const pct = (n?: number) => (typeof n === "number" ? `${n >= 0 ? "+" : ""}${n.toFixed(2)}%` : "n/a");
+  const asOf = now().toISOString();
   const report = [
-    `Prices in USD at ${now().toISOString().replace("T", " ").slice(0, 16)} UTC:`,
+    `Prices in USD at ${asOf.replace("T", " ").slice(0, 16)} UTC:`,
     "",
     ...rows.map((r) => `- ${r.t}: ${usd(r.d!.usd!)} (24h ${pct(r.d!.usd_24h_change)})${r.d!.usd_market_cap ? `, market cap ${big(r.d!.usd_market_cap)}` : ""}`),
     "",
@@ -399,5 +407,6 @@ export async function pricesReport(q: string, fetchImpl: typeof fetch = fetch, n
   ]
     .filter((l, i, a) => l !== "" || a[i - 1] !== "")
     .join("\n");
-  return { report, tickers: rows.map((r) => r.t), source };
+  const prices = rows.map((r) => ({ symbol: r.t, price: r.d!.usd!, change24hPct: r.d!.usd_24h_change ?? 0 }));
+  return { report, tickers: rows.map((r) => r.t), source, asOf, prices };
 }

@@ -18,6 +18,7 @@ The whole backend (everything except the frontend, which runs on Vercel) runs on
 | Card service | `https://card.34-100-202-7.sslip.io` | governed, financing-only mode; Stripe webhook at `/webhooks/stripe` |
 | Attestors 1-3 | internal only (`attestor-N:40N1`) | each reads only its own env file, never `.env` |
 | Demo x402 merchant | internal only | shares the MCP container's network (`localhost:3003`); a second copy, `card-merchant`, shares the card container's network so the card worker finds it at `localhost:3003` too |
+| Public x402 merchant | `https://merchant.34-100-202-7.sslip.io` (catalogue at `/catalog`) | a third copy, `public-merchant`: the web-data services and `token-prices`, which the Credit Officer buys as its price feed |
 | Bridge relayer | `https://bridge.34-100-202-7.sslip.io` | **off** (profile `treasury`) until the Bloxchain treasury is provisioned |
 | Credit Officer | none | **off** (profile `officer`) until `ANTHROPIC_API_KEY` is set |
 

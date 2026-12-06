@@ -44,6 +44,7 @@ services:
           - api.${DOMAIN}
           - auth.${DOMAIN}
           - card.${DOMAIN}
+          - merchant.${DOMAIN}
           - bridge.${DOMAIN}
 
   auth:
@@ -112,6 +113,17 @@ services:
     command: ["pnpm", "start"]
     environment:
       MERCHANT_PORT: "3003"
+    volumes: *secrets
+
+  # The public copy of the merchant behind https://merchant.${DOMAIN}: anyone (and the Credit Officer's price feed)
+  # can buy its x402 services; its catalogue lists the public URLs. The two copies above stay private.
+  public-merchant:
+    <<: *app
+    working_dir: /app/apps/merchant
+    command: ["pnpm", "start"]
+    environment:
+      MERCHANT_PORT: "3003"
+      MERCHANT_PUBLIC_URL: https://merchant.${DOMAIN}
     volumes: *secrets
 
   attestor-1: &attestor

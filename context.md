@@ -322,3 +322,4 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: Demo video edited: ParticleCS Bloxchain on the cold open and Under the hood, speed badges removed.
 - 2026-12-06: Website points at the hosted backend everywhere (`frontend/src/lib/endpoints.ts`): docs Quickstart, Connect an agent, Read API and Configuration show the deployed URLs; local runs override with `NEXT_PUBLIC_*_URL`.
 - 2026-12-06: `casheth-paid-apis/` removed from the repo: nothing builds or imports it. Its Cloud Run service no longer answers (404 on every path), so the Credit Officer's default `OFFICER_DATA_URL` needs another price feed before the officer runs; the card flow does not use it.
+- 2026-12-06: Credit Officer price feed switched to the CredETH merchant's `token-prices` (0.10 USDC, CoinGecko), which now also returns `asOf` and `prices`; the merchant is public at `https://merchant.34-100-202-7.sslip.io` (a third, public copy in `deploy/gcp/`).

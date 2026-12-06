@@ -1,5 +1,5 @@
 /**
- * Paid market data (WP5): the officer buys `/price-feed` from the live casheth-paid-apis merchant over x402, paying
+ * Paid market data (WP5): the officer buys `/token-prices` from the CredETH x402 merchant (`apps/merchant`) over x402, paying
  * USDC from its own Hedera account. The price is read from the unpaid 402 first and the purchase is refused above
  * `maxPriceUnits`; the paying fetch is guarded too, so a price change between quote and payment cannot overpay.
  * The purchase is recorded as `DataPurchased` through the cycle's decision record and counts toward the daily budget.
@@ -10,8 +10,8 @@ import { z } from "zod";
 import type { DataPort } from "./execute.js";
 import type { PriceSample } from "./types.js";
 
-/** The live casheth-paid-apis merchant (a teammate's service on Cloud Run, not in this repo). */
-export const DEFAULT_PRICE_FEED_URL = "https://casheth-paid-apis-177290233934.asia-southeast1.run.app/price-feed?symbols=HBAR,ETH,BTC";
+/** The hosted CredETH merchant's `token-prices` service (0.10 USDC per call, CoinGecko prices). */
+export const DEFAULT_PRICE_FEED_URL = "https://merchant.34-100-202-7.sslip.io/token-prices?q=HBAR,ETH,BTC";
 
 const FEED = z.object({
   asOf: z.string(),

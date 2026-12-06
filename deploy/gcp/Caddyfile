@@ -13,6 +13,10 @@ card.{$DOMAIN} {
 	reverse_proxy card:4050
 }
 
+merchant.{$DOMAIN} {
+	reverse_proxy public-merchant:3003
+}
+
 bridge.{$DOMAIN} {
 	reverse_proxy bridge:4040
 }

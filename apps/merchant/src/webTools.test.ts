@@ -114,6 +114,12 @@ describe("pricesReport", () => {
     expect(r.report).toContain("Biggest 24h move: HBAR +4.50%.");
     expect(r.report).toContain("not financial advice");
     expect(r.source).toContain("ids=bitcoin,hedera-hashgraph");
+    // The machine-readable copy the Credit Officer's price feed reads.
+    expect(r.asOf).toBe("2026-12-06T10:00:00.000Z");
+    expect(r.prices).toEqual([
+      { symbol: "BTC", price: 97000.5, change24hPct: -1.25 },
+      { symbol: "HBAR", price: 0.2345, change24hPct: 4.5 },
+    ]);
   });
 
   it("fails (so nothing settles) when the source is down", async () => {
