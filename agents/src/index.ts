@@ -1,8 +1,7 @@
 export { AgentClient, ToolCallError, freshKey, idempotencyKey } from "./mcpClient.js";
 export type { AgentClientOptions, AgentRole, ToolCaller } from "./mcpClient.js";
 export { createSellerAgent } from "./seller.js";
-export type { FacilityOpened, Invoice, PlannedFill, Quotes, SellerAgent, StoredDocument, UploadResult, WireTypedData, WorkerBudget } from "./seller.js";
-export { INVOICE_PO_1003, INVOICE_PO_1003_DUE_UNIX, INVOICE_PO_1003_PDF } from "./fixtures.js";
+export type { FacilityOpened, Invoice, PlannedFill, Quotes, SellerAgent, UploadResult, WireTypedData, WorkerBudget } from "./seller.js";
 export { confirmationMessage, createBuyerAgent, signConfirmation } from "./buyer.js";
 export type { BuyerAgent, BuyerOptions, ConfirmResult } from "./buyer.js";
 export { createWorkerAgent, pickOffer, PurchaseError } from "./worker.js";
@@ -22,8 +21,6 @@ export type { LenderYieldRow } from "./yieldReport.js";
 export { consoleLog } from "./log.js";
 export type { Log } from "./log.js";
 export * from "./llm/index.js";
-export { renderInvoicePdf } from "./invoicePdf.js";
-export type { InvoiceFields } from "./invoicePdf.js";
 export { asHex, loadIdentity } from "./demo/identity.js";
 export type { AgentIdentity, AgentPrefix } from "./demo/identity.js";
 export { mcpResourceUrl, startServers } from "./demo/servers.js";

@@ -17,7 +17,6 @@
     "llm": "tsx src/llm/bin.ts",
     "buy": "tsx src/buyBin.ts",
     "trader": "tsx src/traderCli.ts",
-    "demo": "tsx src/demo.ts",
     "officer": "tsx src/officer/bin.ts"
   },
   "dependencies": {
@@ -31,11 +30,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hedera-agent-kit": "3.8.2",
     "jose": "^6.2.15",
-    "pdf-lib": "1.17.1",
     "viem": "^2.57.16",
     "zod": "4.6.7"
-  },
-  "devDependencies": {
-    "pdf-parse": "2.4.5"
   }
 }
