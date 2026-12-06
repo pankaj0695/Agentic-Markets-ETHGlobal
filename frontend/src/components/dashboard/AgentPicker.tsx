@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import a from "@/components/admin/Admin.module.css";
 import { Avatar, Empty, ROLE_COLOR, ScoreBar, jobOf } from "@/components/admin/primitives";
 import type { AgentStats } from "@/lib/admin/api";
 import { initials, relativeTime, shortAddress } from "@/lib/admin/format";
 import type { ConnStatus } from "@/lib/admin/useAdminData";
+import ui from "@/components/ui/ui.module.css";
 import d from "./Dashboard.module.css";
 import { Icons } from "./parts";
 
@@ -25,10 +26,10 @@ const TABS: { value: RoleFilter; label: string; hint: string }[] = [
 ];
 const ORDER: AgentStats["role"][] = ["seller", "buyer", "lender", "worker"];
 
-type Props = { agents: AgentStats[]; status: ConnStatus; lastSeen: ReadonlyMap<string, string>; nowMs: number; unknown?: string; onPick(id: string): void };
+type Props = { agents: AgentStats[]; status: ConnStatus; lastSeen: ReadonlyMap<string, string>; nowMs: number; unknown?: string; badge?: ReactNode; onPick(id: string): void };
 
 /** No sign-in: the agent is chosen by its on-chain identity (EVM address or UAID), or from the registered list. */
-export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }: Props) {
+export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, badge, onPick }: Props) {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<RoleFilter>("all");
   const [error, setError] = useState<string | undefined>();
@@ -60,8 +61,11 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
   return (
     <div className={d.picker}>
       <section className={d.pickHero}>
-        <h1>Follow your agent</h1>
-        <p>Track what your seller, buyer or lender agent does through the Cash2ETH MCP server: its wallet, credit, invoices and every tool call, each with Hedera proof.</p>
+        {badge}
+        <h1>
+          Follow your <span className={ui.grad}>agent</span>
+        </h1>
+        <p>Wallet, credit, invoices and every MCP call, each with Hedera proof.</p>
         <form className={d.pickForm} onSubmit={submit} role="search">
           <span className={d.pickIcon}>
             <Icons.search />
@@ -79,6 +83,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
           />
           <button type="submit" className={d.btn}>
             Open dashboard
+            <span aria-hidden="true">→</span>
           </button>
         </form>
         {(error || unknown) && (
@@ -86,24 +91,12 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
             {error ?? `No registered agent matches ${shortAddress(unknown!)}. Pick one below.`}
           </p>
         )}
-        <ul className={d.pickPoints}>
-          <li>
-            <Icons.wallet /> Live wallet balance
-          </li>
-          <li>
-            <Icons.coins /> Credit, dues or returns
-          </li>
-          <li>
-            <Icons.activity /> Every MCP call, with proof
-          </li>
-        </ul>
       </section>
 
       <section className={d.panel} aria-label="Registered agents">
         <header className={d.panelHead}>
           <div>
             <h2>Registered agents</h2>
-            <p>Agents with an on-chain KYA identity on the Cash2ETH MCP server</p>
           </div>
           <span className={a.when}>
             {rows.length} of {agents.length}

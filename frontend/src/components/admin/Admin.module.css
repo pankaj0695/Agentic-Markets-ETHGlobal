@@ -1,15 +1,18 @@
-/* Admin console: a cloud-console layout in the Cash2ETH theme (tokens from globals.css, dark + light). */
+/* Console shell shared by the admin console and the agent dashboard: ember glass on the Cash2ETH tokens. */
 
 .app {
   --rail: color-mix(in oklab, var(--bg) 82%, var(--surface));
-  --card: var(--surface);
-  --card-2: color-mix(in oklab, var(--surface) 70%, var(--ink) 4%);
+  --card: rgb(20 15 13 / 0.72);
+  --card-2: rgb(255 255 255 / 0.04);
   --accent-tint: color-mix(in oklab, var(--accent) 14%, transparent);
+  --good-tint: color-mix(in oklab, var(--good) 14%, transparent);
   --err-tint: color-mix(in oklab, var(--err) 14%, transparent);
   --warn-tint: color-mix(in oklab, var(--warn) 14%, transparent);
   --mcp: var(--muted);
   min-height: 100vh;
-  background: var(--bg);
+  background:
+    radial-gradient(900px 420px at 50% -160px, rgb(255 110 40 / 0.16), transparent 70%),
+    var(--bg);
   color: var(--ink);
   font-size: 13.5px;
   line-height: 1.45;
@@ -25,8 +28,8 @@
   align-items: center;
   gap: 14px;
   padding: 0 20px;
-  background: color-mix(in oklab, var(--rail) 92%, transparent);
-  backdrop-filter: blur(10px);
+  background: rgb(8 6 6 / 0.72);
+  backdrop-filter: blur(18px) saturate(140%);
   border-bottom: 1px solid var(--line);
 }
 .brand {
@@ -49,8 +52,8 @@
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
-  padding: 5px 10px;
+  border-radius: 999px;
+  padding: 5px 12px;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -112,8 +115,8 @@
   background: currentColor;
 }
 .connLive {
-  color: var(--accent);
-  background: var(--accent-tint);
+  color: var(--good);
+  background: var(--good-tint);
 }
 .connLive i {
   box-shadow: 0 0 0 0 currentColor;
@@ -129,7 +132,7 @@
 }
 @keyframes pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 60%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--good) 60%, transparent);
   }
   70% {
     box-shadow: 0 0 0 6px transparent;
@@ -195,6 +198,14 @@
   border-bottom: 1px solid color-mix(in oklab, var(--warn) 30%, transparent);
   font-size: 12.5px;
 }
+.banner::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 10px currentColor;
+}
 .banner b {
   font-weight: 600;
 }
@@ -246,9 +257,10 @@
 }
 .navOn,
 .navOn:hover {
-  background: var(--accent-tint);
-  color: var(--accent);
-  font-weight: 600;
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.2), rgb(var(--accent-rgb) / 0.04));
+  color: #ffd2b0;
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .navCount {
   margin-left: auto;
@@ -286,9 +298,9 @@
   flex-wrap: wrap;
 }
 .pageHead h1 {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-size: 30px;
+  font-weight: 300;
+  letter-spacing: -0.035em;
 }
 .pageHead p {
   margin-top: 3px;
@@ -339,9 +351,10 @@
 
 /* ---------- cards ---------- */
 .card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  background: linear-gradient(180deg, rgb(28 20 17 / 0.78), rgb(14 11 10 / 0.78));
+  border: 1px solid var(--glass-bd);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
   min-width: 0;
 }
 .cardHead {
@@ -352,8 +365,8 @@
   padding: 16px 18px 0;
 }
 .cardHead h2 {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 500;
 }
 .cardHead span,
 .cardSub {
@@ -381,9 +394,20 @@
   margin-bottom: 14px;
 }
 .kpi {
-  padding: 16px 18px 12px;
+  padding: 18px 20px 14px;
   position: relative;
   overflow: hidden;
+}
+.kpi::after {
+  content: "";
+  position: absolute;
+  top: -60px;
+  right: -60px;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 110 40 / 0.14), transparent);
+  pointer-events: none;
 }
 .kpiLabel {
   display: flex;
@@ -393,19 +417,20 @@
   font-size: 12.5px;
 }
 .kpiIcon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgb(var(--accent-rgb) / 0.35);
   display: grid;
   place-items: center;
   background: var(--accent-tint);
   color: var(--accent);
 }
 .kpiValue {
-  margin-top: 10px;
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  margin-top: 12px;
+  font-size: 30px;
+  font-weight: 300;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
 .kpiSub {
@@ -502,8 +527,8 @@
   color: var(--faint);
 }
 .stepDone .dot {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--grad-ember);
+  border-color: transparent;
   color: var(--on-accent);
 }
 .stepCurrent .dot {
@@ -570,8 +595,8 @@
   background: currentColor;
 }
 .chipGood {
-  color: var(--accent);
-  background: var(--accent-tint);
+  color: var(--good);
+  background: var(--good-tint);
 }
 .chipIdle {
   color: var(--muted);
@@ -590,7 +615,7 @@
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  border-radius: 9px;
+  border-radius: 50%;
   font-weight: 700;
   color: var(--on-accent);
   letter-spacing: -0.02em;
@@ -613,7 +638,7 @@
   display: block;
   height: 100%;
   border-radius: 9px;
-  background: var(--accent);
+  background: var(--grad-ember);
 }
 
 /* ---------- table ---------- */
@@ -656,7 +681,7 @@
   min-width: 220px;
 }
 .whoName {
-  font-weight: 600;
+  font-weight: 500;
 }
 .whoJob {
   color: var(--faint);

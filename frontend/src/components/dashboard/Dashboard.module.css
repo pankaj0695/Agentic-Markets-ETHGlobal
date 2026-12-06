@@ -1,143 +1,169 @@
 /*
- * Agent dashboard: a cloud-console layout (side nav, breadcrumbs, panels) on the admin console's tokens and shell
- * (Admin.module.css provides .app, .bar, .body, .nav, .main and the colour mixes).
+ * Agent dashboard: the site nav on top, a floating glass side panel and glass panels, on the console tokens from
+ * Admin.module.css (.app, .navItem, .card, .kpi and the colour mixes).
  */
 
 .main {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 28px 28px 64px;
+  padding: 36px 24px 72px;
 }
 
-/* ---------- top bar extras ---------- */
-.switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 6px 0 12px;
-  border: 1px solid var(--line-2);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--muted);
-  font-size: 12.5px;
+/* ---------- console shell ---------- */
+.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 22px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 22px 20px 64px;
+}
+.side {
+  position: sticky;
+  top: 98px;
+  align-self: start;
+  max-height: calc(100vh - 118px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+  border: 1px solid var(--glass-bd);
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgb(28 20 17 / 0.8), rgb(12 9 8 / 0.8));
+  backdrop-filter: blur(14px);
+}
+.content {
   min-width: 0;
 }
-.switcher select {
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  max-width: 220px;
-  cursor: pointer;
-}
-.switcher select option {
-  background: var(--surface);
-  color: var(--ink);
-}
-.barLink {
-  color: var(--muted);
+.offline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: fit-content;
+  margin: 0 auto 18px;
+  padding: 8px 16px;
+  border: 1px solid color-mix(in oklab, var(--warn) 30%, transparent);
+  border-radius: 999px;
+  background: var(--warn-tint);
+  color: var(--warn);
   font-size: 12.5px;
-  font-weight: 500;
 }
-.barLink:hover {
-  color: var(--accent);
+.content .offline {
+  margin: 0 0 18px;
+}
+.offline::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 10px currentColor;
+}
+.offline b {
+  font-weight: 600;
+}
+.offline code {
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 /* ---------- buttons ---------- */
 .btn {
-  height: 40px;
-  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
   border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--on-accent);
+  border-radius: 999px;
+  background: #fff;
+  color: #0b0706;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: filter 0.15s;
+  transition:
+    transform 0.15s,
+    box-shadow 0.2s;
 }
 .btn:hover {
-  filter: brightness(1.07);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 30px rgb(255 140 70 / 0.3);
 }
 .btnGhost {
   height: 30px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
-  background: var(--card);
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink-2);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color 0.15s,
+    color 0.15s,
+    background 0.15s;
 }
 .btnGhost:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  background: rgb(var(--accent-rgb) / 0.08);
+  color: #ffd2b0;
 }
 
 /* ---------- picker ---------- */
 .picker {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 28px;
 }
 .pickHero {
-  position: relative;
-  overflow: hidden;
-  padding: 44px 40px 36px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 0 8px;
   text-align: center;
-  background:
-    radial-gradient(60% 90% at 50% -10%, color-mix(in oklab, var(--accent) 18%, transparent), transparent 70%),
-    linear-gradient(180deg, var(--card), color-mix(in oklab, var(--card) 70%, var(--bg)));
-}
-.pickHero::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(color-mix(in oklab, var(--ink) 9%, transparent) 1px, transparent 1px);
-  background-size: 22px 22px;
-  mask-image: radial-gradient(70% 80% at 50% 0%, #000 30%, transparent 75%);
-  pointer-events: none;
-}
-.pickHero > * {
-  position: relative;
 }
 .pickHero h1 {
-  font-size: clamp(28px, 3.4vw, 38px);
-  font-weight: 600;
-  letter-spacing: -0.03em;
+  margin-top: 18px;
+  font-size: clamp(38px, 5.4vw, 64px);
+  font-weight: 300;
+  line-height: 1.04;
+  letter-spacing: -0.045em;
 }
 .pickHero > p {
-  margin: 10px auto 0;
-  max-width: 600px;
+  margin: 14px auto 0;
+  max-width: 520px;
   color: var(--muted);
-  font-size: 14.5px;
-  line-height: 1.6;
+  font-size: 16px;
+  line-height: 1.55;
 }
 .pickForm {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 26px auto 0;
-  max-width: 620px;
-  padding: 6px 6px 6px 14px;
+  gap: 8px;
+  width: 100%;
+  max-width: 640px;
+  margin: 30px auto 0;
+  padding: 6px 6px 6px 20px;
   border: 1px solid var(--line-2);
-  border-radius: 14px;
-  background: var(--bg);
-  box-shadow: 0 12px 34px var(--shadow);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  border-radius: 999px;
+  background: rgb(14 10 9 / 0.85);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.4);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 .pickForm:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-tint), 0 12px 34px var(--shadow);
+  border-color: rgb(var(--accent-rgb) / 0.7);
+  box-shadow:
+    0 0 0 4px rgb(var(--accent-rgb) / 0.12),
+    0 20px 60px rgb(0 0 0 / 0.4);
 }
 .pickIcon {
   display: grid;
@@ -146,13 +172,13 @@
 .pickForm input {
   flex: 1;
   min-width: 0;
-  height: 40px;
+  height: 44px;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: 15px;
 }
 .pickForm input::placeholder {
   color: var(--faint);
@@ -160,32 +186,13 @@
 .pickError {
   margin-top: 12px;
   color: var(--err);
-  font-size: 12.5px;
-}
-.pickPoints {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 22px;
-  margin: 22px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--faint);
-  font-size: 12.5px;
-}
-.pickPoints li {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.pickPoints svg {
-  color: var(--accent);
+  font-size: 13px;
 }
 
 .tabs {
   display: flex;
-  gap: 2px;
-  padding: 0 14px;
+  gap: 6px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
@@ -193,35 +200,38 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 11px 10px 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 .tabs button:hover {
   color: var(--ink);
+  background: rgb(255 255 255 / 0.04);
 }
 .tabs button[aria-selected="true"] {
   color: var(--ink);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+  background: rgb(var(--accent-rgb) / 0.12);
 }
 .tabs i {
-  width: 8px;
-  height: 8px;
-  border-radius: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
 }
 .tabs span {
   min-width: 20px;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  background: rgb(255 255 255 / 0.07);
   color: var(--faint);
   font-size: 11px;
   font-weight: 500;
@@ -232,7 +242,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   text-transform: capitalize;
 }
 .roleTag i {
@@ -243,7 +253,7 @@
 
 /* ---------- page header ---------- */
 .pageHeader {
-  margin-bottom: 18px;
+  margin-bottom: 22px;
 }
 .crumbs {
   display: flex;
@@ -267,7 +277,7 @@
   cursor: pointer;
 }
 .crumbs button:hover {
-  color: var(--accent);
+  color: #ffd2b0;
 }
 .crumbs [aria-current] {
   color: var(--ink-2);
@@ -284,25 +294,26 @@
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .pageTitleRow h1 {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: clamp(28px, 3vw, 38px);
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
 }
 .pageTitleRow p {
-  margin-top: 4px;
-  color: var(--faint);
-  font-size: 13px;
-  max-width: 760px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 720px;
 }
 .updated {
   font-size: 12px;
   color: var(--faint);
-  padding: 5px 10px;
+  padding: 5px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 999px;
   white-space: nowrap;
 }
 
@@ -312,10 +323,12 @@
   align-items: center;
   gap: 10px;
   padding: 10px;
-  margin-bottom: 4px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--card);
+  margin-bottom: 6px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.22);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgb(255 110 40 / 0.16), transparent 60%),
+    rgb(255 255 255 / 0.02);
   min-width: 0;
 }
 .navAgent > div {
@@ -324,7 +337,7 @@
 }
 .navAgent b {
   display: block;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -350,42 +363,45 @@
   height: 28px;
   flex: 0 0 auto;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: 50%;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   font-size: 14px;
 }
 .navSwitch:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: #ffd2b0;
+  border-color: rgb(var(--accent-rgb) / 0.6);
 }
 
 /* ---------- panels ---------- */
 .panel {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  background: linear-gradient(180deg, rgb(28 20 17 / 0.78), rgb(14 11 10 / 0.78));
+  border: 1px solid var(--glass-bd);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .panelHead {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px 12px;
+  padding: 16px 20px 14px;
   border-bottom: 1px solid var(--line);
 }
 .panelHead h2 {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 .panelHead p {
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .panelActions {
   display: flex;
@@ -394,18 +410,17 @@
   flex: 0 0 auto;
 }
 .panelBody {
-  padding: 16px 18px 18px;
+  padding: 18px 20px 20px;
   flex: 1;
 }
 .panelFoot {
   margin-top: auto;
-  padding: 10px 18px;
+  padding: 11px 20px;
   border-top: 1px solid var(--line);
-  background: color-mix(in oklab, var(--card-2) 60%, transparent);
-  border-radius: 0 0 14px 14px;
+  background: rgb(255 255 255 / 0.02);
 }
 .notice {
-  padding: 10px 18px;
+  padding: 10px 20px;
   border-top: 1px solid var(--line);
   color: var(--warn);
   font-size: 12.5px;
@@ -899,9 +914,32 @@
   }
 }
 @media (max-width: 1024px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 16px 48px;
+  }
+  .side {
+    position: static;
+    max-height: none;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    padding: 8px;
+    border-radius: 999px;
+  }
+  .side > div:not(.navAgent),
+  .side > a {
+    display: none;
+  }
+  .side button {
+    width: auto;
+    white-space: nowrap;
+  }
   .navAgent {
     margin: 0 6px 0 0;
-    padding: 6px 8px;
+    padding: 4px 6px;
+    border-radius: 999px;
     flex: 0 0 auto;
   }
   .navAgent > div > span {
@@ -913,11 +951,12 @@
     padding: 18px 16px 40px;
   }
   .pickHero {
-    padding: 32px 18px 26px;
+    padding: 10px 0 0;
   }
   .pickForm {
     flex-wrap: wrap;
-    padding: 8px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 24px;
   }
   .pickForm .btn {
     flex: 1 0 100%;
@@ -932,11 +971,5 @@
   .barTrack {
     grid-column: 1 / -1;
     grid-row: 2;
-  }
-  .switcher select {
-    max-width: 140px;
-  }
-  .hideSm {
-    display: none;
   }
 }
