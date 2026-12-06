@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeFor, dollars, failureText, GENERIC_FAILURE, hashscanContract, hashscanTopic, hashscanTx, isFinal, signedUsdc, timeLeft, usdc, stateLabel, tipOptions, type JobState } from "./format";
+import { acceptanceText, chargeFor, dollars, failureText, GENERIC_FAILURE, hashscanContract, hashscanTopic, hashscanTx, isFinal, signedUsdc, timeLeft, usdc, stateLabel, rulesText, tipOptions, type JobState } from "./format";
 
 const ALL: JobState[] = ["requested", "held", "financed", "delivered", "passed", "accepted", "captured", "settled", "failed", "released", "covered", "cancelled"];
 
@@ -131,5 +131,14 @@ describe("signedUsdc and hashscanTopic", () => {
   it("links a topic and one message", () => {
     expect(hashscanTopic("0.0.5")).toBe("https://hashscan.io/testnet/topic/0.0.5");
     expect(hashscanTopic("0.0.5", 7)).toBe("https://hashscan.io/testnet/topic/0.0.5/message/7");
+  });
+
+  it("words an agent's acceptance and its operator's rules", () => {
+    expect(acceptanceText(undefined)).toMatch(/new agent/i);
+    expect(acceptanceText({ decided: 1, accepted: 1 })).toBe("1 of 1 job accepted (100%)");
+    expect(rulesText({})).toEqual([]);
+    expect(rulesText({ maxChargebacks: 1, newCustomerMaxCents: 2000 })).toEqual(["Refuses cards with 1 or more chargebacks", "A first job from a new card holds at most $20.00"]);
+    expect(failureText("CUSTOMER_REJECTS_TOO_MANY").known).toBe(true);
+    expect(failureText("NEW_CUSTOMER_LIMIT").text).toMatch(/not charged/);
   });
 });

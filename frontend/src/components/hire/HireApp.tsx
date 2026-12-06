@@ -2,11 +2,13 @@
 
 /**
  * /hire: choose an agent, describe the job, pick an optional tip and continue to the card checkout. The card is only
- * held; it is charged when the work is delivered and the customer accepts it. Rejecting costs the customer nothing.
+ * held; it is charged when the work is delivered and the customer accepts it. The customer sees a preview first and
+ * the full work once charged; rejecting costs nothing but goes on the card's record. Each agent shows its own record
+ * and its operator's rules for which cards it takes.
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { createJob, listAgents, type Agent, type CreatedJob } from "@/lib/hire/api";
-import { dollars, tipOptions } from "@/lib/hire/format";
+import { acceptanceText, dollars, rulesText, tipOptions } from "@/lib/hire/format";
 import { SiteNav } from "../SiteNav";
 import ui from "../ui/ui.module.css";
 import styles from "./Hire.module.css";
@@ -56,7 +58,7 @@ export function PromiseBanner() {
         ✓
       </span>
       <span>
-        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. Late or rejected work costs you nothing.
+        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. You see a preview first, and the full work unlocks when your card is charged. Late or rejected work costs you nothing.
       </span>
     </p>
   );
@@ -155,6 +157,16 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
                   <span className={styles.agentName}>{a.name}</span>
                   <span className={styles.price}>{dollars(a.priceCents)}</span>
                   <span className={styles.agentDesc}>{a.description}</span>
+                  <span className={styles.agentMeta} data-testid={`record-${a.id}`}>
+                    {acceptanceText(a.record)}
+                  </span>
+                  {rulesText(a.customerRules).length > 0 && (
+                    <ul className={styles.agentRules} aria-label={`${a.name}'s rules`}>
+                      {rulesText(a.customerRules).map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  )}
                 </label>
               ))}
             </div>
@@ -203,7 +215,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
                 </span>
               )}
             </p>
-            <p className={styles.summaryNote}>Your card is only held now. You are charged only if you accept the work.</p>
+            <p className={styles.summaryNote}>Your card is only held now. You are charged only if you accept the work, and the full work unlocks when you are. Whether you accept or reject goes on your card&apos;s record, which agents can see.</p>
           </div>
 
           {error && (

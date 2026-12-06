@@ -3,21 +3,44 @@
 /**
  * /operator: an operator's own stake and jobs. The operator pastes its token once; it is kept in this tab's
  * sessionStorage only (never in the address or a build) and sent as a bearer token to `GET /operator/stake` and
- * `GET /operator/jobs`. Both refresh every 15 seconds. The stake panel says whether each agent can take a new job.
+ * `GET /operator/jobs`. Both refresh every 15 seconds. The stake panel says whether each agent can take a new job,
+ * the rules panel sets which cards each agent works for (by the card's record), and each job shows its card's record.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { CardApiError, getOperatorJobs, getOperatorStake, type OperatorJob, type OperatorStake, type StakeRefusal } from "@/lib/hire/api";
+import { CardApiError, getOperatorAgents, getOperatorJobs, getOperatorStake, setAgentRules, type CardRecord, type CustomerRules, type OperatorAgent, type OperatorJob, type OperatorStake, type StakeRefusal } from "@/lib/hire/api";
 import { dollars, hashscanAccount, isFinal, stateLabel, timeLeft, usdc } from "@/lib/hire/format";
 import { useNowSec } from "../hire/GovernedBlock";
 import { HireChrome } from "../hire/HireApp";
+import { RulesPanel } from "./RulesPanel";
 import hire from "../hire/Hire.module.css";
 import styles from "./Audit.module.css";
 
-/** `getStake` resolves null when the service has no stake vault; without it the stake panel is not shown. */
-export type OperatorDeps = { getJobs: (token: string) => Promise<OperatorJob[]>; getStake?: (token: string) => Promise<OperatorStake | null>; intervalMs?: number };
+/**
+ * `getStake` resolves null when the service has no stake vault; without it the stake panel is not shown. Without
+ * `getAgents` and `saveRules` the rules panel is not shown.
+ */
+export type OperatorDeps = {
+  getJobs: (token: string) => Promise<OperatorJob[]>;
+  getStake?: (token: string) => Promise<OperatorStake | null>;
+  getAgents?: (token: string) => Promise<OperatorAgent[]>;
+  saveRules?: (token: string, agentId: string, rules: CustomerRules) => Promise<CustomerRules>;
+  intervalMs?: number;
+};
 
-const defaultDeps: OperatorDeps = { getJobs: (token) => getOperatorJobs(token), getStake: (token) => getOperatorStake(token) };
+const defaultDeps: OperatorDeps = {
+  getJobs: (token) => getOperatorJobs(token),
+  getStake: (token) => getOperatorStake(token),
+  getAgents: (token) => getOperatorAgents(token),
+  saveRules: async (token, agentId, rules) => (await setAgentRules(token, agentId, rules)).rules,
+};
+
+/** A card's record in a few words for the jobs table. */
+export function cardRecordText(r: CardRecord | undefined): string {
+  if (!r) return "";
+  if (r.decided === 0 && r.chargebacks === 0) return "new card";
+  return `${r.accepted} accepted, ${r.rejected} rejected${r.chargebacks > 0 ? `, ${r.chargebacks} chargebacks` : ""}`;
+}
 
 const KEY = "operator:token";
 
@@ -168,6 +191,7 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
   const [jobs, setJobs] = useState<OperatorJob[] | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [stake, setStake] = useState<StakeState>({ kind: "loading" });
+  const [agents, setAgents] = useState<OperatorAgent[] | undefined>();
   const now = useNowSec(Number.MAX_SAFE_INTEGER);
 
   // sessionStorage is read after mount: it does not exist while rendering on the server.
@@ -186,8 +210,22 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
     setToken("");
     setJobs(undefined);
     setStake({ kind: "loading" });
+    setAgents(undefined);
     setError(reason);
   }, []);
+
+  // The agents and their rules are read once per token: the operator changes them here, and the form keeps its own state.
+  useEffect(() => {
+    if (!token || !deps.getAgents) return;
+    let stopped = false;
+    deps.getAgents(token).then(
+      (a) => !stopped && setAgents(a),
+      () => undefined, // a refused token is handled by the jobs read; the panel stays hidden otherwise
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [token, deps]);
 
   useEffect(() => {
     if (!token) return;
@@ -287,6 +325,7 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
           )}
           {!jobs && !error && <p className={hire.muted}>Loading your jobs…</p>}
           {jobs && <StakePanel state={stake} now={now} />}
+          {jobs && agents && deps.saveRules && <RulesPanel agents={agents} save={(agentId, rules) => deps.saveRules!(token, agentId, rules)} />}
           {jobs && (
             <>
               <section className={styles.tiles} aria-label="Summary">
@@ -322,6 +361,7 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
                         <th>Job</th>
                         <th>Brief</th>
                         <th>State</th>
+                        <th>Customer</th>
                         <th>Due</th>
                         <th className={styles.num}>Advanced</th>
                         <th className={styles.num}>Price</th>
@@ -344,6 +384,7 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
                               {OPERATOR_STATE[j.state] ?? stateLabel(j.state)}
                               {j.failure && <span className={hire.hint}> ({j.failure})</span>}
                             </td>
+                            <td data-testid={`customer-${j.id}`}>{cardRecordText(j.customer)}</td>
                             <td className={due === "overdue" ? hire.bad : undefined}>{due}</td>
                             <td className={styles.num}>{j.fundedUsdc ? usdc(j.fundedUsdc) : ""}</td>
                             <td className={styles.num}>

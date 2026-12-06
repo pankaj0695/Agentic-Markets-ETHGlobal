@@ -71,7 +71,7 @@ export const pendingJob: PublicJob = {
   tipSplit: undefined,
   settlement: undefined,
   acceptBy: 1796491900,
-  deliverable: { text: "the work" },
+  deliverable: { preview: "the…", hash: "0x2d0c2bb7a7a4b6b9c9e9b8b2c7c3d1c7b0b5e2b1d7f2a7c1e9b3c8d6f4a2e1b0", chars: 8, unlocked: false },
   history: settledJob.history.slice(0, 6),
   verdict: { ...settledJob.verdict!, finalAt: 1796491749 },
 };

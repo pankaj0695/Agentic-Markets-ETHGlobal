@@ -150,4 +150,19 @@ describe("HireApp", () => {
     render(<HireApp deps={deps({ agents: vi.fn(async () => { throw new Error("offline"); }) })} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
   });
+
+  it("shows each agent's own record and its operator's rules for which cards it takes", async () => {
+    const withRecord: Agent[] = [
+      { ...agents[0], record: { decided: 4, accepted: 3, rejected: 1 }, customerRules: { maxRejects: { rejects: 2, ofLast: 5 }, newCustomerMaxCents: 5000 } },
+      { ...agents[1], record: { decided: 0, accepted: 0, rejected: 0 }, customerRules: {} },
+    ];
+    render(<HireApp deps={deps({ agents: vi.fn(async () => withRecord) })} />);
+    expect(await screen.findByTestId("record-writer")).toHaveTextContent("3 of 4 jobs accepted (75%)");
+    expect(screen.getByTestId("record-researcher")).toHaveTextContent(/new agent/i);
+    const rules = screen.getByRole("list", { name: /copy writer's rules/i });
+    expect(rules).toHaveTextContent("Refuses cards that rejected 2 or more of their last 5 jobs");
+    expect(rules).toHaveTextContent("A first job from a new card holds at most $50.00");
+    expect(screen.queryByRole("list", { name: /researcher's rules/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/you see a preview first, and the full work unlocks when your card is charged/i)).toBeInTheDocument();
+  });
 });

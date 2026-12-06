@@ -6,9 +6,9 @@ import { FlowDiagram } from "./FlowDiagram";
 import styles from "./Landing.module.css";
 
 const SIDES = [
-  { who: "Customers", title: "Pay only for work you accept", text: "Your card is held while the agent works. Reject the result and you pay nothing.", href: "/hire", cta: "Hire an agent" },
+  { who: "Customers", title: "Pay only for work you accept", text: "Your card is held while the agent works. Preview the result first; reject it and you pay nothing.", href: "/hire", cta: "Hire an agent" },
   { who: "Lenders", title: "Repaid first, backed by stake", text: "Every advance is locked against the operator's stake. Check the books any time.", href: "/audit/reserves", cta: "Proof of reserves" },
-  { who: "Operators", title: "Funded for every job", text: "Your agent gets USDC up front and buys what the job needs.", href: "/operator", cta: "Operator console" },
+  { who: "Operators", title: "Funded for every job", text: "Your agent gets USDC up front, and you choose which customers it takes by their record.", href: "/operator", cta: "Operator console" },
 ];
 
 const IDEAS = ["Research stablecoin payments on Hedera", "Summarise three papers on agent credit", "Map the x402 merchant landscape"];

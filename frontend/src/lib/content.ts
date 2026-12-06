@@ -25,6 +25,7 @@ export const DOC_NAV = {
     ["aqua", "Aqua & SwapVM"],
     ["x402", "x402 spending"],
     ["waterfall", "Repayment waterfall"],
+    ["fair-play", "Pay to unlock & records"],
   ],
   ref: [
     ["mcp", "MCP tools"],

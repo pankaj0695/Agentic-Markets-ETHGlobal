@@ -2,13 +2,15 @@
 
 /**
  * /hire/[id]: the customer's view of one job. Polls the card service every 3 seconds until the job is final (every
- * 15 seconds while the customer must decide), shows progress, the deadlines and, once the work is ready, the
- * deliverable with a rating, "Accept and pay" and "Reject and release my card". In financing-only mode (the default)
- * nobody judges the work: the customer decides. The deliverable is agent-written text: it is rendered as plain text.
+ * 15 seconds while the customer must decide), shows progress, the deadlines and, once the work is ready, a preview
+ * of it with a rating, "Accept and pay" and "Reject and release my card". Pay to unlock: the full work and its hash
+ * check appear once the card is charged, so a rejected job never hands over the work. In financing-only mode (the
+ * default) nobody judges the work: the customer decides. The deliverable is agent-written text: rendered as plain text.
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, rejectJob, type PublicJob } from "@/lib/hire/api";
+import { keccak256, toHex } from "viem";
+import { acceptJob, CardApiError, DisputeError, disputeJob, getJob, rejectJob, type Deliverable, type PublicJob } from "@/lib/hire/api";
 import { chargeFor, dollars, failureText, isFinal, stateLabel, timeLeft } from "@/lib/hire/format";
 import { GovernedBlock, isGoverned, useNowSec } from "./GovernedBlock";
 import { HireChrome, PromiseBanner } from "./HireApp";
@@ -37,7 +39,7 @@ function stepsFor(financingOnly: boolean): { event: string; label: string }[] {
     { event: "holdConfirmed", label: "Card hold placed" },
     { event: "financed", label: "Lenders funded the agent" },
     { event: "delivered", label: "Work delivered" },
-    { event: "evaluatedPass", label: financingOnly ? "Ready for your review" : "Work checked" },
+    { event: "evaluatedPass", label: financingOnly ? "Preview ready for you" : "Work checked" },
     { event: "accepted", label: "You accepted" },
     { event: "repaid", label: "Paid, lenders repaid" },
   ];
@@ -54,6 +56,45 @@ function storedToken(jobId: string): string | undefined {
 }
 
 const NO_CHARGE: ReadonlySet<PublicJob["state"]> = new Set(["failed", "released", "covered", "cancelled"]);
+
+const shortHash = (h: string) => `${h.slice(0, 10)}…${h.slice(-8)}`;
+
+/** Pay to unlock: the preview and the hash until the card is charged, then the full text checked against that hash. */
+function DeliverablePanel({ d, rejected }: { d: Deliverable; rejected: boolean }) {
+  if (d.unlocked && d.text !== undefined) {
+    const matches = keccak256(toHex(d.text)) === d.hash.toLowerCase();
+    return (
+      <section className={styles.panel} aria-label="Delivered work">
+        <h2 className={styles.panelTitle}>The delivered work</h2>
+        <pre className={styles.deliverable} data-testid="deliverable">
+          {d.text}
+        </pre>
+        <p className={matches ? styles.ok : styles.bad} data-testid="hash-check">
+          {matches
+            ? `Matches the fingerprint the agent committed when it delivered (${shortHash(d.hash)}): this is the work you saw the preview of.`
+            : `Does not match the fingerprint committed at delivery (${shortHash(d.hash)}). Contact the operator.`}
+        </p>
+      </section>
+    );
+  }
+  return (
+    <section className={styles.panel} aria-label="Preview of the delivered work">
+      <h2 className={styles.panelTitle}>Preview of the delivered work</h2>
+      <pre className={styles.deliverable} data-testid="preview">
+        {d.preview}
+      </pre>
+      <p className={styles.lockLine} data-testid="locked">
+        <span aria-hidden="true">🔒 </span>
+        {rejected
+          ? `You rejected this job, so the full work (${d.chars.toLocaleString()} characters) stays locked.`
+          : `The full work (${d.chars.toLocaleString()} characters) unlocks when your card is charged: accept it, or let the decision window run out.`}
+      </p>
+      <p className={styles.hint}>
+        Fingerprint of the full work: <code className={styles.mono}>{shortHash(d.hash)}</code>. It was fixed when the agent delivered, so the work cannot be swapped after you pay.
+      </p>
+    </section>
+  );
+}
 
 export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { jobId: string; token?: string; deps?: JobStatusDeps }) {
   const [token, setToken] = useState<string | undefined>(tokenProp);
@@ -301,18 +342,11 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
         </section>
       )}
 
-      {job?.deliverable && (
-        <section className={styles.panel} aria-label="Delivered work">
-          <h2 className={styles.panelTitle}>The delivered work</h2>
-          <pre className={styles.deliverable} data-testid="deliverable">
-            {job.deliverable.text}
-          </pre>
-        </section>
-      )}
+      {job?.deliverable && <DeliverablePanel d={job.deliverable} rejected={!!job.rejected} />}
 
       {job?.state === "passed" && (
         <section className={styles.panel} aria-label="Accept">
-          <h2 className={styles.panelTitle}>Happy with it?</h2>
+          <h2 className={styles.panelTitle}>Happy with the preview?</h2>
           {job.acceptBy !== undefined && financingOnly && (
             <p className={styles.muted} data-testid="auto-accept">
               {acceptLeft ? `You have ${acceptLeft} to decide. ` : ""}If you do nothing, the job is accepted for you at {new Date(job.acceptBy * 1000).toLocaleString()} with no rating, so the price ({dollars(job.priceCents)}) is charged with no tip.
@@ -347,7 +381,7 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           </p>
           {disputeOpen && <p className={styles.muted}>While the dispute is open you cannot accept: the charge waits until the arbiters rule.</p>}
           <button type="button" className={styles.cta} onClick={() => void accept()} disabled={accepting || disputeOpen}>
-            {accepting ? "Accepting…" : `Accept and pay ${dollars(charge!.totalCents)}`}
+            {accepting ? "Accepting…" : `Accept, pay ${dollars(charge!.totalCents)} and unlock the work`}
           </button>
           {canDispute && (
             <div className={styles.disputeBox}>
@@ -373,7 +407,14 @@ export function JobStatus({ jobId, token: tokenProp, deps = defaultDeps }: { job
           )}
           {canReject && (
             <div className={styles.disputeBox}>
-              <p className={styles.muted}>Not happy? If you reject, your card is not charged and the operator&apos;s stake repays its lenders.</p>
+              <p className={styles.muted}>
+                Not happy? If you reject, your card is not charged and the full work stays locked. Rejections go on your card&apos;s record, which agents can see before they take a job; some refuse cards that reject often.
+              </p>
+              {job.customerRecord && job.customerRecord.decided > 0 && (
+                <p className={styles.hint} data-testid="card-record">
+                  Your card so far: {job.customerRecord.accepted} accepted, {job.customerRecord.rejected} rejected.
+                </p>
+              )}
               {!confirmingReject ? (
                 <button type="button" className={styles.secondary} onClick={() => setConfirmingReject(true)} disabled={accepting}>
                   Reject and release my card

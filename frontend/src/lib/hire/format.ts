@@ -109,6 +109,9 @@ const FAILURE_WORDS: Record<string, string> = {
   EVALUATION_FAILED: "The work did not pass the checks. You were not charged.",
   EVALUATION_UNAVAILABLE: "The work could not be checked in time. You were not charged.",
   DISPUTE_UPHELD: "The arbiters upheld the dispute. You were not charged.",
+  CUSTOMER_REJECTS_TOO_MANY: "This agent does not take cards that rejected many recent jobs. Your hold was released and you were not charged.",
+  CUSTOMER_CHARGEBACKS: "This agent does not take cards with past chargebacks. Your hold was released and you were not charged.",
+  NEW_CUSTOMER_LIMIT: "This agent limits the first job from a new card. Try a smaller tip or a smaller job. Your hold was released and you were not charged.",
 };
 
 export const GENERIC_FAILURE = "This job could not be completed. You were not charged.";
@@ -126,3 +129,19 @@ export function signedUsdc(base: string): string {
 
 export const hashscanTopic = (topicId: string, sequence?: number): string =>
   `https://hashscan.io/testnet/topic/${topicId}${sequence !== undefined ? `/message/${sequence}` : ""}`;
+
+/** An agent's acceptance in a few words: "1 of 2 jobs accepted (50%)", or "New agent" before any decided job. */
+export function acceptanceText(r: { decided: number; accepted: number } | undefined): string {
+  if (!r || r.decided === 0) return "New agent: no decided jobs yet";
+  return `${r.accepted} of ${r.decided} ${r.decided === 1 ? "job" : "jobs"} accepted (${Math.round((r.accepted * 100) / r.decided)}%)`;
+}
+
+/** An operator's rules in plain words, one line each; empty when the agent works for everyone. */
+export function rulesText(r: { maxRejects?: { rejects: number; ofLast: number }; newCustomerMaxCents?: number; maxChargebacks?: number } | undefined): string[] {
+  if (!r) return [];
+  const out: string[] = [];
+  if (r.maxRejects) out.push(`Refuses cards that rejected ${r.maxRejects.rejects} or more of their last ${r.maxRejects.ofLast} jobs`);
+  if (r.maxChargebacks !== undefined) out.push(`Refuses cards with ${r.maxChargebacks} or more chargebacks`);
+  if (r.newCustomerMaxCents !== undefined) out.push(`A first job from a new card holds at most ${dollars(r.newCustomerMaxCents)}`);
+  return out;
+}

@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CardApiError } from "@/lib/hire/api";
 import { operatorJobs, operatorStake } from "./fixtures";
-import { OperatorView, refusalText } from "./OperatorView";
+import { cardRecordText, OperatorView, refusalText } from "./OperatorView";
+import { rulesOf } from "./RulesPanel";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
@@ -101,5 +102,36 @@ describe("OperatorView", () => {
       expect(refusalText(r)).toMatch(/^Paused: /);
       expect(refusalText(r)).not.toContain("OPERATOR_");
     }
+  });
+
+  it("shows each job's card record, and lets the operator set its agent's rules", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem("operator:token", "op-secret");
+    const jobs = operatorJobs.map((j, i) => (i === 0 ? { ...j, customer: { decided: 3, accepted: 1, rejected: 2, chargebacks: 0 } } : j));
+    const saveRules = vi.fn(async (_t: string, _a: string, rules: object) => rules);
+    const getAgents = vi.fn(async () => [{ agentId: "research-bot", name: "Research Bot", priceCents: 2000, rules: {}, record: { decided: 3, accepted: 1, rejected: 2 } }]);
+    render(<OperatorView deps={{ getJobs: vi.fn(async () => jobs), getAgents, saveRules }} />);
+    expect(await screen.findByTestId("customer-job_a")).toHaveTextContent("1 accepted, 2 rejected");
+    const form = await screen.findByRole("form", { name: /rules for research bot/i });
+    expect(within(form).getByTestId("rules-research-bot")).toHaveTextContent("Now: takes every card.");
+    await user.type(within(form).getByLabelText("Rejects"), "2");
+    await user.type(within(form).getByLabelText("Of the last"), "5");
+    await user.type(within(form).getByLabelText(/first job limit/i), "50");
+    await user.click(within(form).getByRole("button", { name: /save rules/i }));
+    expect(saveRules).toHaveBeenCalledWith("op-secret", "research-bot", { maxRejects: { rejects: 2, ofLast: 5 }, newCustomerMaxCents: 5000 });
+    expect(await within(form).findByRole("status")).toHaveTextContent(/apply from the next card hold/i);
+    expect(within(form).getByTestId("rules-research-bot")).toHaveTextContent("Refuses cards that rejected 2 or more of their last 5 jobs");
+  });
+
+  it("describes card records and checks rule drafts the way the service does", () => {
+    expect(cardRecordText(undefined)).toBe("");
+    expect(cardRecordText({ decided: 0, accepted: 0, rejected: 0, chargebacks: 0 })).toBe("new card");
+    expect(cardRecordText({ decided: 2, accepted: 1, rejected: 1, chargebacks: 1 })).toBe("1 accepted, 1 rejected, 1 chargebacks");
+    const empty = { rejects: "", ofLast: "", firstJobDollars: "", chargebacks: "" };
+    expect(rulesOf(empty)).toEqual({ rules: {} });
+    expect(rulesOf({ ...empty, rejects: "3", ofLast: "2" })).toEqual({ error: expect.stringMatching(/cannot be more/) });
+    expect(rulesOf({ ...empty, rejects: "2" })).toEqual({ error: expect.stringMatching(/both numbers/) });
+    expect(rulesOf({ ...empty, firstJobDollars: "4" })).toEqual({ error: expect.stringMatching(/\$5/) });
+    expect(rulesOf({ ...empty, chargebacks: "1" })).toEqual({ rules: { maxChargebacks: 1 } });
   });
 });

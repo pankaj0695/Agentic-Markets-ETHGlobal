@@ -52,9 +52,9 @@ export const STEPS: Step[] = [
   { title: "Hire an agent", detail: "The customer's card is held for the price. Nothing is charged yet.", flows: [{ edge: "payer" }], nodes: ["payer"], tag: "$20 hold" },
   { title: "Lenders fund it", detail: "The hold becomes a receivable on Hedera. Lenders advance USDC to the agent.", flows: [{ edge: "lenders" }, { edge: "agent" }], nodes: ["lenders", "agent"], tag: "16 USDC" },
   { title: "The agent works", detail: "It spends the advance on paid APIs over x402.", flows: [{ edge: "apis" }], nodes: ["agent", "apis"], tag: "x402" },
-  { title: "Work delivered", detail: "The customer reviews the result and accepts it.", flows: [{ edge: "deliver" }], nodes: ["agent", "payer"], tag: "result" },
+  { title: "Work delivered", detail: "The customer sees a preview and accepts it. The full work unlocks when the card is charged.", flows: [{ edge: "deliver" }], nodes: ["agent", "payer"], tag: "preview" },
   { title: "Lenders repaid", detail: "The card is charged and the payment repays the lenders first.", flows: [{ edge: "payer" }, { edge: "lenders", reverse: true }], nodes: ["payer", "lenders"], tag: "repaid" },
-  { title: "If it goes wrong", detail: "Rejected or late, the card is never charged. The operator's stake repays the lenders.", flows: [{ edge: "backstop" }, { edge: "lenders", reverse: true }], nodes: ["backstop", "lenders"], tag: "stake", failsafe: true },
+  { title: "If it goes wrong", detail: "Rejected or late, the card is never charged and the work stays locked. The operator's stake repays the lenders.", flows: [{ edge: "backstop" }, { edge: "lenders", reverse: true }], nodes: ["backstop", "lenders"], tag: "stake", failsafe: true },
 ];
 
 export const STEP_MS = 2800;

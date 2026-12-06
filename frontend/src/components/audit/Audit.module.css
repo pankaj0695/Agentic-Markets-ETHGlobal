@@ -242,3 +242,36 @@
   color: var(--ink);
   font: inherit;
 }
+
+.rulesCard {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--glass-bd);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.02);
+}
+
+.rulesGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  font-size: 14px;
+}
+
+.rulesGrid label {
+  display: grid;
+  gap: 6px;
+}
+
+.rulesInline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rulesInline .input {
+  width: 64px;
+}

@@ -13,6 +13,22 @@ export const CARD_URL = process.env.NEXT_PUBLIC_CARD_URL || "http://localhost:40
  */
 export const CARD_HCS_TOPIC = process.env.NEXT_PUBLIC_CARD_HCS_TOPIC_ID ?? "0.0.11338927";
 
+/** An operator's rules for which cards its agent works for (`CustomerRules` in the engine). `{}` welcomes everyone. */
+export type CustomerRules = {
+  /** Refuse a card that rejected at least `rejects` of its last `ofLast` decided jobs. */
+  maxRejects?: { rejects: number; ofLast: number };
+  /** The largest first job (price plus the most tip, in cents) for a card with no decided job yet. */
+  newCustomerMaxCents?: number;
+  /** Refuse a card with at least this many chargebacks. */
+  maxChargebacks?: number;
+};
+
+/** A card's record: the jobs it decided (silence until the deadline counts as accepted) and its chargebacks. */
+export type CardRecord = { decided: number; accepted: number; rejected: number; chargebacks: number };
+
+/** An agent's own record: how its customers decided its jobs. */
+export type AgentRecord = { decided: number; accepted: number; rejected: number };
+
 export type Agent = {
   id: string;
   name: string;
@@ -20,7 +36,15 @@ export type Agent = {
   priceCents: number;
   maxDurationSec: number;
   maxTipCentsLimit: number;
+  record?: AgentRecord;
+  customerRules?: CustomerRules;
 };
+
+/**
+ * Pay to unlock: the preview, the keccak256 of the full text and its length; `text` only once the card is charged
+ * (`unlocked`).
+ */
+export type Deliverable = { preview: string; hash: string; chars: number; unlocked: boolean; text?: string };
 
 export type EvaluationCheck = { name: string; ok: boolean; detail: string };
 
@@ -43,8 +67,10 @@ export type PublicJob = {
   /** How the tip was split, in cents: present once the job is settled. */
   tipSplit?: { operator: number; lenders: number; reserve: number };
   history: { event: string; at: number }[];
-  /** Present only from `passed` onwards, once there is work to show. */
-  deliverable?: { text: string };
+  /** Present from `passed` onwards (and after a reject): the preview and hash, with the full text once the card is charged. */
+  deliverable?: Deliverable;
+  /** The record of the card that paid for this job, as operators see it. */
+  customerRecord?: CardRecord;
   /** StakeVault mode: the operator stake locked for the job (USDC base units as a string) and its transaction hash. */
   stakeLock?: { amountUsdc: string; tx?: string };
   /** StakeVault mode, once `covered`: how the lenders were paid (USDC base units as strings) and the paying transaction. */
@@ -278,7 +304,12 @@ export type OperatorJob = {
   capturedCents?: number;
   fundedUsdc?: string;
   failure?: string;
+  /** The record of the card that paid for the job, once its hold was confirmed. */
+  customer?: CardRecord;
 };
+
+/** `GET /operator/agents`: one of the operator's own agents, with its rules and its record. */
+export type OperatorAgent = { agentId: string; name: string; priceCents: number; rules: CustomerRules; record: AgentRecord };
 
 /** Why the stake vault would refuse one of the operator's agents a new job now. */
 export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED" | "OPERATOR_UNDER_STAKED";
@@ -313,6 +344,12 @@ export async function getReserves(): Promise<ReservesReport | null> {
 export const getLedger = (agentId: string): Promise<AgentLedger> => call<AgentLedger>(`/audit/agents/${encodeURIComponent(agentId)}/ledger`);
 
 export const getOperatorJobs = (token: string): Promise<OperatorJob[]> => call<OperatorJob[]>("/operator/jobs", { headers: auth(token) });
+
+export const getOperatorAgents = (token: string): Promise<OperatorAgent[]> => call<OperatorAgent[]>("/operator/agents", { headers: auth(token) });
+
+/** Sets the rules for one of the operator's own agents; `{}` clears them. Answers the rules now in force. */
+export const setAgentRules = (token: string, agentId: string, rules: CustomerRules): Promise<{ agentId: string; rules: CustomerRules }> =>
+  call(`/operator/agents/${encodeURIComponent(agentId)}/rules`, { method: "PUT", headers: { ...jsonHeaders, ...auth(token) }, body: JSON.stringify(rules) });
 
 /** The operator's own stake; null when this service has no stake vault or the operator no stake position yet (404). */
 export async function getOperatorStake(token: string): Promise<OperatorStake | null> {

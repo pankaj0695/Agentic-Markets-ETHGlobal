@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { keccak256, toHex } from "viem";
 import { CardApiError, type PublicJob } from "@/lib/hire/api";
 import { JobStatus, type JobStatusDeps } from "./JobStatus";
 
@@ -25,7 +26,7 @@ const passed: PublicJob = {
   state: "passed",
   history: [...base.history, { event: "delivered", at: 4 }, { event: "evaluatedPass", at: 5 }],
   evaluation: { verdict: "pass", checks: [{ name: "length", ok: true, detail: "120 words" }, { name: "sources", ok: true, detail: "2 links" }] },
-  deliverable: { text: "Hello <b>world</b>\nSecond line" },
+  deliverable: { preview: "Hello <b>world</b>\nSecond…", hash: keccak256(toHex("Hello <b>world</b>\nSecond line")), chars: 29, unlocked: false },
 };
 
 function deps(job: PublicJob | (() => PublicJob), over: Partial<JobStatusDeps> = {}): JobStatusDeps {
@@ -99,7 +100,7 @@ describe("JobStatus", () => {
     const steps = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(steps.some((t) => /Card hold placed/.test(t!))).toBe(true);
     expect(screen.getByText(/nothing is charged unless/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /accept and pay/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /accept, pay/i })).not.toBeInTheDocument();
   });
 
   it("treats requested as a normal waiting state", async () => {
@@ -108,20 +109,22 @@ describe("JobStatus", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows a passed job with the deliverable as plain text and checks, and accepts with a rating", async () => {
+  it("shows a passed job's preview as plain text, locked, with checks, and accepts with a rating", async () => {
     const user = userEvent.setup();
     const d = deps(passed);
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    const text = await screen.findByTestId("deliverable");
-    expect(text.textContent).toBe("Hello <b>world</b>\nSecond line");
+    const text = await screen.findByTestId("preview");
+    expect(text.textContent).toBe("Hello <b>world</b>\nSecond…");
     expect(text.querySelector("b")).toBeNull();
+    expect(screen.queryByTestId("deliverable")).not.toBeInTheDocument();
+    expect(screen.getByTestId("locked")).toHaveTextContent(/full work \(29 characters\) unlocks when your card is charged/i);
     expect(screen.getByText(/120 words/)).toBeInTheDocument();
 
     expect(screen.getByTestId("charge")).toHaveTextContent("$12.50");
     await user.click(screen.getByRole("radio", { name: "4 stars" }));
     expect(screen.getByTestId("charge")).toHaveTextContent("$13.75");
-    expect(screen.getByRole("button", { name: /accept and pay \$13\.75/i })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /accept and pay/i }));
+    expect(screen.getByRole("button", { name: /accept, pay \$13\.75/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /accept, pay/i }));
     expect(d.accept).toHaveBeenCalledWith("job_1", "tok", 4);
     expect(await screen.findByText("Charging your card")).toBeInTheDocument();
   });
@@ -129,7 +132,7 @@ describe("JobStatus", () => {
   it("says the rating sets the tip and updates the charge for 5 and 2 stars", async () => {
     const user = userEvent.setup();
     render(<JobStatus jobId="job_1" token="tok" deps={deps(passed)} />);
-    await screen.findByTestId("deliverable");
+    await screen.findByTestId("preview");
     expect(screen.getByText(/your rating sets the tip/i)).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "5 stars" }));
     expect(screen.getByTestId("charge")).toHaveTextContent("$15.00");
@@ -150,13 +153,13 @@ describe("JobStatus", () => {
     const user = userEvent.setup();
     const d = deps(passed);
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    await screen.findByTestId("deliverable");
+    await screen.findByTestId("preview");
     await user.tab();
     const first = screen.getByRole("radio", { name: "1 star" });
     first.focus();
     await user.keyboard("{ArrowRight}{ArrowRight}");
     expect(screen.getByRole("radio", { name: "3 stars" })).toBeChecked();
-    await user.click(screen.getByRole("button", { name: /accept and pay/i }));
+    await user.click(screen.getByRole("button", { name: /accept, pay/i }));
     expect(d.accept).toHaveBeenCalledWith("job_1", "tok", 3);
   });
 
@@ -164,7 +167,7 @@ describe("JobStatus", () => {
     const user = userEvent.setup();
     const d = deps(passed);
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    await user.click(await screen.findByRole("button", { name: /accept and pay/i }));
+    await user.click(await screen.findByRole("button", { name: /accept, pay/i }));
     expect(d.accept).toHaveBeenCalledWith("job_1", "tok", null);
   });
 
@@ -172,7 +175,7 @@ describe("JobStatus", () => {
     const user = userEvent.setup();
     const d = deps(passed, { accept: vi.fn(async () => { throw new Error("too late"); }) });
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    await user.click(await screen.findByRole("button", { name: /accept and pay/i }));
+    await user.click(await screen.findByRole("button", { name: /accept, pay/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("too late");
   });
 
@@ -303,12 +306,37 @@ describe("JobStatus polling", () => {
     });
     const d = deps(passed, { get, intervalMs: 5 });
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    const button = await screen.findByRole("button", { name: /accept and pay/i });
+    const button = await screen.findByRole("button", { name: /accept, pay/i });
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     await user.click(button);
     expect(await screen.findByText("Charging your card")).toBeInTheDocument();
     await act(async () => { release(passed); });
     expect(screen.getByText("Charging your card")).toBeInTheDocument();
     expect(screen.queryByText("Ready for your review")).not.toBeInTheDocument();
+  });
+
+  it("pay to unlock: once charged, shows the full work and checks it against the hash committed at delivery", async () => {
+    const text = "Hello <b>world</b>\nSecond line";
+    const settled: PublicJob = { ...passed, state: "settled", capturedCents: 1250, deliverable: { ...passed.deliverable!, unlocked: true, text } };
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(settled)} />);
+    expect((await screen.findByTestId("deliverable")).textContent).toBe(text);
+    expect(screen.getByTestId("hash-check")).toHaveTextContent(/matches the fingerprint the agent committed/i);
+    expect(screen.queryByTestId("locked")).not.toBeInTheDocument();
+  });
+
+  it("pay to unlock: warns when the unlocked text does not match the committed hash", async () => {
+    const swapped: PublicJob = { ...passed, state: "settled", capturedCents: 1250, deliverable: { ...passed.deliverable!, unlocked: true, text: "something else" } };
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(swapped)} />);
+    expect(await screen.findByTestId("hash-check")).toHaveTextContent(/does not match/i);
+  });
+
+  it("a rejected job keeps the work locked, and the reject box shows the card's record", async () => {
+    const rejected: PublicJob = { ...passed, state: "covered", failure: "CUSTOMER_REJECTED", rejected: { at: 6 } };
+    const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={deps(rejected)} />);
+    expect(await screen.findByTestId("locked")).toHaveTextContent(/you rejected this job, so the full work .* stays locked/i);
+    unmount();
+    const withRecord: PublicJob = { ...passed, evaluation: undefined, customerRecord: { decided: 3, accepted: 2, rejected: 1, chargebacks: 0 } };
+    render(<JobStatus jobId="job_1" token="tok" deps={deps(withRecord)} />);
+    expect(await screen.findByTestId("card-record")).toHaveTextContent("Your card so far: 2 accepted, 1 rejected.");
   });
 });

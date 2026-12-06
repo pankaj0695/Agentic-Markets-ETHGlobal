@@ -58,7 +58,7 @@ describe("JobStatus, governed mode", () => {
     windowOpen();
     render(<JobStatus jobId="job_1" token="tok" deps={deps(disputedJob)} />);
     expect(await screen.findByText(/you disputed this result/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /accept and pay/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /accept, pay/i })).toBeDisabled();
     expect(screen.getByText(/while the dispute is open you cannot accept/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /dispute this result/i })).not.toBeInTheDocument();
   });
@@ -68,13 +68,13 @@ describe("JobStatus, governed mode", () => {
       windowOpen();
       render(<JobStatus jobId="job_1" token="tok" deps={deps(pendingJob)} />);
       expect(await screen.findByRole("button", { name: /dispute this result/i })).toBeEnabled();
-      expect(screen.getByRole("button", { name: /accept and pay/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /accept, pay/i })).toBeEnabled();
     });
 
     it("is hidden once the verdict is final", async () => {
       vi.useFakeTimers({ toFake: ["Date"], now: new Date((FINAL_AT + 5) * 1000) });
       render(<JobStatus jobId="job_1" token="tok" deps={deps(pendingJob)} />);
-      await screen.findByRole("button", { name: /accept and pay/i });
+      await screen.findByRole("button", { name: /accept, pay/i });
       expect(screen.queryByRole("button", { name: /dispute this result/i })).not.toBeInTheDocument();
     });
 
@@ -85,7 +85,7 @@ describe("JobStatus, governed mode", () => {
       expect(screen.queryByRole("button", { name: /dispute this result/i })).not.toBeInTheDocument();
       unmount();
       render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...pendingJob, verdict: undefined })} />);
-      await screen.findByRole("button", { name: /accept and pay/i });
+      await screen.findByRole("button", { name: /accept, pay/i });
       expect(screen.queryByRole("button", { name: /dispute this result/i })).not.toBeInTheDocument();
     });
 
@@ -101,7 +101,7 @@ describe("JobStatus, governed mode", () => {
       await user.click(screen.getByRole("button", { name: /yes, dispute/i }));
       expect(d.dispute).toHaveBeenCalledWith("job_1", "tok");
       expect(await screen.findByText(/you disputed this result/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /accept and pay/i })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /accept, pay/i })).toBeDisabled();
       expect(screen.queryByRole("button", { name: /yes, dispute/i })).not.toBeInTheDocument();
     });
 
@@ -156,9 +156,9 @@ describe("JobStatus, financing-only mode", () => {
 
   it("shows Accept and Reject, the explanation and the automatic acceptance time, and no Dispute or verdict", async () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob)} />);
-    expect(await screen.findByRole("button", { name: /accept and pay/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /accept, pay/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reject and release my card" })).toBeInTheDocument();
-    expect(screen.getByText(/if you reject, your card is not charged and the operator's stake repays its lenders\./i)).toBeInTheDocument();
+    expect(screen.getByText(/if you reject, your card is not charged and the full work stays locked/i)).toBeInTheDocument();
     expect(screen.getByTestId("auto-accept")).toHaveTextContent(/if you do nothing, the job is accepted for you at .* with no rating/i);
     expect(screen.queryByRole("button", { name: /dispute/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/verdict/i)).not.toBeInTheDocument();
@@ -167,14 +167,14 @@ describe("JobStatus, financing-only mode", () => {
 
   it("omits the automatic acceptance line without a deadline", async () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...fixtures.foPendingJob, acceptBy: undefined })} />);
-    await screen.findByRole("button", { name: /accept and pay/i });
+    await screen.findByRole("button", { name: /accept, pay/i });
     expect(screen.queryByTestId("auto-accept")).not.toBeInTheDocument();
   });
 
   it("does not offer Reject for a job with a verdict, or one that is not awaiting the decision", async () => {
     windowOpen();
     const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={deps(pendingJob)} />);
-    await screen.findByRole("button", { name: /accept and pay/i });
+    await screen.findByRole("button", { name: /accept, pay/i });
     expect(screen.queryByRole("button", { name: /reject/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /dispute this result/i })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: /who checked this/i })).toBeInTheDocument();
