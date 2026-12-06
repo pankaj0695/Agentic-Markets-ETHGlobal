@@ -1,5 +1,5 @@
 /**
- * The officer's mandate from the `OFFICER_*` and `TOPUP_*` environment (CREDETH_BUILD.md section 8). When
+ * The officer's mandate from the `OFFICER_*` and `TOPUP_*` environment (docs/CREDETH_BUILD.md section 8). When
  * `TOPUP_ADDRESS` is set, the two top-up limits must equal the deployed `CredEthTopUp` caps, so the policy and
  * the contract can never disagree.
  */

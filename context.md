@@ -183,7 +183,7 @@ The owner's direction: this project is agent financing, not work evaluation. The
 
 - **Funds left in the first stack:** 2.739151 USDC of seller stake (withdrawable after its one-day delay), 5.2 USDC reserve and 8.55 USDC float (recoverable by the council through the time lock with `pnpm card:gov`).
 - **Lender liquidity:** `pnpm card:liquidity` ships one extra credit strategy for a lender with a larger per-buyer cap, without touching existing strategies; this is the workaround for the per-buyer exposure limit in the live credit contracts.
-- **Frontend:** owned by Pankaj from here; `frontend-notes.md` at the repo root describes the screens and the API for him.
+- **Frontend:** owned by Pankaj from here; `docs/FRONTEND_NOTES.md` describes the screens and the API for him.
 
 ## 2j. Live run of the financing-only stack (testnet, 2026-12-06)
 
@@ -264,7 +264,7 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-05: Governed mode built and reviewed; passing and failing jobs run end to end on testnet with real signers; lender per-buyer caps found to block further jobs.
 - 2026-12-05: Frontend for governed jobs built and reviewed: who-checked block, dispute button, public audit page.
 - 2026-12-05: Governed-mode review fixes landed (two rounds); chargebacks, reconciliation, governance CLI and the agent ledger built, review running.
-- 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
+- 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `docs/FRONTEND_NOTES.md`.
 - 2026-12-06: Lender strategy with a larger per-buyer cap shipped; accepted and rejected jobs run end to end on the financing-only stack; card events published to the Hedera audit topic; financing-only review fixes landed (779 service tests).
 - 2026-12-06: Run guide for other laptops (`docs/CARD_RUN.md`), portable helper scripts (`scripts/card-demo/`: attestors, card service, command-line job, status) and usage instructions in `CLAUDE.md`.
 - 2026-12-06: Frontend for financing-only card jobs: customer pages reworded, public record extended, proof of reserves, agent profit and loss, operator jobs page; in-memory `dev:fake` card service for frontend work; on branch `feat/card-frontend`.
@@ -272,3 +272,4 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: CredETH frontend redesign: ember glass look, animated money-flow hero, CredETH landing removed, dashboard and owner pages restyled, copy trimmed; on branch `feat/frontend-redesign`.
 - 2026-12-06: Project renamed to CredETH everywhere (site, packages `@credeth/*`, MCP servers, docs, diagrams). Kept as they were, because they are fixed on chain, in protected code or in live services: contracts in `src/core` and `src/aqua`, the "CashETH SwapVM" EIP-712 domain, the treasury role and operation names, the UAID registry `casheth` and the registered agent names, the ReceivableCredit storage slot, the passkey vault labels and `casheth-paid-apis`. The old `CASHETH_LLM_*` variables are still read.
 - 2026-12-06: CredETH shield logo (black and white originals in `assets/`, web copies in `frontend/public/`) used in the site nav, footer, admin and docs headers, the favicon, the hero diagram core, the README and the architecture diagrams; the old logos removed. Repo tidied: design specs and build plans moved from `docs/superpowers/` to `docs/design/`, the pre-rename `diagrams/architecture-hedera.png` dropped, a stray scratch report untracked.
+- 2026-12-06: `BUILD.md`, `CREDETH_BUILD.md` and `frontend-notes.md` moved into `docs/` (the last as `docs/FRONTEND_NOTES.md`), with every reference updated, so the repo root holds only the standard files.

@@ -1,4 +1,4 @@
-/** The Credit Officer's system prompt and the situation report it gets each cycle (CREDETH_BUILD.md 7.3.1). */
+/** The Credit Officer's system prompt and the situation report it gets each cycle (docs/CREDETH_BUILD.md 7.3.1). */
 import { usdcString, type OfficerMandate } from "@credeth/engine";
 import type { OfficerContextDto, PastDecision, PriceSample, Signal } from "./types.js";
 

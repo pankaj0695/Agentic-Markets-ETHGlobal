@@ -1,5 +1,5 @@
 /**
- * The CredETH MCP tool set (BUILD.md section 5.3 plus plan Addendum A). Every tool checks its scope and role from
+ * The CredETH MCP tool set (docs/BUILD.md section 5.3 plus plan Addendum A). Every tool checks its scope and role from
  * the access token; every mutating tool takes an `idempotencyKey` and replays the first successful result for the
  * same (tool, agent, key). Results and errors are JSON text content; errors set `isError` and carry a `code`.
  */

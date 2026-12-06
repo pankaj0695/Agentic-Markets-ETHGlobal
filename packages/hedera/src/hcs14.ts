@@ -25,7 +25,7 @@ export type AgentProfile = {
 
 /** HCS-14 registry namespace for our agents (lower-cased by the SDK's canonicalisation). */
 export const UAID_REGISTRY = "casheth";
-/** Our agents are MCP clients (BUILD.md §2); they do not speak HCS-10. */
+/** Our agents are MCP clients (docs/BUILD.md §2); they do not speak HCS-10. */
 export const UAID_PROTOCOL = "mcp";
 
 /**

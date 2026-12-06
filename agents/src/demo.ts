@@ -1,5 +1,5 @@
 /**
- * `pnpm demo`: runs every step of BUILD.md section 16 on Hedera testnet through the agents, prints a HashScan link
+ * `pnpm demo`: runs every step of docs/BUILD.md section 16 on Hedera testnet through the agents, prints a HashScan link
  * per step, appends a "Demo run" section to docs/EVIDENCE.md and exits non-zero when a step failed or lacks a
  * Hedera transaction id. `DEMO_SERVERS=external` uses servers that are already running (with the demo key flags set).
  */

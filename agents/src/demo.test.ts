@@ -598,7 +598,7 @@ function fakeContext() {
 }
 
 describe("the eight lifecycle steps against fake agents", () => {
-  it("runs every step in the order of BUILD.md section 16 and every step has proof", async () => {
+  it("runs every step in the order of docs/BUILD.md section 16 and every step has proof", async () => {
     const { ctx, calls } = fakeContext();
     const results = await runSteps(STEPS, ctx);
 

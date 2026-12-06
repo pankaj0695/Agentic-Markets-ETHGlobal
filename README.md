@@ -399,7 +399,7 @@ CredETH is a new project. Its credit market comes from **CredETH**, the codebase
 | [docs/LLM_AGENTS.md](docs/LLM_AGENTS.md) | Running the agents with a local or hosted model. |
 | [docs/BUSINESS.md](docs/BUSINESS.md) | Problem, business model, go-to-market, roadmap. |
 | [docs/NETWORK_IMPACT.md](docs/NETWORK_IMPACT.md) | Impact on the Hedera network. |
-| [BUILD.md](BUILD.md), [docs/design/](docs/design) | The original design spec, later design specs and build plans. |
+| [docs/BUILD.md](docs/BUILD.md), [docs/design/](docs/design) | The original design spec, later design specs and build plans. |
 | [AGENTS.md](AGENTS.md) | The working brief for coding agents, including testnet gotchas. |
 
 ## Roadmap

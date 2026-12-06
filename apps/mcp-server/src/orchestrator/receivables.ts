@@ -23,7 +23,7 @@ import type { Caller, Orchestrator } from "./types.js";
 const DAY = 86_400n;
 /** How long the buyer has to sign (the confirmation's `deadline`). */
 export const CONFIRMATION_TTL_SECONDS = DAY;
-/** BUILD.md 6.3 rule 4: due date 1 to 120 days out. */
+/** docs/BUILD.md 6.3 rule 4: due date 1 to 120 days out. */
 const MIN_TENOR = DAY;
 const MAX_TENOR = 120n * DAY;
 const MIN_BUYER_LEVEL = 3;

@@ -3,7 +3,7 @@ import { TopicCreateTransaction, TopicMessageSubmitTransaction, type Client } fr
 import { executeForReceipt } from "./execute.js";
 import { mirror } from "./mirror.js";
 
-/** BUILD.md §12.1. The engine package defines the same union separately; keep them identical. */
+/** docs/BUILD.md §12.1. The engine package defines the same union separately; keep them identical. */
 export type AuditType =
   | "AgentRegistered"
   | "ReceivableUploaded"

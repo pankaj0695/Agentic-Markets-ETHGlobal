@@ -27,7 +27,7 @@ Powered by Aqua — © Degensoft Ltd 2025
 9. [Next steps](#9-next-steps)
 10. [Attribution and licenses](#10-attribution-and-licenses)
 
-Related documents: [docs/EVIDENCE.md](EVIDENCE.md) (every transaction), [docs/API.md](API.md) (MCP tools and read API), [docs/DEMO_SCRIPT.md](DEMO_SCRIPT.md), [docs/PITCH.md](PITCH.md) (pitch outline), [docs/BUSINESS.md](BUSINESS.md) (business model, GTM, roadmap), [docs/NETWORK_IMPACT.md](NETWORK_IMPACT.md), [docs/FEEDBACK.md](FEEDBACK.md), [BUILD.md](../BUILD.md) (design spec), [LICENSE-THIRD-PARTY.md](../LICENSE-THIRD-PARTY.md).
+Related documents: [docs/EVIDENCE.md](EVIDENCE.md) (every transaction), [docs/API.md](API.md) (MCP tools and read API), [docs/DEMO_SCRIPT.md](DEMO_SCRIPT.md), [docs/PITCH.md](PITCH.md) (pitch outline), [docs/BUSINESS.md](BUSINESS.md) (business model, GTM, roadmap), [docs/NETWORK_IMPACT.md](NETWORK_IMPACT.md), [docs/FEEDBACK.md](FEEDBACK.md), [BUILD.md](BUILD.md) (design spec), [LICENSE-THIRD-PARTY.md](../LICENSE-THIRD-PARTY.md).
 
 ## 1. The eight-step flow
 

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Solidity 0.8.30 (via_ir, evm prague) + Foundry; swap-vm `f9f4acfed0ffa321c2108efe05ecf7a5e0bd8abc`, aqua `86abe30fa39f757a98fd0f917524035626ebf6f8`, solidity-utils `v7.0.3`, openzeppelin-contracts `v5.6.1`, forge-std `v1.11.0`. Node 22, pnpm, TypeScript, tsx, vitest, viem 2.x, `@hiero-ledger/sdk` 2.90.1, `@x402/core` + `@x402/hedera` + `@x402/express` + `@x402/fetch` 2.30.0, `@1inch/aqua-sdk` 0.4.0, `@modelcontextprotocol/sdk` 1.32.2, express 5, jose 6, `@hashgraph/hedera-agent-kit` 4.2.0, `@hashgraphonline/standards-sdk` 0.1.192 (HCS-14), `@anthropic-ai/sdk` (explain_decision only).
 
-**Spec:** `BUILD.md` (repo root). This plan implements it with the decisions recorded under "Decisions made in this plan".
+**Spec:** `docs/BUILD.md`. This plan implements it with the decisions recorded under "Decisions made in this plan".
 
 ## Global Constraints
 
