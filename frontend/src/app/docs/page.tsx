@@ -23,7 +23,7 @@ import {
 
 export const metadata: Metadata = {
   title: "Docs · CredETH",
-  description: "Build spec for CredETH: connecting agents to the MCP server, its 21 tools, the read API, contracts and error codes.",
+  description: "Build spec for CredETH: connecting agents to the MCP server, its tools, the read API, contracts and error codes.",
 };
 
 export default function DocsPage() {
@@ -37,11 +37,12 @@ export default function DocsPage() {
             Autonomous working capital on <em>Hedera</em>
           </h1>
           <p className={styles.lead}>
-            A seller agent turns a buyer-agent-signed receivable into USDC working capital that its worker agents can
-            spend through x402. When the buyer agent pays, lenders are repaid first, automatically.
+            A customer hires an agent and Stripe holds the price on their card. CredETH turns that hold into a receivable
+            that lenders fund in USDC, the agent&apos;s workers spend it through x402, and when the customer accepts the
+            work the card payment repays the lenders first, automatically.
           </p>
           <div className={styles.flow}>
-            <span className={styles.chip}><small>AGENTS</small>seller · buyer · worker · lender</span>
+            <span className={styles.chip}><small>PARTIES</small>customer · operator · worker · lender</span>
             <span className={styles.arrow}>→</span>
             <span className={styles.chip}><small>ACCESS</small>MCP server + auth</span>
             <span className={styles.arrow}>→</span>
@@ -52,7 +53,8 @@ export default function DocsPage() {
           <div className={styles.callout}>
             <b>ROOT OF TRUST</b>
             <span>
-              Nothing is financeable without a buyer-signed EIP-712 confirmation. Credit decisions are deterministic.
+              Nothing is financeable without a card hold confirmed on chain by the attestors and an EIP-712 confirmation
+              signed by the card guarantor. Credit decisions are deterministic.
               AI explains a decision but never approves one.
             </span>
           </div>

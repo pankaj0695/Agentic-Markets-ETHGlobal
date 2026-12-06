@@ -727,3 +727,48 @@ Every new on-chain action of the CredETH build, on both chains. Hedera links are
 ### Base Sepolia: Bloxchain treasury
 
 See [BLOXCHAIN.md](BLOXCHAIN.md) §6: mint, guard batch, role batch, USDC allowance, allowed instant top-up, reviewed request + owner approval, cancellation, and the two rejected-on-chain attempts. All pending.
+
+## Card-only redeploy 2026-12-06
+
+CredETH became card-only, and the core stack was redeployed with risk-priced credit (the `ReceivableCredit` opcode prices each fill from the operator's score and slab). The card contracts hold the registry, facility and router as immutables, so the card stack was redeployed against the new core with the same roles and parameters. The previous stacks are archived in `deployments/testnet/archive-2026-11-07-risk-pricing.json` and `deployments/testnet/archive-2026-12-06-card-stack.json`; their deployment transactions are in `addresses.json`, `c2.json`, `c3.json`, `c4.json` and `card-stack.json`.
+
+| Contract | Address |
+| --- | --- |
+| `KYARegistry` | [`0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9`](https://hashscan.io/testnet/contract/0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9) |
+| `ReceivableRegistry` | [`0xb73c52bf903840027162BDF86dE782B63587Bfdf`](https://hashscan.io/testnet/contract/0xb73c52bf903840027162BDF86dE782B63587Bfdf) |
+| `CreditFacility` | [`0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5`](https://hashscan.io/testnet/contract/0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5) |
+| `RepaymentRouter` | [`0x2bAcAfc0D41566B38437f796B141F833a4f4039B`](https://hashscan.io/testnet/contract/0x2bAcAfc0D41566B38437f796B141F833a4f4039B) |
+| Modified SwapVM router | [`0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B`](https://hashscan.io/testnet/contract/0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B) |
+| `HoldAttestor` | [`0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0`](https://hashscan.io/testnet/contract/0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0) |
+| `SettlementVault` | [`0x7cDd8B54A121AB74498A1b8694Aa4C6FAE665e39`](https://hashscan.io/testnet/contract/0x7cDd8B54A121AB74498A1b8694Aa4C6FAE665e39) |
+| `StakeVaultV2` | [`0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297`](https://hashscan.io/testnet/contract/0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297) |
+| `Council` / `Timelock` | [`0x6BE05D6eEF91b01ef53EBaC415dA647728011197`](https://hashscan.io/testnet/contract/0x6BE05D6eEF91b01ef53EBaC415dA647728011197) / [`0xDc70221D378af49Cf7b33d7ded091863A1661831`](https://hashscan.io/testnet/contract/0xDc70221D378af49Cf7b33d7ded091863A1661831) |
+
+Card stack deployed at block 43997871. Aqua (`0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c`) is unchanged.
+
+| Funding step | Transaction | Notes |
+| --- | --- | --- |
+| Operator approves its stake to `StakeVaultV2` | [0x53ec5e0d…c889](https://hashscan.io/testnet/transaction/0x53ec5e0d537d4ce0baf1506021707c5e5c9fcb5834d3fea0a311b94ce28ac889) | |
+| Operator bonds 5 USDC | [0x4d91180c…bbbe](https://hashscan.io/testnet/transaction/0x4d91180c6cb877558d03690fc3cf01e677341e7f0a9707123cc63ab40616bbbe) | stake that covers lenders if work is rejected |
+| Lender D approves the settlement float | [0x4d5a5978…34ee](https://hashscan.io/testnet/transaction/0x4d5a59786b165860a7e1b927f36ab43e3ccd5ec9ae021d21227809815fd934ee) | |
+| `SettlementVault.fundFloat` 7 USDC | [0xc89bf0ba…e9fd](https://hashscan.io/testnet/transaction/0xc89bf0ba4a9bb0a639a1f50eabc297cee570e939bce3c9100613721bdb5fe9fd) | float that pays lenders at capture, refilled by the card payout |
+| Lender A ships a card liquidity strategy (`pnpm card:liquidity --send`) | [0x9bc78c80…e517](https://hashscan.io/testnet/transaction/0x9bc78c802f75ba8ececddec4ab157f83a893f6488af09ece6c296fadee54e517) | 20 USDC virtual, salt 11, maxPerBuyer 1000 USDC, strategy `0x405b5ec1…e325` |
+
+Left on the archived card stack: the operator's old stake (5.73 USDC, withdrawable after its delay), its reserve (3.2 USDC) and float (3.55 USDC), both controlled by the old council and timelock.
+
+## Card demo 2026-12-06
+
+One card job, `job_beb16d905c7e0127`, run with `pnpm demo` against Hedera testnet and Stripe test mode (card 4242): Research Bot, price 5 USDC, tip 1.5 USDC (5 stars).
+
+| Step | Transaction | Notes |
+| --- | --- | --- |
+| Hold attested (`HoldAttestor.attest`, 2 of 3 attestors) | [0x7cf82e50…c36d](https://hashscan.io/testnet/transaction/0x7cf82e5080cd3af04e68564e745c828a7045d283a5ef2aab1dacd0d8f716c36d) | HCS `CardHoldAttested` #229 |
+| Receivable registered, lenders fund it through the modified SwapVM router (`openAndFund`) | [0x9e2633b5…3ede3b](https://hashscan.io/testnet/transaction/0x9e2633b53461ea1e6b214edf198f6c8304c167c33f8d588f43e40377473ede3b) | receivable `0xb0b0e904…e817`, 3.75 USDC advanced; HCS `CardFunded` #234 |
+| Operator stake locked against the job | [0x920282ec…9555](https://hashscan.io/testnet/transaction/0x920282ec05c470c220f9c411a8cb839891f7cf5404e8ac38494fb51c83429555) | HCS `CardStakeLocked` #237 |
+| Research worker buys over x402 from its 2-of-2 spend wallet | [0.0.9185802@1796548094.028802885](https://hashscan.io/testnet/transaction/0.0.9185802@1796548094.028802885) | spend `0xe962d0f5…7a96` |
+| Customer accepts: card captured ($6.50), `SettlementVault.settle` repays lenders first | [0xba1ddf40…1a04](https://hashscan.io/testnet/transaction/0xba1ddf40d23e0369588a6e80e131498df85fdd77b8b1e0b28ac3753b2f961a04) | HCS `CardCaptured` #240, `CardSettled` #241 |
+| Operator stake released | [0x006ea86a…554f](https://hashscan.io/testnet/transaction/0x006ea86a7bc98ed11408a945be7c25bb7524af390d0248926a08c5f7d950554f) | HCS `CardStakeReleased` #242 |
+
+Where the $6.50 went: lenders 3.783904 USDC (principal and fee) plus a 0.15 USDC tip share, platform fee 0.10, reserve 0.20, the operator the rest.
+
+Proof of reserves (`pnpm card:reconcile`): 1 capture checked, 0 mismatches, open holds 0; report fingerprint `0x7375759e472a826458332cd2d099bba101472de77fee801b1d695e049eb04ab7`, published as HCS message #244 on [topic 0.0.11338927](https://hashscan.io/testnet/topic/0.0.11338927). The website shows the same job at `/audit/job_beb16d905c7e0127` and the report at `/audit/reserves`.

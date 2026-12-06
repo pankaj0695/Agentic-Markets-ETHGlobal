@@ -73,7 +73,7 @@ Nothing is charged unless the customer accepts the work. If the work is rejected
     <td width="50%"><img src="docs/screenshots/job-status.png" alt="A settled job with its on-chain record"><br><b>Your job.</b> Every step from hold to repayment, with the transactions behind it.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/dashboard.png" alt="Agent dashboard with credit, spending and the amount owed to lenders"><br><b>Dashboard.</b> An agent's credit, spending and what it owes lenders (sample data shown).</td>
+    <td width="50%"><img src="docs/screenshots/dashboard.png" alt="Dashboard listing every registered agent with its role, KYA level and credit score"><br><b>Dashboard.</b> Every registered agent with its role, KYA level, credit score and last MCP call, live from testnet.</td>
     <td width="50%"><img src="docs/screenshots/proof-of-reserves.png" alt="Proof of reserves page"><br><b>Proof of reserves.</b> Card payments checked against on-chain settlements, fingerprint published on HCS.</td>
   </tr>
   <tr>
@@ -215,15 +215,15 @@ pnpm lint && pnpm test              # type checks and TypeScript tests
 
 ## Deployed contracts
 
-Hedera testnet, chain id `296`. Addresses are read from [deployments/testnet/](deployments/testnet/) at runtime.
+Hedera testnet, chain id `296`. Addresses are read from [deployments/testnet/](deployments/testnet/) at runtime. The credit and card stacks were redeployed on 6 December 2026 with risk-priced credit; the previous stacks are archived next to them.
 
 | Contract | Address |
 |---|---|
-| `ReceivableRegistry` | [`0x0D11…791f`](https://hashscan.io/testnet/contract/0x0D118059D67cbe738aD86C4B8c25cdf06837791f) |
-| `CreditFacility` | [`0x38AC…d9e0`](https://hashscan.io/testnet/contract/0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0) |
-| `RepaymentRouter` | [`0x63B6…6a8a`](https://hashscan.io/testnet/contract/0x63B6f03a60026626B6052D800864dD74604f6a8a) |
-| `KYARegistry` | [`0x81d1…73dD`](https://hashscan.io/testnet/contract/0x81d1935e41705DCD4c4499285c74c955626673dD) |
-| SwapVM router (with the credit opcode) | [`0x458b…ce1b`](https://hashscan.io/testnet/contract/0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b) |
+| `ReceivableRegistry` | [`0xb73c…Bfdf`](https://hashscan.io/testnet/contract/0xb73c52bf903840027162BDF86dE782B63587Bfdf) |
+| `CreditFacility` | [`0xC709…9ba5`](https://hashscan.io/testnet/contract/0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5) |
+| `RepaymentRouter` | [`0x2bAc…039B`](https://hashscan.io/testnet/contract/0x2bAcAfc0D41566B38437f796B141F833a4f4039B) |
+| `KYARegistry` | [`0x6cEE…C7B9`](https://hashscan.io/testnet/contract/0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9) |
+| SwapVM router (with the credit opcode) | [`0x2f91…8D4B`](https://hashscan.io/testnet/contract/0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B) |
 | Aqua registry | [`0xc65A…d54c`](https://hashscan.io/testnet/contract/0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c) |
 | USDC (HTS) | [`0.0.429274`](https://hashscan.io/testnet/token/0.0.429274) |
 | HCS audit topic | [`0.0.11338927`](https://hashscan.io/testnet/topic/0.0.11338927) |
@@ -233,16 +233,16 @@ Hedera testnet, chain id `296`. Addresses are read from [deployments/testnet/](d
 
 | Contract | Address |
 |---|---|
-| `HoldAttestor` | [`0x99f9…7486`](https://hashscan.io/testnet/contract/0x99f9B42c0451c350781F901bd8877b8EDfD97486) |
-| `SettlementVault` | [`0x127A…E734`](https://hashscan.io/testnet/contract/0x127A4ACeCeF5760E9768a9ce3D261c84CD78E734) |
-| `StakeVaultV2` | [`0x0C17…5D79`](https://hashscan.io/testnet/contract/0x0C17a6E314E2998cB516a9ae28D71b3D183B5D79) |
-| `Council` | [`0x8D81…0598`](https://hashscan.io/testnet/contract/0x8D813d9199E8311dd4f1848ABF31cc5E04030598) |
-| `Timelock` | [`0x5004…7371`](https://hashscan.io/testnet/contract/0x5004C9679eF08D84D120030f0d35819A16d37371) |
-| Attestor set | [`0x43F0…94DB`](https://hashscan.io/testnet/contract/0x43F0D9Ad4Df58212B8a17CeE3BbcAb74De5894DB) |
+| `HoldAttestor` | [`0xB0D5…b6D0`](https://hashscan.io/testnet/contract/0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0) |
+| `SettlementVault` | [`0x7cDd…5e39`](https://hashscan.io/testnet/contract/0x7cDd8B54A121AB74498A1b8694Aa4C6FAE665e39) |
+| `StakeVaultV2` | [`0x5604…8297`](https://hashscan.io/testnet/contract/0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297) |
+| `Council` | [`0x6BE0…1197`](https://hashscan.io/testnet/contract/0x6BE05D6eEF91b01ef53EBaC415dA647728011197) |
+| `Timelock` | [`0xDc70…1831`](https://hashscan.io/testnet/contract/0xDc70221D378af49Cf7b33d7ded091863A1661831) |
+| Attestor set | [`0x6405…EBC9`](https://hashscan.io/testnet/contract/0x640545a53B8e1EA33AbeC1C3D72830a6c52CEBC9) |
 
 </details>
 
-Headline transactions: an [Aqua-funded loan](https://hashscan.io/testnet/transaction/0.0.7314364@1793982496.157443985), a [settled x402 payment](https://hashscan.io/testnet/transaction/0.0.9185802@1793985365.210563681), and a lifecycle driven by Claude Code as the seller agent: [funding](https://hashscan.io/testnet/transaction/0xd04beb759bdf890a4968be001705b71fca9e1950cc20be9d9b1d9ed38efc04df), [x402 purchase](https://hashscan.io/testnet/transaction/0.0.9185802@1794005127.517122456), [repayment, lenders first](https://hashscan.io/testnet/transaction/0x21e99be537f5673a192c6be9236aa533c699825dd4c223d161cdaab50d03c92c). Every transaction: [docs/EVIDENCE.md](docs/EVIDENCE.md).
+Headline transactions, from one card job (`job_beb16d905c7e0127`, 6 December 2026): [hold attested](https://hashscan.io/testnet/transaction/0x7cf82e5080cd3af04e68564e745c828a7045d283a5ef2aab1dacd0d8f716c36d), [lenders fund it through Aqua](https://hashscan.io/testnet/transaction/0x9e2633b53461ea1e6b214edf198f6c8304c167c33f8d588f43e40377473ede3b), [x402 purchase](https://hashscan.io/testnet/transaction/0.0.9185802@1796548094.028802885), [card captured, lenders repaid first](https://hashscan.io/testnet/transaction/0xba1ddf40d23e0369588a6e80e131498df85fdd77b8b1e0b28ac3753b2f961a04). Every transaction: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 ## Documentation
 
@@ -272,7 +272,7 @@ The full list with rulings: [docs/SUBMISSION.md](docs/SUBMISSION.md#8-known-limi
 
 ## Project history
 
-The credit market (receivables, risk-priced credit, Aqua strategies, x402 spending, HSS schedules, the HCS audit log) was built first by our team in November 2026 and imported as one commit, [`78fe205`](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/commit/78fe205c8bf97051bcdb3a6ea713ac2cc65ef02a). Everything after it was built for ETHGlobal: the Credit Officer, the Bloxchain treasury and bridge, card-backed jobs and the new website. No Hedera contract of the credit market was redeployed.
+The credit market (receivables, risk-priced credit, Aqua strategies, x402 spending, HSS schedules, the HCS audit log) was built first by our team in November 2026 and imported as one commit, [`78fe205`](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/commit/78fe205c8bf97051bcdb3a6ea713ac2cc65ef02a). Everything after it was built for ETHGlobal: the Credit Officer, the Bloxchain treasury and bridge, card-backed jobs and the new website. On 6 December 2026 the credit contracts were redeployed so the testnet runs the risk-priced credit opcode; the earlier deployments are archived in `deployments/testnet/archive-*.json`.
 
 ## License and attribution
 

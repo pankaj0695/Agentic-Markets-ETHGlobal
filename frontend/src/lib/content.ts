@@ -83,7 +83,7 @@ export const X402_STEPS = [
 
 export type McpTool = { name: string; roles: Role[]; scope: string; mutating: boolean; effect: string };
 
-/** All 21 tools, in `apps/mcp-server/src/tools.ts` order, with its roles and scopes (docs/API.md §3). */
+/** The documented tools, in `apps/mcp-server/src/tools.ts` order, with its roles and scopes (docs/API.md §3). */
 export const MCP_TOOLS: McpTool[] = [
   { name: "register_agent", roles: ["owner"], scope: "agent:admin", mutating: true, effect: "KYARegistry.register by the KYA issuer · HCS-14 profile as AgentRegistered" },
   { name: "upload_receivable", roles: ["seller"], scope: "receivable:write", mutating: true, effect: "Pending record + EIP-712 confirmation request · ReceivableUploaded" },
