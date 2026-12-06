@@ -159,7 +159,7 @@ The demo accounts (`.env.accounts`) are not in the repo. Ask the project owner f
 | Concern | Path |
 |---|---|
 | x402 merchant (our endpoint) | [apps/merchant/src/server.ts](../apps/merchant/src/server.ts) |
-| External x402 merchant (Cloud Run) | [casheth-paid-apis/](../casheth-paid-apis) |
+| External x402 merchant (Cloud Run) | `casheth-paid-apis`, a teammate's service (not in this repo; not answering as of 2026-12-06) |
 | x402 client, discovery, co-signed signer | [packages/hedera/src/x402/](../packages/hedera/src/x402) |
 | Spend policy and co-signer policy | [packages/engine/src/](../packages/engine/src) |
 | Spend wallets (2-of-2) | [packages/hedera/src/spendWallet.ts](../packages/hedera/src/spendWallet.ts) |

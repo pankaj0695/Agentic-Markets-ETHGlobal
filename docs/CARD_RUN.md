@@ -160,5 +160,5 @@ cd contracts && forge test         # contracts
 ## 10. Rules for the shared testnet
 
 - Do not redeploy contracts, ship strategies or move USDC or HBAR between demo accounts without asking Harsh.
-- Do not edit `deployments/testnet/addresses.json`, `contracts/src/core`, `contracts/src/aqua` or `casheth-paid-apis/`.
+- Do not edit `deployments/testnet/addresses.json`, `contracts/src/core`, or `contracts/src/aqua`.
 - Stripe test keys only. `job.sh` refuses a live key.

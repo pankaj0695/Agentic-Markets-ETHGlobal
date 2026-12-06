@@ -91,8 +91,6 @@ cd frontend && npm ci && npm run dev # http://localhost:3000
 | `deployments/testnet/` | Live addresses and run records |
 | `docs/` | API contract, evidence, demo guides, business docs |
 
-`casheth-paid-apis/` is a teammate's standalone merchant with its own `package-lock.json`. Please do not edit it.
-
 ## Making a change
 
 1. **Fork** the repo and create a branch from `main`:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { guardedFetch, parsePriceFeed, priceFeedPort, quotePrice, requiredAmount } from "./data.js";
 
-/** Recorded from casheth-paid-apis `GET /price-feed?symbols=HBAR,ETH,BTC` (src/services.js `priceFeed`). */
+/** Recorded from the live casheth-paid-apis `GET /price-feed?symbols=HBAR,ETH,BTC`. */
 const RECORDED = {
   service: "price-feed",
   source: "credeth-demo-oracle",

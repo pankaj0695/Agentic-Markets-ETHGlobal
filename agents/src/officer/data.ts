@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { DataPort } from "./execute.js";
 import type { PriceSample } from "./types.js";
 
-/** casheth-paid-apis (README "Use the live API"). */
+/** The live casheth-paid-apis merchant (a teammate's service on Cloud Run, not in this repo). */
 export const DEFAULT_PRICE_FEED_URL = "https://casheth-paid-apis-177290233934.asia-southeast1.run.app/price-feed?symbols=HBAR,ETH,BTC";
 
 const FEED = z.object({

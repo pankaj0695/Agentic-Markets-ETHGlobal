@@ -516,8 +516,8 @@ Use `createClientHederaSigner` and `createX402Fetch` / `payX402` from `@credeth/
 `packages/hedera/src/x402/discover.ts`) and refuse above `maxPriceUnits`. Record `DataPurchased` with the Hedera
 transaction id and HashScan link. Count it in `dataSpentToday`.
 
-Do not edit `casheth-paid-apis/` (AGENTS.md rule); it is an external merchant. Confirm its live URL and the exact
-`/price-feed` response shape in `casheth-paid-apis/README.md` before coding the parser.
+`casheth-paid-apis` is an external merchant (a teammate's service on Cloud Run, not in this repo). The parser follows
+its live `/price-feed` response, recorded in `agents/src/officer/data.test.ts`.
 
 **Tests:** parser on a recorded response; refusal above the cap (fake fetch).
 
@@ -757,7 +757,7 @@ OFFICER_MAX_SELLER_SHARE_BPS=4000
 OFFICER_MIN_IDLE_BPS=2000
 OFFICER_MAX_ACTIONS_PER_HOUR=6
 OFFICER_DATA_BUDGET_DAILY_USDC=0.50
-OFFICER_DATA_URL=                       # live casheth-paid-apis /price-feed URL (see casheth-paid-apis/README.md)
+OFFICER_DATA_URL=                       # live casheth-paid-apis /price-feed URL (default in agents/src/officer/data.ts)
 OFFICER_STRESS_BPS=500
 OFFICER_INTERVAL_SEC=60
 CREDETH_LLM_PROVIDER=                   # ollama | anthropic (existing variable)
@@ -864,7 +864,7 @@ These were not confirmed while writing this spec. Check each before relying on i
    pre-registered).
 4. Whether a reverting target call inside a Bloxchain execution reverts the whole transaction or records a failed
    status (matters for how the rejected action looks in the video).
-5. The live `casheth-paid-apis` URL, `/price-feed` price and response shape.
+5. The live `casheth-paid-apis` URL, `/price-feed` price and response shape (an external service, not in this repo).
 6. Whether ETHGlobal lets one project win two Hedera prizes (only relevant if you also try Most Profitable Agent).
 7. `CreditFacility.position(id, maker)` field names in `ICreditFacility.sol` before writing `placeHold`.
 

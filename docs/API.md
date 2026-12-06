@@ -413,7 +413,7 @@ Contract addresses are read from `deployments/testnet/addresses.json` on every c
 
 ## 6. External x402 merchants
 
-The worker buys from any x402 merchant through the same reserve → `pay_x402` → commit flow and the same guardrails. The teammate's `casheth-paid-apis/` (a standalone service, not a workspace package) is one: live at `https://casheth-paid-apis-177290233934.asia-southeast1.run.app`, payee `0.0.11333304`, `GET /price-feed` 0.50 USDC, `GET /web-scrape` 1.00, `POST /llm-summary` 2.00 (the worker only buys GET services), and `/premium-data`, which pays a different, rogue payee and is listed only when its `ROGUE_PAY_TO` is set.
+The worker buys from any x402 merchant through the same reserve → `pay_x402` → commit flow and the same guardrails. The teammate's `casheth-paid-apis` (a separate service on Cloud Run, not in this repo) is one: live at `https://casheth-paid-apis-177290233934.asia-southeast1.run.app`, payee `0.0.11333304`, `GET /price-feed` 0.50 USDC, `GET /web-scrape` 1.00, `POST /llm-summary` 2.00 (the worker only buys GET services), and `/premium-data`, which pays a different, rogue payee and is listed only when its `ROGUE_PAY_TO` is set.
 
 **Discovery.** `discoverServices` (`@credeth/hedera`) reads both catalogue shapes into one `Service` (`name`, `path`, `method`, `price`, `priceUnits`, `payTo`, full `url`): ours at `<merchant>/catalog`, and an external merchant's root `GET /` (`services[].path`, `"$0.50"` prices, top-level `network` and `asset`). Pass the root URL of an external merchant as a catalogue URL.
 

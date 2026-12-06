@@ -24,7 +24,7 @@ code)
   # Source only: no secrets, local state, node_modules, frontend, contracts or media.
   COPYFILE_DISABLE=1 tar --no-mac-metadata -C "$ROOT" -czf "$TMP/src.tgz" \
     --exclude='./.git' --exclude='node_modules' --exclude='./frontend' --exclude='./contracts' \
-    --exclude='./casheth-paid-apis' --exclude='./demo-video' --exclude='./docs' --exclude='./diagrams' \
+    --exclude='./demo-video' --exclude='./docs' --exclude='./diagrams' \
     --exclude='./assets' --exclude='./.env' --exclude='./.env.accounts' --exclude='./.env.card-signers' \
     --exclude='./.env.card-signers.d' --exclude='./.claude' --exclude='./.superpowers' --exclude='dist' \
     --exclude='./apps/*/data' --exclude='./agents/data' --exclude='.DS_Store' --exclude='*.tsbuildinfo' .

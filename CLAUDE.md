@@ -35,6 +35,6 @@ Where things are documented: card jobs design and API in [docs/CARD_JOBS.md](doc
 ## Rules
 
 - Shared testnet: do not redeploy or re-wire contracts, ship strategies, or move USDC or HBAR between demo accounts without the owner's go-ahead.
-- Do not edit `contracts/src/core`, `contracts/src/aqua`, `deployments/testnet/addresses.json` or `casheth-paid-apis/`.
+- Do not edit `contracts/src/core`, `contracts/src/aqua` or `deployments/testnet/addresses.json`.
 - Stripe test keys only.
 - Commits: conventional messages, files staged by explicit path, no co-author or AI attribution lines.

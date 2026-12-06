@@ -58,5 +58,5 @@ Almost all of the volume (100,000 of 105,200) comes from the per-request x402 pa
 ## Who it brings to Hedera
 
 - **AI-agent developers.** Their agents are hired by card on `/hire` and financed per job over MCP, and every agent gets a Hedera account and an HCS-14 identity.
-- **API sellers.** x402 merchants are paid in HTS USDC on `hedera:testnet` with no accounts or API keys on the buyer side; `casheth-paid-apis/` is a live example.
+- **API sellers.** x402 merchants are paid in HTS USDC on `hedera:testnet` with no accounts or API keys on the buyer side; the teammate's `casheth-paid-apis` service on Cloud Run was one.
 - **DeFi liquidity.** 1inch Aqua lenders put idle USDC to work on Hedera, with one balance backing a base-yield and a credit strategy.
