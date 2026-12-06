@@ -4,7 +4,7 @@ Read this before touching the repo. It is written for AI coding agents (Claude C
 
 ## 1. What CredETH is
 
-CredETH is agent working capital on **Hedera testnet** (chain id 296), built for ETHGlobal Mumbai (Nov 2026). Prize targets: Hedera "AI Agents That Pay (x402)" (`docs/HEDERA.md`) and 1inch "Build an Aqua App" (`docs/1INCH.md`).
+CredETH is agent working capital on **Hedera testnet** (chain id 296). The base (credit market, x402 spending, Aqua strategies) was built for ETHGlobal Mumbai (Nov 2026), where it targeted Hedera "AI Agents That Pay (x402)" and 1inch "Build an Aqua App" (`docs/1INCH.md`). The current submission is ETHGlobal Agentic Markets (Dec 2026), with two prize targets: **Hedera "Smartest DeFi Agent"** (the Credit Officer: `docs/CREDIT_OFFICER.md`, `docs/HEDERA.md`) and **Bloxchain "Best Governed Agentic App"** (the governed treasury: `docs/BLOXCHAIN.md`, `FEEDBACK.md`).
 
 CredETH is **card-only**: the only receivable is a customer's card hold (invoice financing, invoice documents and the invoice demo were removed on 2026-12-06; design in `docs/design/2026-12-06-card-only-design.md`). The flow:
 

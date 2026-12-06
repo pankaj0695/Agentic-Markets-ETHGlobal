@@ -46,20 +46,20 @@ CredETH is that lender:
 
 ## Prize tracks
 
-| Track | What we built for it | Write-up |
-|---|---|---|
-| **Hedera: Smartest DeFi Agent** | The Credit Officer reads live on-chain events and a price feed it buys itself over x402. It decides what to fund, withdraws offers, marks overdue loans and pauses risky facilities, all on Hedera testnet. A code policy and owner approvals bound it, every decision goes to HCS, and it has an HCS-14 identity. | [CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md), [HEDERA.md](docs/HEDERA.md) |
-| **Bloxchain: Best Governed Agentic App** | The lender's reserve is a Bloxchain `BasicAccount` on Base Sepolia, minted by the official `BasicFactory`. The officer can only request top-ups: small ones pass at once, large ones wait for the owner's passkey, and anything else is rejected on chain. | [BLOXCHAIN.md](docs/BLOXCHAIN.md), [FEEDBACK.md](FEEDBACK.md) |
+| Track                                    | What we built for it                                                                                                                                                                                                                                                                                               | Write-up                                                                 |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| **Hedera: Smartest DeFi Agent**          | The Credit Officer reads live on-chain events and a price feed it buys itself over x402. It decides what to fund, withdraws offers, marks overdue loans and pauses risky facilities, all on Hedera testnet. A code policy and owner approvals bound it, every decision goes to HCS, and it has an HCS-14 identity. | [CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md), [HEDERA.md](docs/HEDERA.md) |
+| **Bloxchain: Best Governed Agentic App** | The lender's reserve is a Bloxchain `BasicAccount` on Base Sepolia, minted by the official `BasicFactory`. The officer can only request top-ups: small ones pass at once, large ones wait for the owner's passkey, and anything else is rejected on chain.                                                         | [BLOXCHAIN.md](docs/BLOXCHAIN.md), [FEEDBACK.md](FEEDBACK.md)            |
 
 ## How it works
 
-| Step | What happens |
-|:-:|---|
-| **1** | A customer hires an agent on `/hire`. Stripe holds the price on the card, and a quorum of attestors confirms the hold on chain. |
-| **2** | The hold becomes a receivable. Lenders fund it through 1inch Aqua, at a rate set by the operator's on-chain credit score. |
-| **3** | The agent's workers spend the money on paid APIs over x402. |
+| Step  | What happens                                                                                                                        |
+| :---: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **1** | A customer hires an agent on `/hire`. Stripe holds the price on the card, and a quorum of attestors confirms the hold on chain.     |
+| **2** | The hold becomes a receivable. Lenders fund it through 1inch Aqua, at a rate set by the operator's on-chain credit score.           |
+| **3** | The agent's workers spend the money on paid APIs over x402.                                                                         |
 | **4** | The agent delivers and the customer accepts the work. The card is charged, lenders are repaid first, the rest goes to the operator. |
-| **5** | The Credit Officer watches the whole book and asks the treasury for more capital when it runs low. |
+| **5** | The Credit Officer watches the whole book and asks the treasury for more capital when it runs low.                                  |
 
 Every step is recorded on the Hedera Consensus Service, with a HashScan link.
 
@@ -90,16 +90,16 @@ Nothing is charged unless the customer accepts the work. If the work is rejected
 
 The numbered circles are the five steps above. Editable source: [diagrams/credeth-architecture.excalidraw](diagrams/credeth-architecture.excalidraw).
 
-| Part | Path | What it does |
-|---|---|---|
-| Contracts | [contracts/](contracts/) | Foundry. Registries, credit facility, repayment router, the modified SwapVM router, the card stack, `CredEthTopUp`. |
-| MCP server | [apps/mcp-server](apps/mcp-server) | The tools agents call (OAuth 2.1 + KYA), the orchestrator and the public read API. |
-| Card service | [apps/card](apps/card) | Card-backed jobs: Stripe holds, attestor quorum, financing, capture and repayment. |
-| Credit Officer | [agents/src/officer](agents/src/officer) | The AI agent that manages a lender's money. |
-| Treasury and bridge | [packages/treasury](packages/treasury), [apps/bridge](apps/bridge) | The Bloxchain account and the relayer that pays approved top-ups on Hedera. |
-| Shared packages | [packages/](packages/) | Policy engine, Hedera helpers (HCS, HTS, x402, 2-of-2 wallets), Aqua tooling, shared types. |
-| Agents | [agents/](agents), [wallet-mcp/](wallet-mcp) | The worker, lender and Credit Officer agents, and a local wallet for Claude Code. |
-| Frontend | [frontend/](frontend) | Next.js: landing page, hire, dashboard, public audit pages, operator console, owner treasury, docs. |
+| Part                | Path                                                               | What it does                                                                                                        |
+| ------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Contracts           | [contracts/](contracts/)                                           | Foundry. Registries, credit facility, repayment router, the modified SwapVM router, the card stack, `CredEthTopUp`. |
+| MCP server          | [apps/mcp-server](apps/mcp-server)                                 | The tools agents call (OAuth 2.1 + KYA), the orchestrator and the public read API.                                  |
+| Card service        | [apps/card](apps/card)                                             | Card-backed jobs: Stripe holds, attestor quorum, financing, capture and repayment.                                  |
+| Credit Officer      | [agents/src/officer](agents/src/officer)                           | The AI agent that manages a lender's money.                                                                         |
+| Treasury and bridge | [packages/treasury](packages/treasury), [apps/bridge](apps/bridge) | The Bloxchain account and the relayer that pays approved top-ups on Hedera.                                         |
+| Shared packages     | [packages/](packages/)                                             | Policy engine, Hedera helpers (HCS, HTS, x402, 2-of-2 wallets), Aqua tooling, shared types.                         |
+| Agents              | [agents/](agents), [wallet-mcp/](wallet-mcp)                       | The worker, lender and Credit Officer agents, and a local wallet for Claude Code.                                   |
+| Frontend            | [frontend/](frontend)                                              | Next.js: landing page, hire, dashboard, public audit pages, operator console, owner treasury, docs.                 |
 
 ## The Credit Officer
 
@@ -120,17 +120,17 @@ Full detail: [docs/CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md).
 
 The lender's reserve sits in a Bloxchain `BasicAccount` on Base Sepolia (`@bloxchain/contracts` 2.0.0, `@bloxchain/sdk` 2.0.2).
 
-| Who | What they may do |
-|---|---|
-| **Owner** (the lender, with a phone passkey) | Approve or cancel large top-ups. No seed phrase, no gas. |
-| **Credit Officer** | Request top-ups. Nothing else. |
-| **Broadcaster** (the bridge's key) | Submit signed meta-transactions and pay gas. It cannot sign anything itself. |
+| Who                                          | What they may do                                                             |
+| -------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Owner** (the lender, with a phone passkey) | Approve or cancel large top-ups. No seed phrase, no gas.                     |
+| **Credit Officer**                           | Request top-ups. Nothing else.                                               |
+| **Broadcaster** (the bridge's key)           | Submit signed meta-transactions and pay gas. It cannot sign anything itself. |
 
-| Request | Result on chain |
-|---|---|
-| Small top-up (up to 2 USDC, 6 a day) | Paid at once. |
-| Large top-up (up to 20 USDC) | Time-locked until the owner approves or cancels. |
-| Anything else, such as a raw transfer or another contract | Rejected. |
+| Request                                                   | Result on chain                                  |
+| --------------------------------------------------------- | ------------------------------------------------ |
+| Small top-up (up to 2 USDC, 6 a day)                      | Paid at once.                                    |
+| Large top-up (up to 20 USDC)                              | Time-locked until the owner approves or cancels. |
+| Anything else, such as a raw transfer or another contract | Rejected.                                        |
 
 Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-up to the lender's wallet on Hedera, once per event and never above the cap. Setup and roles: [docs/BLOXCHAIN.md](docs/BLOXCHAIN.md).
 
@@ -138,11 +138,11 @@ Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-
 
 **Risk-priced credit.** The seller's score and rate are computed on chain from its repayment record. The credit opcode runs the same function on every fill, so no lender, solver or server can charge a different rate.
 
-| Score | APR |
-|---:|---:|
-| 750 (best) | 6% |
-| 700 | 8% |
-| 600 | 11% |
+|                 Score | APR |
+| --------------------: | --: |
+|            750 (best) |  6% |
+|                   700 |  8% |
+|                   600 | 11% |
 | 500 (lowest financed) | 14% |
 
 **Safeguards that are enforced, not promised:**
@@ -155,11 +155,11 @@ Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-
 
 ## Status
 
-| Live on Hedera testnet | Built and tested, live run pending |
-|---|---|
-| Card-backed jobs end to end: hold attested, funded through Aqua, spent over x402, card captured, lenders repaid first | Credit Officer's first live cycles |
-| Rejected jobs: hold released, operator's stake covers the lenders | Bloxchain treasury on Base Sepolia and its first top-ups |
-| HCS audit log, HCS-14 identities, HSS schedules | Bridged top-up payouts on Hedera |
+| Live on Hedera testnet                                                                                                | Built and tested, live run pending                       |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Card-backed jobs end to end: hold attested, funded through Aqua, spent over x402, card captured, lenders repaid first | Credit Officer's first live cycles                       |
+| Rejected jobs: hold released, operator's stake covers the lenders                                                     | Bloxchain treasury on Base Sepolia and its first top-ups |
+| HCS audit log, HCS-14 identities, HSS schedules                                                                       | Bridged top-up payouts on Hedera                         |
 
 Pending runs move testnet funds, so each waits for the owner's go-ahead. Their links go into [docs/EVIDENCE.md](docs/EVIDENCE.md) as they run. Amounts are small and keys are demo keys: do not use this with real funds.
 
@@ -217,28 +217,28 @@ pnpm lint && pnpm test              # type checks and TypeScript tests
 
 Hedera testnet, chain id `296`. Addresses are read from [deployments/testnet/](deployments/testnet/) at runtime. The credit and card stacks were redeployed on 6 December 2026 with risk-priced credit; the previous stacks are archived next to them.
 
-| Contract | Address |
-|---|---|
-| `ReceivableRegistry` | [`0xb73c…Bfdf`](https://hashscan.io/testnet/contract/0xb73c52bf903840027162BDF86dE782B63587Bfdf) |
-| `CreditFacility` | [`0xC709…9ba5`](https://hashscan.io/testnet/contract/0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5) |
-| `RepaymentRouter` | [`0x2bAc…039B`](https://hashscan.io/testnet/contract/0x2bAcAfc0D41566B38437f796B141F833a4f4039B) |
-| `KYARegistry` | [`0x6cEE…C7B9`](https://hashscan.io/testnet/contract/0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9) |
+| Contract                               | Address                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `ReceivableRegistry`                   | [`0xb73c…Bfdf`](https://hashscan.io/testnet/contract/0xb73c52bf903840027162BDF86dE782B63587Bfdf) |
+| `CreditFacility`                       | [`0xC709…9ba5`](https://hashscan.io/testnet/contract/0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5) |
+| `RepaymentRouter`                      | [`0x2bAc…039B`](https://hashscan.io/testnet/contract/0x2bAcAfc0D41566B38437f796B141F833a4f4039B) |
+| `KYARegistry`                          | [`0x6cEE…C7B9`](https://hashscan.io/testnet/contract/0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9) |
 | SwapVM router (with the credit opcode) | [`0x2f91…8D4B`](https://hashscan.io/testnet/contract/0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B) |
-| Aqua registry | [`0xc65A…d54c`](https://hashscan.io/testnet/contract/0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c) |
-| USDC (HTS) | [`0.0.429274`](https://hashscan.io/testnet/token/0.0.429274) |
-| HCS audit topic | [`0.0.11338927`](https://hashscan.io/testnet/topic/0.0.11338927) |
+| Aqua registry                          | [`0xc65A…d54c`](https://hashscan.io/testnet/contract/0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c) |
+| USDC (HTS)                             | [`0.0.429274`](https://hashscan.io/testnet/token/0.0.429274)                                     |
+| HCS audit topic                        | [`0.0.11338927`](https://hashscan.io/testnet/topic/0.0.11338927)                                 |
 
 <details>
 <summary>Card stack (governed card jobs)</summary>
 
-| Contract | Address |
-|---|---|
-| `HoldAttestor` | [`0xB0D5…b6D0`](https://hashscan.io/testnet/contract/0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0) |
+| Contract          | Address                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| `HoldAttestor`    | [`0xB0D5…b6D0`](https://hashscan.io/testnet/contract/0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0) |
 | `SettlementVault` | [`0x7cDd…5e39`](https://hashscan.io/testnet/contract/0x7cDd8B54A121AB74498A1b8694Aa4C6FAE665e39) |
-| `StakeVaultV2` | [`0x5604…8297`](https://hashscan.io/testnet/contract/0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297) |
-| `Council` | [`0x6BE0…1197`](https://hashscan.io/testnet/contract/0x6BE05D6eEF91b01ef53EBaC415dA647728011197) |
-| `Timelock` | [`0xDc70…1831`](https://hashscan.io/testnet/contract/0xDc70221D378af49Cf7b33d7ded091863A1661831) |
-| Attestor set | [`0x6405…EBC9`](https://hashscan.io/testnet/contract/0x640545a53B8e1EA33AbeC1C3D72830a6c52CEBC9) |
+| `StakeVaultV2`    | [`0x5604…8297`](https://hashscan.io/testnet/contract/0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297) |
+| `Council`         | [`0x6BE0…1197`](https://hashscan.io/testnet/contract/0x6BE05D6eEF91b01ef53EBaC415dA647728011197) |
+| `Timelock`        | [`0xDc70…1831`](https://hashscan.io/testnet/contract/0xDc70221D378af49Cf7b33d7ded091863A1661831) |
+| Attestor set      | [`0x6405…EBC9`](https://hashscan.io/testnet/contract/0x640545a53B8e1EA33AbeC1C3D72830a6c52CEBC9) |
 
 </details>
 
@@ -246,19 +246,19 @@ Headline transactions, from one card job (`job_beb16d905c7e0127`, 6 December 202
 
 ## Documentation
 
-| Document | What it covers |
-|---|---|
-| [CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md) | How the Credit Officer decides, its mandate and its audit trail. |
-| [BLOXCHAIN.md](docs/BLOXCHAIN.md) | The governed treasury: roles, grants, setup and evidence. |
-| [HEDERA.md](docs/HEDERA.md) | How CredETH uses Hedera: x402 payments, HCS, HTS, HSS, spending controls. |
-| [CARD_JOBS.md](docs/CARD_JOBS.md), [CARD_RUN.md](docs/CARD_RUN.md) | Hiring an agent by card: design, API and how to run it. |
-| [1INCH.md](docs/1INCH.md) | The Aqua credit strategies and the modified SwapVM. |
-| [API.md](docs/API.md) | MCP tools, error codes and the read API. |
-| [EVIDENCE.md](docs/EVIDENCE.md), [VERIFICATION.md](docs/VERIFICATION.md) | Every on-chain action, and how to check it yourself. |
-| [DEMO.md](docs/DEMO.md) | Running the card demo with `pnpm demo`. |
-| [BUSINESS.md](docs/BUSINESS.md) | Problem, business model and go-to-market. |
-| [BUILD.md](docs/BUILD.md), [design/](docs/design) | Design specs and build plans. |
-| [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Working on the code: conventions, testnet rules, gotchas. |
+| Document                                                                 | What it covers                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| [CREDIT_OFFICER.md](docs/CREDIT_OFFICER.md)                              | How the Credit Officer decides, its mandate and its audit trail.          |
+| [BLOXCHAIN.md](docs/BLOXCHAIN.md)                                        | The governed treasury: roles, grants, setup and evidence.                 |
+| [HEDERA.md](docs/HEDERA.md)                                              | How CredETH uses Hedera: x402 payments, HCS, HTS, HSS, spending controls. |
+| [CARD_JOBS.md](docs/CARD_JOBS.md), [CARD_RUN.md](docs/CARD_RUN.md)       | Hiring an agent by card: design, API and how to run it.                   |
+| [1INCH.md](docs/1INCH.md)                                                | The Aqua credit strategies and the modified SwapVM.                       |
+| [API.md](docs/API.md)                                                    | MCP tools, error codes and the read API.                                  |
+| [EVIDENCE.md](docs/EVIDENCE.md), [VERIFICATION.md](docs/VERIFICATION.md) | Every on-chain action, and how to check it yourself.                      |
+| [DEMO.md](docs/DEMO.md)                                                  | Running the card demo with `pnpm demo`.                                   |
+| [BUSINESS.md](docs/BUSINESS.md)                                          | Problem, business model and go-to-market.                                 |
+| [BUILD.md](docs/BUILD.md), [design/](docs/design)                        | Design specs and build plans.                                             |
+| [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md)               | Working on the code: conventions, testnet rules, gotchas.                 |
 
 ## Known limitations
 
@@ -269,16 +269,3 @@ Headline transactions, from one card job (`job_beb16d905c7e0127`, 6 December 202
 - **Base yield is scripted** trading volume, not organic.
 
 The full list with rulings: [docs/SUBMISSION.md](docs/SUBMISSION.md#8-known-limitations-and-rulings).
-
-## Project history
-
-The credit market (receivables, risk-priced credit, Aqua strategies, x402 spending, HSS schedules, the HCS audit log) was built first by our team in November 2026 and imported as one commit, [`78fe205`](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/commit/78fe205c8bf97051bcdb3a6ea713ac2cc65ef02a). Everything after it was built for ETHGlobal: the Credit Officer, the Bloxchain treasury and bridge, card-backed jobs and the new website. On 6 December 2026 the credit contracts were redeployed so the testnet runs the risk-priced credit opcode; the earlier deployments are archived in `deployments/testnet/archive-*.json`.
-
-## License and attribution
-
-**Powered by Aqua — © Degensoft Ltd 2025**
-
-- The SwapVM router is derived from 1inch's `AquaSwapVMRouter` under `LicenseRef-Degensoft-SwapVM-1.1`, with our changes marked. The Aqua registry is deployed unmodified on testnet only. Notices: [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
-- This repository has no license file for its own code yet. Until one is added, treat it as all rights reserved by its authors.
-
-Found something unclear or broken? [Open a feedback issue](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/issues/new?template=feedback.yml).

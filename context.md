@@ -3,7 +3,7 @@
 This file is the running record of the card work on branch `card-feat`. It is updated as each piece lands.
 For the rules of the repository see `AGENTS.md`; for the full behaviour of the card service see `docs/CARD_JOBS.md`.
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
 
 ## The idea in one paragraph
 
@@ -222,6 +222,13 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - **Why it matters:** one clear product for the demo, and every core feature (discovery, funding, officer, card jobs) runs against contracts that match the code.
 - **Live run:** the card stack was funded (operator bond 5 USDC, settlement float 7 USDC), lender A shipped a 20 USDC card liquidity strategy (`pnpm card:liquidity`, which now honours `AQUA_FROM_BLOCK` to skip the 1.3M-block Aqua log scan), and `pnpm demo` settled `job_beb16d905c7e0127` end to end; `pnpm card:reconcile` matched it (HCS #244). Transactions in `docs/EVIDENCE.md` ("Card-only redeploy 2026-12-06", "Card demo 2026-12-06"); the README screenshots were retaken from that live run.
 
+## 2n. Demo video (`demo-video/`, 2026-12-06)
+
+- **What:** a 3:20 product demo in Remotion (1920×1080, 30 fps, no audio) built from live footage of the website on Hedera testnet with Stripe in test mode, plus a timestamped voiceover script (`demo-video/script/CredETH-voiceover-script.pdf`). Scenes: cold open, the problem, the idea (landing page), hire and Stripe hold, attest and fund (customer and operator dashboard side by side), the agent's x402 spending, accept with the money split, proof (lender positions, public job record, proof of reserves), a second job rejected and covered by the operator's stake, under the hood, close.
+- **How:** `demo-video/recorder/` drives headless Chrome over the DevTools protocol, records screencast frames with timestamps and markers (a drawn cursor, smooth scrolls, Stripe's cross-origin card fields filled through OOPIF sessions), and `encode.mjs` turns them into constant-rate MP4s with Remotion's ffmpeg. The scenes read cut points from the markers, so a re-take re-times itself. `node script/build.mjs` rebuilds the PDF from the composition lengths.
+- **Live jobs:** `job_63e18e6ad0a3d75e` (5 stars, $6.50 captured, settled), `job_4d0fa0292d430e12` (rejected, released, covered by stake); `pnpm card:reconcile` matched all 3 captures (HCS #290). The settlement float was topped up from lender D twice (7 USDC each) with the owner's go-ahead: each accepted job needs price + tip in the float.
+- **Why it matters:** the hackathon submission needs a demo that shows the whole flow live, both the happy path and the failure path.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -284,3 +291,5 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: README rewritten for the current system (Hedera Smartest DeFi Agent and Bloxchain tracks, invoice and card-hold borrowing, Credit Officer, governed treasury, live vs pending status) with UI screenshots in `docs/screenshots/`; pushed to `main`.
 - 2026-12-06: Card-only: invoice tools, invoice demo, seller-agent and invoice docs removed; `pnpm demo` runs a card job; website, docs, README and diagram rewritten; core and card stacks redeployed with risk pricing (section 2m).
 - 2026-12-06: First card job on the redeployed stacks settled live; evidence sections, README headline transactions and all seven screenshots updated from it; docs page overview reworded for card jobs.
+- 2026-12-06: Demo video recorded live and rendered (`demo-video/out/CredETH-demo.mp4`, 3:20) with a timestamped voiceover script PDF.
+- 2026-12-06: AGENTS.md names the current prize targets (Hedera Smartest DeFi Agent, Bloxchain Best Governed Agentic App) and keeps the Mumbai ones as history; demo video sources committed, with the vendored Remotion agent skills ignored (`demo-video/skills-lock.json` records them).
