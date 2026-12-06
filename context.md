@@ -209,6 +209,12 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - **To run against testnet:** `NEXT_PUBLIC_CARD_URL` (default `http://localhost:4050`) and the card service's `CARD_CORS_ORIGINS` must include the frontend origin. HCS links use topic `0.0.11338927` unless `NEXT_PUBLIC_CARD_HCS_TOPIC_ID` says otherwise.
 - **Not built:** card jobs in the `/admin` console.
 
+## 2l. Cash2ETH redesign (`frontend/`, 2026-12-06, branch `feat/frontend-redesign`)
+
+- **What:** one dark "ember glass" look across the site, named Cash2ETH throughout (the logo goes home; the old CashETH landing, its sections and the light theme are gone). The landing page has a hero with fire waves, an animated money-flow diagram (card hold or invoice, six steps, packets moving along the active paths, a red fail-safe step, every step logged on Hedera), one "three sides" section, and a "What are we building today?" panel whose ideas prefill `/hire?brief=`. A shared glass nav (`SiteNav`) heads the landing, hire, audit, operator, dashboard and owner pages. The dashboard, owner pages and admin sign-in use glass panels, light headings and white pill buttons. Copy was cut to what each page needs, and no page uses an em or en dash.
+- **How:** tokens in `globals.css` (`--accent`, `--grad-ember`, `--glass`, `--radius`); shared pieces in `components/ui/ui.module.css`; the diagram is data (`components/landing/flow.ts`) plus SVG `animateMotion`, and holds still under reduced motion. 369 frontend tests (new ones for the landing page and diagram), eslint, tsc and `next build` clean; checked in the browser at desktop and phone widths.
+- **Why it matters:** a judge sees what the platform does in the first screen, and every page looks like the same product.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -263,3 +269,4 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: Run guide for other laptops (`docs/CARD_RUN.md`), portable helper scripts (`scripts/card-demo/`: attestors, card service, command-line job, status) and usage instructions in `CLAUDE.md`.
 - 2026-12-06: Frontend for financing-only card jobs: customer pages reworded, public record extended, proof of reserves, agent profit and loss, operator jobs page; in-memory `dev:fake` card service for frontend work; on branch `feat/card-frontend`.
 - 2026-12-06: Operators see their own stake: `GET /operator/stake` (vault position, and whether each agent can take a job) and stake tiles on `/operator`.
+- 2026-12-06: Cash2ETH frontend redesign: ember glass look, animated money-flow hero, CashETH landing removed, dashboard and owner pages restyled, copy trimmed; on branch `feat/frontend-redesign`.
