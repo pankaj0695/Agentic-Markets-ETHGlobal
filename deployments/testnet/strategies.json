@@ -137,6 +137,26 @@
         "transactionId": "0.0.7314364@1796546400.412416787",
         "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796546400.412416787"
       }
+    },
+    {
+      "lender": "A",
+      "kind": "credit",
+      "maker": "0xc502fe381481aBD2E56921Dc58DFC3ca3776a096",
+      "salt": "11",
+      "usdc": "20000000",
+      "strategyHash": "0x405b5ec1036fc40bbda3382446a3381c4e7457aa1ac67a4200df480f7040e325",
+      "order": {
+        "maker": "0xc502fe381481aBD2E56921Dc58DFC3ca3776a096",
+        "traits": "28948022309345504152553859025372987423956659195481894094225317213215909740544",
+        "data": "0x0000000000000000000000000000000000068cda7fd930749a878f053f6c6005c083c1e65253d37e0208000000000000000b2139003c1f400000000000000000000000003b9aca000300000000000000000000000000000000164334ee48b6ab0c07514af2a84646b23f3dcf0f"
+      },
+      "tx": {
+        "label": "Aqua.ship(A credit, card liquidity)",
+        "hash": "0x9bc78c802f75ba8ececddec4ab157f83a893f6488af09ece6c296fadee54e517",
+        "transactionId": "0.0.7314364@1796547843.752516233",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796547843.752516233"
+      },
+      "note": "card liquidity"
     }
   ]
 }

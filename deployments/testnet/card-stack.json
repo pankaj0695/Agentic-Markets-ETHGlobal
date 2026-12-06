@@ -1,19 +1,19 @@
 {
   "addresses": {
-    "arbiterSet": "0xDCFb0Ac9994136a2CcABaF820aa7b2a9d04A1E2C",
-    "attestorSet": "0x43F0D9Ad4Df58212B8a17CeE3BbcAb74De5894DB",
-    "council": "0x8D813d9199E8311dd4f1848ABF31cc5E04030598",
-    "evaluatorSet": "0xeED2eADE0e1609dC32f83cCc24A82d5c736d2f94",
-    "holdAttestor": "0x99f9B42c0451c350781F901bd8877b8EDfD97486",
-    "repaymentRouter": "0x7baA95E5342d6A0f9Be04b6fF177D05e8e071c34",
-    "settlementVault": "0x127A4ACeCeF5760E9768a9ce3D261c84CD78E734",
-    "stakeVaultV2": "0x0C17a6E314E2998cB516a9ae28D71b3D183B5D79",
-    "timelock": "0x5004C9679eF08D84D120030f0d35819A16d37371",
-    "verdictRegistry": "0x59fB27189aBb213379462057dB5Dd22440755ecD"
+    "arbiterSet": "0x618365a458C6355981f6a3666E9568d7AB7CD11d",
+    "attestorSet": "0x640545a53B8e1EA33AbeC1C3D72830a6c52CEBC9",
+    "council": "0x6BE05D6eEF91b01ef53EBaC415dA647728011197",
+    "evaluatorSet": "0xfa551774FC986953401627B3EDD1F30bc890f8d1",
+    "holdAttestor": "0xB0D5399Ff22E05B14445B3a3a4978624a057b6D0",
+    "repaymentRouter": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
+    "settlementVault": "0x7cDd8B54A121AB74498A1b8694Aa4C6FAE665e39",
+    "stakeVaultV2": "0x5604C3A3DE26C8B65e61BE96BE2a3b12aE618297",
+    "timelock": "0xDc70221D378af49Cf7b33d7ded091863A1661831",
+    "verdictRegistry": "0x3e5E9CB194bf252d3e289C36c33A2a2703f622d2"
   },
   "chainId": 296,
-  "deployedBlock": 43974674,
-  "deployer": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
+  "deployedBlock": 43997871,
+  "deployer": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
   "parameters": {
     "disputeBond": 1000000,
     "disputeWindow": 300,
