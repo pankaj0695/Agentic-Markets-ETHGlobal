@@ -64,13 +64,31 @@
   fill: none;
   stroke-width: 6;
   opacity: 0.55;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: fd-draw 0.55s cubic-bezier(0.3, 0.7, 0.4, 1) forwards;
+}
+.drawReverse {
+  stroke-dashoffset: -1;
+}
+@keyframes fd-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 .live {
   fill: none;
   stroke-width: 2.2;
   stroke-linecap: round;
   stroke-dasharray: 10 8;
-  animation: fd-dash 0.9s linear infinite;
+  animation:
+    fd-dash 0.7s linear infinite,
+    fd-in 0.4s ease-out;
+}
+@keyframes fd-in {
+  from {
+    opacity: 0;
+  }
 }
 .liveReverse {
   animation-direction: reverse;
@@ -142,7 +160,7 @@
   }
 }
 .coreName {
-  font-size: max(12px, 1.7cqw);
+  font-size: max(12px, 2cqw);
   font-weight: 500;
   letter-spacing: -0.01em;
 }
@@ -189,9 +207,10 @@
   backdrop-filter: blur(10px);
   white-space: nowrap;
   transition:
-    border-color 0.4s,
-    box-shadow 0.4s,
-    transform 0.4s;
+    border-color 0.35s ease,
+    box-shadow 0.35s ease,
+    transform 0.35s cubic-bezier(0.3, 0.7, 0.4, 1);
+  will-change: transform;
 }
 .nodeOn {
   border-color: rgb(var(--accent-rgb) / 0.7);
@@ -228,10 +247,10 @@
 }
 .nodeText b {
   font-weight: 500;
-  font-size: max(11px, 1.5cqw);
+  font-size: max(12px, 1.85cqw);
 }
 .nodeText small {
-  font-size: max(10px, 1.15cqw);
+  font-size: max(10.5px, 1.45cqw);
   color: var(--muted);
 }
 
@@ -242,7 +261,7 @@
   border-radius: 999px;
   background: var(--grad-ember);
   color: #1a0a03;
-  font-size: max(10px, 1.2cqw);
+  font-size: max(11px, 1.5cqw);
   font-weight: 600;
   box-shadow: 0 0 20px rgb(255 106 31 / 0.5);
   animation: fd-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
@@ -281,12 +300,20 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  animation: fd-rise 0.4s cubic-bezier(0.3, 0.7, 0.4, 1);
 }
 .captionText {
   display: flex;
   flex-direction: column;
   gap: 3px;
   text-align: left;
+  animation: fd-rise 0.4s cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+@keyframes fd-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 .captionText b {
   font-weight: 500;
@@ -351,7 +378,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live {
+  .live,
+  .captionText,
+  .num,
+  .tag {
     animation: none;
+  }
+  .glowLine {
+    animation: none;
+    stroke-dashoffset: 0;
   }
 }

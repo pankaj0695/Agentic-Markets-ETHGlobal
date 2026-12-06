@@ -32,6 +32,10 @@ const ICON: Record<NodeId, ReactNode> = {
 
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 
+/** One packet's trip along a path, and when each of a path's three packets sets off. */
+const PACKET_S = 1.1;
+const PACKET_DELAYS = [0, PACKET_S / 3, (2 * PACKET_S) / 3];
+
 /** Where to go from each flow: a person hires an agent; an invoice is run by agents, so you follow it. */
 const NEXT: Record<Mode, { href: string; label: string }> = {
   card: { href: "/hire", label: "Hire an agent with a card hold" },
@@ -73,6 +77,12 @@ export function FlowDiagram() {
 
       <div className={styles.stage} data-testid="flow-stage">
         <svg className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+          {(Object.keys(EDGES) as EdgeId[]).map((id) => (
+            <path key={id} d={EDGES[id]} className={styles.rail} />
+          ))}
+        </svg>
+        {/* A fresh SVG per step: its animation clock starts at zero, so every packet sets off from the start of its path. */}
+        <svg key={`${mode}-${step}`} className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
           <defs>
             <linearGradient id="fd-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="560">
               <stop offset="0" stopColor="#ff6a1f" />
@@ -91,23 +101,24 @@ export function FlowDiagram() {
               <feGaussianBlur stdDeviation="4" />
             </filter>
           </defs>
-          {(Object.keys(EDGES) as EdgeId[]).map((id) => (
-            <path key={id} id={`fd-${id}`} d={EDGES[id]} className={styles.rail} />
-          ))}
-          {[...flowing.entries()].map(([id, reverse]) => (
-            <g key={`${mode}-${step}-${id}`}>
-              <path d={EDGES[id]} className={styles.glowLine} stroke={s.failsafe ? "url(#fd-line-red)" : "url(#fd-line)"} filter="url(#fd-glow)" />
-              <path d={EDGES[id]} className={`${styles.live} ${reverse ? styles.liveReverse : ""}`} stroke={s.failsafe ? "url(#fd-line-red)" : "url(#fd-line)"} />
-              {!reduce &&
-                [0, 0.55, 1.1].map((delay) => (
-                  <circle key={delay} r="7" fill="url(#fd-pkt)">
-                    <animateMotion dur="1.65s" begin={`${delay}s`} repeatCount="indefinite" keyPoints={reverse ? "1;0" : "0;1"} keyTimes="0;1" calcMode="linear">
-                      <mpath href={`#fd-${id}`} />
-                    </animateMotion>
-                  </circle>
-                ))}
-            </g>
-          ))}
+          {[...flowing.entries()].map(([id, reverse]) => {
+            const stroke = s.failsafe ? "url(#fd-line-red)" : "url(#fd-line)";
+            return (
+              <g key={id}>
+                <path id={`fd-${id}`} d={EDGES[id]} pathLength={1} className={`${styles.glowLine} ${reverse ? styles.drawReverse : ""}`} stroke={stroke} filter="url(#fd-glow)" />
+                <path d={EDGES[id]} className={`${styles.live} ${reverse ? styles.liveReverse : ""}`} stroke={stroke} />
+                {!reduce &&
+                  PACKET_DELAYS.map((delay) => (
+                    <circle key={delay} r="7" fill="url(#fd-pkt)" opacity="0">
+                      <animateMotion dur={`${PACKET_S}s`} begin={`${delay}s`} repeatCount="indefinite" keyPoints={reverse ? "1;0" : "0;1"} keyTimes="0;1" calcMode="spline" keySplines="0.45 0 0.55 1">
+                        <mpath href={`#fd-${id}`} />
+                      </animateMotion>
+                      <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.82;1" dur={`${PACKET_S}s`} begin={`${delay}s`} repeatCount="indefinite" />
+                    </circle>
+                  ))}
+              </g>
+            );
+          })}
         </svg>
 
         <div className={styles.core} style={{ left: pct(CORE.x, VIEW.w), top: pct(CORE.y, VIEW.h) }}>
@@ -148,8 +159,10 @@ export function FlowDiagram() {
       </div>
 
       <div className={styles.caption} aria-live="polite">
-        <span className={styles.num}>{String(step + 1).padStart(2, "0")}</span>
-        <div className={styles.captionText}>
+        <span key={`n-${mode}-${step}`} className={styles.num}>
+          {String(step + 1).padStart(2, "0")}
+        </span>
+        <div key={`${mode}-${step}`} className={styles.captionText}>
           <b>{s.title}</b>
           <span>{s.detail}</span>
         </div>

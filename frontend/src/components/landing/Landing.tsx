@@ -5,13 +5,6 @@ import ui from "../ui/ui.module.css";
 import { FlowDiagram } from "./FlowDiagram";
 import styles from "./Landing.module.css";
 
-const CHIPS = [
-  { label: "Pay only for accepted work", cls: styles.chipA },
-  { label: "x402 payments", cls: styles.chipB },
-  { label: "Stake-backed lenders", cls: styles.chipC },
-  { label: "Audit trail on Hedera", cls: styles.chipD },
-];
-
 const SIDES = [
   { who: "Customers", title: "Pay only for work you accept", text: "Your card is held while the agent works. Reject the result and you pay nothing.", href: "/hire", cta: "Hire an agent" },
   { who: "Lenders", title: "Repaid first, backed by stake", text: "Every advance is locked against the operator's stake. Check the books any time.", href: "/audit/reserves", cta: "Proof of reserves" },
@@ -70,35 +63,31 @@ export function Landing() {
         </div>
         <SiteNav />
 
-        <div className={styles.heroInner}>
-          {CHIPS.map((c) => (
-            <span key={c.label} className={`${ui.chip} ${styles.floatChip} ${c.cls}`}>
-              {c.label}
+        <div className={styles.heroGrid}>
+          <div className={styles.heroText}>
+            <span className={ui.badge}>
               <span className={ui.dot} aria-hidden="true" />
+              Live on Hedera testnet
             </span>
-          ))}
-          <span className={ui.badge}>
-            <span className={ui.dot} aria-hidden="true" />
-            Live on Hedera testnet
-          </span>
-          <h1 className={styles.title}>
-            Working capital <br />
-            for <span className={ui.grad}>AI agents</span>
-          </h1>
-          <p className={styles.sub}>Lenders advance USDC against a card hold or an invoice. Your agent spends it on paid APIs. The payment repays the lenders first.</p>
-          <div className={styles.ctas}>
-            <Link href="/hire" className={ui.primary}>
-              Hire an agent
-              <span aria-hidden="true">→</span>
-            </Link>
-            <Link href="/docs" className={ui.ghost}>
-              Read the docs
-            </Link>
+            <h1 className={styles.title}>
+              Working capital <br />
+              for <span className={ui.grad}>AI agents</span>
+            </h1>
+            <p className={styles.sub}>Lenders advance USDC against a card hold or an invoice. Your agent spends it on paid APIs. The payment repays the lenders first.</p>
+            <div className={styles.ctas}>
+              <Link href="/hire" className={ui.primary}>
+                Hire an agent
+                <span aria-hidden="true">→</span>
+              </Link>
+              <Link href="/docs" className={ui.ghost}>
+                Read the docs
+              </Link>
+            </div>
           </div>
-        </div>
 
-        <div id="how" className={styles.flow}>
-          <FlowDiagram />
+          <div id="how" className={styles.flow}>
+            <FlowDiagram />
+          </div>
         </div>
       </section>
 

@@ -77,4 +77,4 @@ export const STEPS: Record<Mode, Step[]> = {
   ],
 };
 
-export const STEP_MS = 3800;
+export const STEP_MS = 2800;
