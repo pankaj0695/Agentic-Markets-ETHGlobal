@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/CredETH-white.png">
-  <img src="assets/CredETH.png" alt="CredETH logo" width="140">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/credeth-logo-white.png">
+  <img src="assets/credeth-logo.png" alt="CredETH logo" width="120">
 </picture>
 
 # CredETH
@@ -254,7 +254,7 @@ The seller's score and rate are computed on-chain by `RiskPricing` from the sell
 - **Lender's choice:** a credit strategy names the slabs it funds, and optionally up to 3 sellers. A seller list narrows who can borrow. It does not bypass the score.
 - **Fixed at fill:** the rate is recorded for each position when it is filled, and repayment uses that rate.
 
-Design notes: [the risk-priced credit spec](docs/superpowers/specs/2026-11-07-risk-priced-credit-design.md).
+Design notes: [the risk-priced credit spec](docs/design/specs/2026-11-07-risk-priced-credit-design.md).
 
 ### Repayment waterfall
 
@@ -399,7 +399,7 @@ CredETH is a new project. Its credit market comes from **CredETH**, the codebase
 | [docs/LLM_AGENTS.md](docs/LLM_AGENTS.md) | Running the agents with a local or hosted model. |
 | [docs/BUSINESS.md](docs/BUSINESS.md) | Problem, business model, go-to-market, roadmap. |
 | [docs/NETWORK_IMPACT.md](docs/NETWORK_IMPACT.md) | Impact on the Hedera network. |
-| [BUILD.md](BUILD.md) | The original design spec. |
+| [BUILD.md](BUILD.md), [docs/design/](docs/design) | The original design spec, later design specs and build plans. |
 | [AGENTS.md](AGENTS.md) | The working brief for coding agents, including testnet gotchas. |
 
 ## Roadmap

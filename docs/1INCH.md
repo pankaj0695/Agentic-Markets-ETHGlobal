@@ -106,7 +106,7 @@ The price is not set by the lender, the solver or our server. `RiskPricing` comp
 - **Rate:** linear between the breakpoints, so a slightly better seller always pays slightly less, with no jump at a slab boundary.
 - **Same numbers everywhere:** the TypeScript engine (`packages/engine/src/pricing.ts`) mirrors the Solidity library, and a shared table of cases is tested in both.
 
-Design and decisions: [the risk-priced credit spec](superpowers/specs/2026-11-07-risk-priced-credit-design.md).
+Design and decisions: [the risk-priced credit spec](design/specs/2026-11-07-risk-priced-credit-design.md).
 
 ## 5. How a fill happens
 

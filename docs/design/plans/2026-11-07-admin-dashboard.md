@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js 16.4 (App Router, `cacheComponents: true`), React 19, TypeScript (target ES2017), CSS modules, vitest + Testing Library (jsdom). npm (the frontend has its own `package-lock.json`).
 
-**Spec:** `docs/superpowers/specs/2026-11-07-admin-dashboard-design.md`
+**Spec:** `docs/design/specs/2026-11-07-admin-dashboard-design.md`
 
 ## Global Constraints
 

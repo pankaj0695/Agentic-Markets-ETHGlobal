@@ -9,11 +9,8 @@
 }
 .mark {
   flex: none;
-  border-radius: 50%;
-  background: radial-gradient(circle at 36% 30%, #ffe2cc 0%, #ff8a3d 32%, #c2360f 70%, #3a0904 100%);
-  box-shadow:
-    0 0 0 1px rgb(255 122 46 / 0.35),
-    0 0 18px rgb(255 106 31 / 0.45);
+  background: url("/credeth-logo-white.png") center / contain no-repeat;
+  filter: drop-shadow(0 0 10px rgb(255 106 31 / 0.45));
 }
 .word {
   font-family: var(--font-sans);

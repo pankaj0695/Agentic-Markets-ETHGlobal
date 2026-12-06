@@ -121,8 +121,8 @@
   height: 64%;
   border-radius: 50%;
   background:
-    radial-gradient(circle at 50% 50%, rgb(255 190 130 / 0.9) 0 14%, transparent 15%),
-    radial-gradient(circle at 36% 30%, #ffe2cc 0%, #ff8a3d 30%, #c2360f 66%, #2a0703 100%);
+    url("/credeth-logo-white.png") center / 50% no-repeat,
+    radial-gradient(circle at 36% 30%, #ffb27a 0%, #ff7a2e 32%, #b5300d 68%, #2a0703 100%);
   box-shadow:
     0 0 40px rgb(255 106 31 / 0.65),
     0 0 110px rgb(255 80 20 / 0.35),

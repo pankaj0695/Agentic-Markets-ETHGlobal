@@ -6,9 +6,9 @@ The plan and system design for building the project from scratch. It replaces th
 
 **One verified receivable, one shared credit ceiling, many agents.**
 
-![Architecture](diagrams/architecture-hedera.png)
+![Architecture](diagrams/credeth-architecture-hedera.png)
 
-The editable source is `diagrams/architecture-hedera.excalidraw` (open it at excalidraw.com).
+The editable source is `diagrams/credeth-architecture-hedera.excalidraw` (open it at excalidraw.com).
 
 ---
 
