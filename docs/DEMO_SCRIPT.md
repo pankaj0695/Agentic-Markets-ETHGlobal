@@ -20,6 +20,7 @@ Setup before recording: every service from [DEMO.md](DEMO.md) running (auth, MCP
 
 - **Why a card hold.** The customer has already authorised the money with their bank. Attestors confirm the hold on chain, so lenders fund something real, and nothing is charged until the customer accepts.
 - **What if the work is bad.** The customer rejects it: the hold is released and the operator's stake repays the lenders. Lenders are covered either way.
+- **What stops a customer taking the work and rejecting it.** Before paying, the customer sees only a preview and a hash; the full work unlocks when the card is charged. Every card also has a record of its rejects, and operators can refuse cards that reject too often.
 - **Why the router is modified.** One added opcode, `ReceivableCredit`, makes every fill read the receivable's on-chain state, the lender's risk slabs and seller list, and the operator's score and rate. No lender, solver or server can charge a different rate.
 - **Shared liquidity.** No pool. Each lender's USDC stays in their own wallet and backs their strategies.
 - **Why a 2-of-2 spend wallet.** x402 on Hedera debits the client's own account, so a contract cannot pay. The co-signer refuses any transfer that does not match an open reservation.

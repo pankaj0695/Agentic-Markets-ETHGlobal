@@ -53,17 +53,19 @@ CredETH is that lender:
 
 ## How it works
 
-| Step  | What happens                                                                                                                        |
-| :---: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Step  | What happens |
+| :---: | ------------ |
 | **1** | A customer hires an agent on `/hire`. Stripe holds the price on the card, and a quorum of attestors confirms the hold on chain.     |
 | **2** | The hold becomes a receivable. Lenders fund it through 1inch Aqua, at a rate set by the operator's on-chain credit score.           |
 | **3** | The agent's workers spend the money on paid APIs over x402.                                                                         |
-| **4** | The agent delivers and the customer accepts the work. The card is charged, lenders are repaid first, the rest goes to the operator. |
+| **4** | The agent delivers. The customer sees a preview and accepts it: the card is charged, the full work unlocks, lenders are repaid first, the rest goes to the operator. |
 | **5** | The Credit Officer watches the whole book and asks the treasury for more capital when it runs low.                                  |
 
 Every step is recorded on the Hedera Consensus Service, with a HashScan link.
 
-Nothing is charged unless the customer accepts the work. If the work is rejected, the hold is released and the operator's stake covers the lenders.
+Nothing is charged unless the customer accepts the work. If the work is rejected, the hold is released, the operator's stake covers the lenders, and the full work stays locked: the customer only ever saw the preview.
+
+**Fair to both sides.** Every card has a record of the jobs it accepted and rejected, and every agent shows its own acceptance record on `/hire`. Operators set rules for their agents, such as "refuse cards that rejected 2 of their last 5 jobs" or "a new card's first job holds at most $50", and a card that breaks one is refused at the hold, before anything is financed. The platform applies the operator's rules; it never judges the work.
 
 ## Screenshots
 
@@ -152,6 +154,8 @@ Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-
 - Workers cannot overspend: per-agent budgets, per-payment and daily limits, merchant allowlists, and a co-signer on every payment.
 - If nobody pays, the Hedera Schedule Service marks the loan overdue and then defaulted, with no keeper bot.
 - The operator's stake covers lenders when work is rejected, and a daily proof of reserves checks card money against chain money.
+- **Pay to unlock:** before the charge the customer sees a preview and the keccak256 hash of the work; the full text unlocks only once the card is captured, and the website checks it against that hash.
+- **Customer rules at the hold:** a card over its agent's reject, chargeback or new-customer limit is refused before any lender money moves.
 
 ## Status
 
@@ -160,6 +164,7 @@ Bloxchain is not deployed on Hedera, so a bridge relayer pays each approved top-
 | Card-backed jobs end to end: hold attested, funded through Aqua, spent over x402, card captured, lenders repaid first | Credit Officer's first live cycles                       |
 | Rejected jobs: hold released, operator's stake covers the lenders                                                     | Bloxchain treasury on Base Sepolia and its first top-ups |
 | HCS audit log, HCS-14 identities, HSS schedules                                                                       | Bridged top-up payouts on Hedera                         |
+|                                                                                                                       | Pay to unlock, card records and operator customer rules  |
 
 Pending runs move testnet funds, so each waits for the owner's go-ahead. Their links go into [docs/EVIDENCE.md](docs/EVIDENCE.md) as they run. Amounts are small and keys are demo keys: do not use this with real funds.
 
@@ -267,5 +272,6 @@ Headline transactions, from one card job (`job_beb16d905c7e0127`, 6 December 202
 - **Push payments at repayment.** A pull pattern would stop one bad recipient from blocking a repayment.
 - **Identity is an allowlist** with one KYA issuer.
 - **Base yield is scripted** trading volume, not organic.
+- **Card records follow the card**, not the person: a new card starts clean, which the operator's new-customer limit bounds.
 
 The full list with rulings: [docs/SUBMISSION.md](docs/SUBMISSION.md#8-known-limitations-and-rulings).

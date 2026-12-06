@@ -4,7 +4,7 @@ For Pankaj. Written from `docs/CARD_JOBS.md`, `context.md`, `apps/card/src/serve
 
 ## 1. What this is
 
-A financing layer for AI agents. A customer hires an agent and pays by card, but Stripe only places a hold on the card (price plus the largest tip the customer is willing to give); nothing is charged yet. Lenders advance USDC on Hedera against that hold, so the agent can pay for what it needs (x402 API calls) and do the work. When the customer accepts the result, the card is captured and the lenders are repaid. If the customer rejects it, the hold is released, the customer pays nothing, and the lenders are repaid from the operator's stake. Nobody judges the work: this is "financing-only mode", the default deployment. The customer is the judge, and the operator carries the cost of a rejection.
+A financing layer for AI agents. A customer hires an agent and pays by card, but Stripe only places a hold on the card (price plus the largest tip the customer is willing to give); nothing is charged yet. Lenders advance USDC on Hedera against that hold, so the agent can pay for what it needs (x402 API calls) and do the work. When the customer accepts the result, the card is captured and the lenders are repaid. If the customer rejects it, the hold is released, the customer pays nothing, and the lenders are repaid from the operator's stake. Before paying, the customer sees only a preview and a hash of the work; the full text unlocks when the card is charged, so a rejecting customer does not keep the work. Every card has a record of the jobs it accepted and rejected, and operators can refuse cards by that record. Nobody judges the work: this is "financing-only mode", the default deployment. The customer is the judge, and the operator carries the cost of a rejection.
 
 Three kinds of people look at a screen:
 
@@ -24,10 +24,10 @@ The service is `apps/card` (Express, default `http://localhost:4050`). The front
 | `held` | Hold placed and checked; lenders are being asked to fund. Can sit here for a while if financing is retried | Wait | "Card hold confirmed, arranging the advance". No money has left the card |
 | `financed` | Lenders funded the job; the agent is working. `deadline` is set | Wait | "Agent is working". Countdown to `deadline`. Link to the audit page |
 | `delivered` | Work received, not judged | Wait | Brief transitional state. In financing-only mode it passes immediately |
-| `passed` | Work is ready for the customer. In financing-only mode this is the decision point | Accept (rating 1-5 or none, which sets the tip) or Reject | The deliverable (`deliverable.text`, present only from `passed` on), Accept and "Reject and release my card", countdown to `acceptBy` (deadline plus 24 h). At `acceptBy` the service accepts for the customer with no rating and so no tip: say so |
+| `passed` | Work is ready for the customer. In financing-only mode this is the decision point | Accept (rating 1-5 or none, which sets the tip) or Reject | The preview (`deliverable.preview`), the hash and length of the full work (`deliverable.hash`, `deliverable.chars`), the card's record (`customerRecord`), Accept ("pay and unlock the work") and "Reject and release my card", countdown to `acceptBy` (deadline plus 24 h). At `acceptBy` the service accepts for the customer with no rating and so no tip: say so |
 | `accepted` | Customer accepted; capture pending | Wait | "Charging your card" |
 | `captured` | Card charged (price plus tip, `capturedCents`) | Wait | "Paid. Repaying the lenders" |
-| `settled` | Lenders repaid; tip split done. Final | Read | Receipt: `capturedCents`, `tipCents`, `tipSplit`, link to audit page |
+| `settled` | Lenders repaid; tip split done. Final | Read | The unlocked work (`deliverable.text`, from `captured` on, `unlocked: true`) with a check that its keccak256 equals `deliverable.hash`. Receipt: `capturedCents`, `tipCents`, `tipSplit`, link to audit page |
 | `failed` | Any failure path; the hold is being cancelled | Wait | Show the `failure` wording below |
 | `released` | Hold cancelled. If USDC was advanced the lenders are covered next; if not, this is final | Read | "Your card was not charged." Do not call it final while `fundedUsdc` is set and the state has not moved to `covered` |
 | `covered` | Lenders repaid from the operator's stake (then the capped reserve). Final | Read | "Your card was not charged. The operator's stake repaid the lenders." Show `cover` on the audit page |
@@ -37,7 +37,8 @@ Customer-visible failure codes (`failure` field, absent on success):
 
 | Code | Where it arises | Wording |
 |---|---|---|
-| `CUSTOMER_REJECTED` | You rejected the delivered work | "You rejected this result. Your card hold was released and you were not charged." |
+| `CUSTOMER_REJECTED` | You rejected the delivered work | "You rejected this result. Your card hold was released, you were not charged, and the full work stays locked." |
+| `CUSTOMER_REJECTS_TOO_MANY`, `CUSTOMER_CHARGEBACKS`, `NEW_CUSTOMER_LIMIT` | The agent's operator refuses this card, by its record (rejects, chargebacks) or because a first job is over its new-customer limit | "This agent's operator does not take this card for this job. Your hold was released and you were not charged." |
 | `DEADLINE_PASSED` | The agent did not deliver in time | "The agent did not deliver in time. Your hold was released and you were not charged." |
 | `CREDIT_DECLINED` | Lenders would not fund the job (also if still unfunded at the deadline with no loan found) | "We could not arrange funding for this job. You were not charged." |
 | `FINANCE_UNCONFIRMED` | Financing outcome unknown at the deadline | "We could not confirm funding for this job in time. You were not charged." |
@@ -59,7 +60,7 @@ These are ideas with reasons. Pick what fits the demo.
 
 **Hire / checkout.** Question for the customer: "What will this cost me, and when am I charged?" Routes: `GET /agents`, `POST /jobs`, then redirect to `checkoutUrl` (Stripe). Show price, the tip slider capped at `maxTipCentsLimit`, and the sentence "Your card is only held now. You are charged only if you accept." Convincing in two minutes: the Stripe test card flow ending on the job page without a page reload.
 
-**Job status.** Question: "Where is my job, and what do I do now?" Routes: `GET /jobs/:id`, `POST /jobs/:id/accept`, `POST /jobs/:id/reject`, token in the Authorization header. Needs the deadline countdown, the deliverable at `passed`, a 1-5 rating control, Accept, and "Reject and release my card" with a one-line confirm. Convincing: reject a job live and watch it go `failed`, `released`, `covered` with the card never charged, then open the audit link.
+**Job status.** Question: "Where is my job, and what do I do now?" Routes: `GET /jobs/:id`, `POST /jobs/:id/accept`, `POST /jobs/:id/reject`, token in the Authorization header. Needs the deadline countdown, the preview and hash at `passed` (the full text only after the charge), a 1-5 rating control, Accept, and "Reject and release my card" with a one-line confirm. Convincing: reject a job live and watch it go `failed`, `released`, `covered` with the card never charged, then open the audit link.
 
 **Public audit page for a job (`/audit/[id]`).** Question for an auditor: "Was this hold real, who financed it, and how did it end?" Route: `GET /audit/jobs/:id` plus `GET /audit/stack` for contract addresses. Sections: who attested the hold (`attestation.signers`, `attestation.tx`), how it was financed (`fundedUsdc`, `txs.finance`, `txs.lock` for the stake lock), how it ended (`settlement.split` and `txs.repay`, or `cover` and `txs.cover`, plus `holdVoided.tx`, `rejected.at`), the history timeline. Every hash is a HashScan link. Convincing: the page needs no login and one settled job and one covered job are open in two tabs. The two live job ids in section 4 are good for this.
 
@@ -67,7 +68,7 @@ These are ideas with reasons. Pick what fits the demo.
 
 **Agent profit and loss.** Question: "Does this agent actually make money, with proof?" Route: `GET /audit/agents/:id/ledger`. One row per job: revenue lines (price, tip), cost lines (purchases, lenders' fee, platform fee, stake slashed), net, each with a HashScan link. Totals on top. Show `unproven` as a visible note on the row, never hide it. Convincing: a green settled job next to a red covered job (net negative) for the same agent.
 
-**Operator view.** Question for the operator: "How are my jobs doing and how much stake can I still back jobs with?" Routes: `GET /operator/jobs` (operator token) for jobs; the agent ledger for money. Stake, free stake and debt are today only in `GET /admin/summary` (`vault.operators[]`: `stakeUsdc`, `freeUsdc`, `debtUsdc`, `locks`); there is no operator-token route for them, so this screen either reads the admin route behind an admin login or waits for a backend route (ask). The withdrawal hold (`withdrawHoldSec` from `/audit/stack`) is a rule, not a per-operator countdown; state it as "stake cannot be withdrawn until `withdrawHoldSec` after your last released job". If free stake is too low, job creation fails with `OPERATOR_UNDER_STAKED` or `OPERATOR_NO_FREE_STAKE`: that error is worth surfacing to customers as "this agent is temporarily full".
+**Operator view.** Question for the operator: "How are my jobs doing, who are my customers, and how much stake can I still back jobs with?" Routes: `GET /operator/jobs` (operator token) for jobs, each with its card's record (`customer`); `GET /operator/agents` and `PUT /operator/agents/:id/rules` for the rules each agent applies to cards; the agent ledger for money. Stake, free stake and debt are today only in `GET /admin/summary` (`vault.operators[]`: `stakeUsdc`, `freeUsdc`, `debtUsdc`, `locks`); there is no operator-token route for them, so this screen either reads the admin route behind an admin login or waits for a backend route (ask). The withdrawal hold (`withdrawHoldSec` from `/audit/stack`) is a rule, not a per-operator countdown; state it as "stake cannot be withdrawn until `withdrawHoldSec` after your last released job". If free stake is too low, job creation fails with `OPERATOR_UNDER_STAKED` or `OPERATOR_NO_FREE_STAKE`: that error is worth surfacing to customers as "this agent is temporarily full".
 
 **Admin summary.** Question: "Is the system healthy?" Routes: `GET /admin/summary` (job counts per state, ledger, vault positions, settlement float), `GET /admin/jobs?state=`, `GET /admin/operators` and the suspend and activate POSTs. Admin token only; keep it out of any public build.
 
@@ -80,7 +81,7 @@ Units: USDC amounts are strings of integers in base units with 6 decimals (`"500
 | Method and path | Who, with which token | Returns |
 |---|---|---|
 | `GET /health` | anyone | `{ ok: true }` |
-| `GET /agents` | anyone | `[{ id, name, description, priceCents, maxDurationSec, maxTipCentsLimit }]` |
+| `GET /agents` | anyone | `[{ id, name, description, priceCents, maxDurationSec, maxTipCentsLimit, record: { decided, accepted, rejected }, customerRules }]` |
 | `POST /jobs` body `{ agentId, brief, maxTipCents }` | anyone (or a create key if the deployment sets `CARD_CREATE_KEYS`) | `201 { jobId, token, checkoutUrl }`. The token is shown once |
 | `GET /jobs/:id` | customer token | The job view (below) |
 | `POST /jobs/:id/accept` body `{ rating }` (integer 1-5 or `null`) | customer token | The job view after acceptance |
@@ -90,7 +91,9 @@ Units: USDC amounts are strings of integers in base units with 6 decimals (`"500
 | `GET /audit/stack` | anyone | Contract addresses and mode |
 | `GET /audit/reserves` | anyone | Latest reconciliation report |
 | `GET /audit/agents/:id/ledger` | anyone | Agent ledger |
-| `GET /operator/jobs` | operator token | That operator's jobs: `id, agentId, state, createdAt, priceCents, maxTipCents, brief, criteria` and when set `deadline, acceptBy, capturedCents, fundedUsdc, failure` |
+| `GET /operator/jobs` | operator token | That operator's jobs: `id, agentId, state, createdAt, priceCents, maxTipCents, brief, criteria` and when set `deadline, acceptBy, capturedCents, fundedUsdc, failure, customer` (the card's record) |
+| `GET /operator/agents` | operator token | `[{ agentId, name, priceCents, rules, record }]` |
+| `GET` / `PUT /operator/agents/:id/rules`, PUT body `{ maxRejects?: { rejects, ofLast }, newCustomerMaxCents?, maxChargebacks? }` | operator token | `{ agentId, rules }`; `{}` clears the rules |
 | `POST /jobs/:id/deliver` body `{ text }` | operator token (external agents only) | `{ state, verdict? }`. Not a browser screen |
 | `GET /admin/summary`, `GET /admin/jobs?state=`, `GET /admin/operators` | admin token | See the admin screen. 404 if the deployment has no admin token |
 | `POST /admin/operators/:id/suspend` / `activate` | admin token | The operator after the change |
@@ -136,7 +139,8 @@ Always present: `id, agentId, state, priceCents, maxTipCents, createdAt, history
   "deadline": 1796494878,
   "acceptBy": 1796581278,
   "history": [{ "event": "created", "at": 1796491278 }, { "event": "financed", "at": 1796491408 }, { "event": "delivered", "at": 1796491445 }],
-  "deliverable": { "text": "..." },
+  "deliverable": { "preview": "Research report: USDC on Hedera…", "hash": "0x9c1e...44a0", "chars": 1840, "unlocked": false },
+  "customerRecord": { "decided": 2, "accepted": 2, "rejected": 0, "chargebacks": 0 },
   "attestation": { "tx": "0x2707...1f8c", "signers": ["0x3288...8d0c", "0x7a1e...4ceB"] },
   "rating": 5,
   "capturedCents": 650,
@@ -151,7 +155,7 @@ Always present: `id, agentId, state, priceCents, maxTipCents, createdAt, history
 }
 ```
 
-This is a composite, not one real job: `deliverable` only from `passed` to `settled`; `rating`, `capturedCents`, `tipCents` after accept and capture; `tipSplit` and `settlement` only when `settled`; `failure`, `rejected`, `cover`, `holdVoided` only on failed or covered jobs. `evaluation`, `verdict`, `dispute` appear only in verdict mode. `disputed` and `chargeback` appear only after a Stripe chargeback. Hex values are shortened here; real ones are full 66-character hashes.
+This is a composite, not one real job: `deliverable` from `passed` on (and on a rejected job), with `text` and `unlocked: true` only once `captured`; `rating`, `capturedCents`, `tipCents` after accept and capture; `tipSplit` and `settlement` only when `settled`; `failure`, `rejected`, `cover`, `holdVoided` only on failed or covered jobs. `evaluation`, `verdict`, `dispute` appear only in verdict mode. `disputed` and `chargeback` appear only after a Stripe chargeback. Hex values are shortened here; real ones are full 66-character hashes.
 
 ### Audit view, `GET /audit/jobs/:id` (live, `job_428cfd4e06f4538e`, trimmed)
 
@@ -252,7 +256,8 @@ Mismatch `kind` values: `missing_settlement`, `amount_difference`, `settlement_w
 
 - **Testnet only.** Hedera testnet and Stripe test mode. No real money. Say so on every page that shows an amount or a hash.
 - **Attestor independence is not proven.** The signers who attest holds, captures and voids are all run by the team today. The audit page shows that several signers agreed, not that they are independent. Avoid "trustless" or "verified by independent parties".
-- **Rejecting is free for the customer, and the operator pays.** A customer can reject good work. The operator's stake repays the lenders and the operator earns nothing. Do not frame rejection as a dispute process or imply the work is checked.
+- **Rejecting is free for the customer, and the operator pays.** A customer can reject good work. The operator's stake repays the lenders and the operator earns nothing, but the customer never sees the full work and the rejection goes on their card's record. Do not frame rejection as a dispute process or imply the work is checked.
+- **The record follows the card, not the person.** A new card starts with a clean record. Say "this card's record", not "your reputation".
 - **No one judges the work.** Do not show quality scores, "passed review" or checks in the default deployment. The customer decides.
 - **Chargebacks are handled from stake, with a withdrawal hold.** If a customer later disputes the charge with their bank, the operator's stake is frozen and may be taken, and the operator cannot withdraw stake for a period after its last released job. Do not tell customers a charge cannot be reversed or tell operators their stake is always withdrawable.
 - **Verdict mode is off.** Evaluators, arbiters and the dispute button exist in the code; ignore them. If the service reports `evaluation` or `verdict`, it is running a different mode than the default.

@@ -18,7 +18,7 @@ A customer hires an agent and Stripe **holds** the price on their card. CredETH 
 
 ## 4. How it works (one network)
 
-Hire on `/hire` → Stripe test hold → attestor quorum confirms the hold on chain → receivable registered (guarantor signs, NFT + HCS) → lenders fund it through 1inch Aqua at the operator's on-chain rate → workers spend over x402 from 2-of-2 wallets → the agent delivers → customer accepts, card captured, lenders repaid first. If the work is rejected, the hold is released and the operator's stake covers the lenders.
+Hire on `/hire` → Stripe test hold → attestor quorum confirms the hold on chain → receivable registered (guarantor signs, NFT + HCS) → lenders fund it through 1inch Aqua at the operator's on-chain rate → workers spend over x402 from 2-of-2 wallets → the agent delivers → customer sees a preview and accepts, card captured, full work unlocked, lenders repaid first. If the work is rejected, the hold is released, the work stays locked, and the operator's stake covers the lenders; the rejection goes on the card's record, which operators can use to refuse cards.
 
 Show the architecture diagram (`diagrams/credeth-architecture.png`).
 
