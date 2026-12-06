@@ -58,6 +58,7 @@ export function usdc(base: string): string {
 
 export const hashscanTx = (hash: string): string => `https://hashscan.io/testnet/transaction/${hash}`;
 export const hashscanContract = (address: string): string => `https://hashscan.io/testnet/contract/${address}`;
+export const hashscanAccount = (address: string): string => `https://hashscan.io/testnet/account/${address}`;
 
 /** Time from now to until (both unix seconds) in two units at most, or null once it has passed. */
 export function timeLeft(until: number, now: number): string | null {

@@ -1,5 +1,5 @@
 /** Test fixtures shaped like the live `/audit/reserves` and `/audit/agents/:id/ledger` answers in frontend-notes.md. */
-import type { AgentLedger, OperatorJob, ReservesReport } from "@/lib/hire/api";
+import type { AgentLedger, OperatorJob, OperatorStake, ReservesReport } from "@/lib/hire/api";
 
 export const reportWithIssue: ReservesReport = {
   at: 1796496768,
@@ -74,3 +74,18 @@ export const operatorJobs: OperatorJob[] = [
   { id: "job_b", agentId: "research-bot", state: "settled", createdAt: 1796401278, priceCents: 500, maxTipCents: 150, brief: "Market map of x402 merchants", capturedCents: 650, fundedUsdc: "4000000" },
   { id: "job_c", agentId: "research-bot", state: "covered", createdAt: 1796301278, priceCents: 500, maxTipCents: 0, brief: "Compare two stablecoins", fundedUsdc: "2000000", failure: "CUSTOMER_REJECTED" },
 ];
+
+export const operatorStake: OperatorStake = {
+  operatorId: "acme",
+  operator: "0x1111111111111111111111111111111111111111",
+  minLockUsdc: "1000000",
+  stakeUsdc: "40000000",
+  freeUsdc: "31200000",
+  debtUsdc: "0",
+  locks: 1,
+  frozenUsdc: "0",
+  allowanceUsdc: "60000000",
+  lockBufferBps: "1000",
+  withdrawHoldSec: 7 * 86400,
+  agents: [{ agentId: "research-bot", priceCents: 500, requiredFreeUsdc: "4400000" }],
+};

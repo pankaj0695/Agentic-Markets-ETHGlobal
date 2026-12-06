@@ -140,6 +140,9 @@
 .issueWarn {
   border-left-color: var(--warn);
 }
+.issueOk {
+  border-left-color: var(--accent);
+}
 .issueTitle {
   font-weight: 600;
 }

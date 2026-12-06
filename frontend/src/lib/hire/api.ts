@@ -280,6 +280,26 @@ export type OperatorJob = {
   failure?: string;
 };
 
+/** Why the stake vault would refuse one of the operator's agents a new job now. */
+export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED" | "OPERATOR_UNDER_STAKED";
+
+/** `GET /operator/stake`: the operator's vault position read now (USDC base units) and whether each agent can take a job. */
+export type OperatorStake = {
+  operatorId: string;
+  operator: string;
+  minLockUsdc: string;
+  stakeUsdc: string;
+  freeUsdc: string;
+  debtUsdc: string;
+  locks: number;
+  frozenUsdc?: string;
+  allowanceUsdc?: string;
+  withdrawRequest?: { amountUsdc: string; availableAt: number };
+  lockBufferBps?: string;
+  withdrawHoldSec?: number;
+  agents: { agentId: string; priceCents: number; requiredFreeUsdc?: string; refusal?: StakeRefusal }[];
+};
+
 /** The latest proof-of-reserves report, or null before the first one is written (404). */
 export async function getReserves(): Promise<ReservesReport | null> {
   try {
@@ -293,3 +313,13 @@ export async function getReserves(): Promise<ReservesReport | null> {
 export const getLedger = (agentId: string): Promise<AgentLedger> => call<AgentLedger>(`/audit/agents/${encodeURIComponent(agentId)}/ledger`);
 
 export const getOperatorJobs = (token: string): Promise<OperatorJob[]> => call<OperatorJob[]>("/operator/jobs", { headers: auth(token) });
+
+/** The operator's own stake; null when this service has no stake vault or the operator no stake position yet (404). */
+export async function getOperatorStake(token: string): Promise<OperatorStake | null> {
+  try {
+    return await call<OperatorStake>("/operator/stake", { headers: auth(token) });
+  } catch (e) {
+    if (e instanceof CardApiError && e.status === 404) return null;
+    throw e;
+  }
+}
