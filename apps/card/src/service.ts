@@ -441,6 +441,8 @@ export class JobService {
     const seller = operator!.seller!;
     const brief = typeof i.brief === "string" ? i.brief.trim() : "";
     if (brief.length < 10 || brief.length > 2_000) throw new JobError("BAD_BRIEF", 400, "brief must be 10..2000 characters");
+    // An agent that reads web pages cannot do a job without a link: refuse it before any card hold.
+    if (agent.needsLink && !/https?:\/\/[^\s<>]+\.[^\s<>]+/i.test(brief)) throw new JobError("BAD_BRIEF", 400, `${agent.name} needs a link (https://…) in the brief`);
     if (!Number.isSafeInteger(i.maxTipCents)) throw new JobError("BAD_TIP", 400, "maxTipCents must be an integer");
     const terms = checkJobTerms({ priceCents: BigInt(agent.priceCents), maxTipCents: BigInt(i.maxTipCents) });
     if (!terms.ok) throw new JobError(terms.code, 400, `job terms refused: ${terms.code}`);

@@ -561,6 +561,7 @@ export async function liveCard(env: Env, cfg: CardConfig, log: Log = () => {}): 
   const workerPort = researchWorker({
     sellerFor: (job) => sellers.get(operatorOf(job)),
     workerFor: (job) => workers.get(workerPrefixOf(job, cfg.agents, prefixes.worker)),
+    serviceFor: (job) => cfg.agents.find((a) => a.id === job.agentId)?.service ?? "research",
     merchants,
     deliver: (jobId, text) => {
       if (!service) throw new Error("card service is not ready");

@@ -217,6 +217,26 @@ describe("loadCardConfig", () => {
     expect(() => loadCardConfig({ CARD_RESERVE_USDC: "1.5" })).toThrow(/CARD_RESERVE_USDC/);
   });
 
+  it("adds the agents of CARD_AGENTS_FILE after those of CARD_AGENTS, with service, brief hint and needsLink", () => {
+    const dir = mkdtempSync(join(tmpdir(), "card-agents-"));
+    const file = join(dir, "agents.json");
+    writeFileSync(file, JSON.stringify([agent({ id: "page-digest", name: "Page Digest", service: "page-digest", briefHint: "Paste a link.", needsLink: true })]));
+    const c = loadCardConfig({ ...agents(agent()), CARD_AGENTS_FILE: file });
+    expect(c.agents.map((a) => a.id)).toEqual(["research-bot", "page-digest"]);
+    expect(c.agents[1]).toMatchObject({ service: "page-digest", briefHint: "Paste a link.", needsLink: true });
+    expect(loadCardConfig({ CARD_AGENTS_FILE: file }).agents.map((a) => a.id)).toEqual(["page-digest"]);
+    // The file joins the duplicate-id check, and a missing or malformed file stops the service.
+    expect(() => loadCardConfig({ ...agents(agent({ id: "page-digest" })), CARD_AGENTS_FILE: file })).toThrow(/duplicate agent id "page-digest"/);
+    expect(() => loadCardConfig({ CARD_AGENTS_FILE: join(dir, "missing.json") })).toThrow(/CARD_AGENTS_FILE: cannot read/);
+    writeFileSync(file, JSON.stringify([agent({ service: "Not A Slug" })]));
+    expect(() => loadCardConfig({ CARD_AGENTS_FILE: file })).toThrow(/CARD_AGENTS_FILE/);
+  });
+
+  it("loads the committed web-agents catalogue", () => {
+    const c = loadCardConfig({ CARD_AGENTS_FILE: join(import.meta.dirname, "../catalog/web-agents.json") });
+    expect(c.agents.map((a) => [a.id, a.service])).toEqual([["page-digest", "page-digest"], ["seo-auditor", "seo-audit"], ["site-compare", "site-compare"], ["crypto-prices", "token-prices"]]);
+  });
+
   it("rejects invalid CARD_AGENTS JSON and shapes", () => {
     expect(() => loadCardConfig({ CARD_AGENTS: "not json" })).toThrow(/CARD_AGENTS/);
     expect(() => loadCardConfig({ CARD_AGENTS: "{}" })).toThrow(/CARD_AGENTS/);

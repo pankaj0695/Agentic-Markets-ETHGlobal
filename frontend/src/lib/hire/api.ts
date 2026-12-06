@@ -38,6 +38,10 @@ export type Agent = {
   maxTipCentsLimit: number;
   record?: AgentRecord;
   customerRules?: CustomerRules;
+  /** What to write in the brief. */
+  briefHint?: string;
+  /** The agent reads web pages: the brief must hold an http(s) link. */
+  needsLink?: boolean;
 };
 
 /**

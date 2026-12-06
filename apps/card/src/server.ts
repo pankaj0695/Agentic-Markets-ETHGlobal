@@ -184,6 +184,8 @@ export function createCardApp(d: CardAppDeps): express.Express {
         // Reputation on both sides: the agent's own record, and the operator's rules for which cards it works for.
         record: d.service.agentRecord(a.id),
         customerRules: d.service.agentRules(a.id),
+        ...(a.briefHint ? { briefHint: a.briefHint } : {}),
+        ...(a.needsLink ? { needsLink: true } : {}),
       })),
     );
   });

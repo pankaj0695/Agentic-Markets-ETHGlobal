@@ -42,7 +42,7 @@ const GOOD = "A report on Hedera stablecoin payments, see https://example.com/he
 const BAD = "too short";
 const BRIEF = "Summarise USDC payments on Hedera";
 
-function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: FakeJudge; vault?: { stake?: bigint; reserve?: bigint }; recheck?: () => Promise<void> } = {}) {
+function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: FakeJudge; vault?: { stake?: bigint; reserve?: bigint }; recheck?: () => Promise<void>; agents?: AgentOffer[] } = {}) {
   let t = T0;
   const clock = {
     now: () => t,
@@ -60,7 +60,7 @@ function setup(o: { stake?: bigint; reserve?: bigint; payout?: boolean; judge?: 
     createRatePerMin: 6,
     maxUnpaidPerClient: 5,
     trustProxy: false,
-    agents: [agent, bigAgent],
+    agents: o.agents ?? [agent, bigAgent],
     operators,
   };
   const store = new JobStore();
@@ -189,6 +189,14 @@ describe("createJob", () => {
     await expectJobError(h.service.createJob({ ...ok, maxTipCents: 1.5 }), "BAD_TIP", 400);
     expect(h.store.list()).toEqual([]);
     expect((await h.service.createJob({ ...ok, brief: "x".repeat(2_000), maxTipCents: 600 })).jobId).toMatch(/^job_/);
+  });
+
+  it("refuses a brief without a link for an agent that reads web pages, before any hold", async () => {
+    const h = setup({ agents: [{ ...agent, needsLink: true }, bigAgent] });
+    await expectJobError(h.service.createJob({ agentId: "research-bot", brief: "Digest the CredETH landing page please", maxTipCents: 0 }), "BAD_BRIEF", 400);
+    expect(h.store.list()).toEqual([]);
+    await h.service.createJob({ agentId: "research-bot", brief: "Digest https://credeth.vercel.app for a new lender", maxTipCents: 0 });
+    expect(h.store.list()).toHaveLength(1);
   });
 });
 

@@ -41,6 +41,8 @@ export function researchWorker(o: {
   sellerFor(job: Job): Promise<Pick<SellerAgent, "setBudgets">>;
   /** The worker identity that buys for the job's agent. */
   workerFor(job: Job): Promise<WorkerIdentity>;
+  /** The catalogue service bought for the job's agent (default `research`). */
+  serviceFor?(job: Job): string;
   merchants: Address[];
   /** `JobService.deliver`. */
   deliver(jobId: string, text: string): Promise<unknown>;
@@ -160,7 +162,7 @@ export function researchWorker(o: {
     }
     const seller = await o.sellerFor(job);
     await seller.setBudgets(id, [{ worker: lane.worker.address, alloc: funded, maxPerTx: funded, maxDaily: funded, merchants: [...o.merchants] }]);
-    const request: PurchaseRequest = { id, service: "research", budgetHint: funded, purchaseId: job.id, query: job.brief };
+    const request: PurchaseRequest = { id, service: o.serviceFor?.(job) ?? "research", budgetHint: funded, purchaseId: job.id, query: job.brief };
     let outcome: PurchaseOutcome;
     try {
       outcome = await worker.buy(request);
@@ -182,7 +184,7 @@ export function researchWorker(o: {
       } else if (outcome.stage === "pay") {
         log("card worker: payment refused; the reservation may be left open until it expires", { jobId: job.id, code: outcome.code });
       }
-      throw new Error(`research purchase rejected at ${outcome.stage}: ${outcome.code}`);
+      throw new Error(`${request.service} purchase rejected at ${outcome.stage}: ${outcome.code}`);
     }
     await report(job.id, outcome);
     if (outcome.status === "committed") return outcome.body;
@@ -221,7 +223,7 @@ export function researchWorker(o: {
       if (funded <= 0n) throw new Error(`job ${job.id} has no funded amount (${job.fundedUsdc})`);
       const lane = laneOf(await o.workerFor(job));
       const body = await serial(lane, () => purchase(lane, job, id, funded));
-      await o.deliver(job.id, composeReport(job.brief, body));
+      await o.deliver(job.id, composeReport(job.brief, body, REPORT_TITLES[o.serviceFor?.(job) ?? "research"]));
     },
   };
 }
@@ -310,15 +312,26 @@ function splitFields(body: Record<string, unknown>): { lines: string[]; rest: Re
   return { lines, rest };
 }
 
+/** The report's title line for each catalogue service; unknown services read "Research report". */
+export const REPORT_TITLES: Record<string, string> = {
+  research: "Research report",
+  "page-digest": "Page digest",
+  "seo-audit": "SEO audit",
+  "site-compare": "Site comparison",
+  "token-prices": "Price snapshot",
+};
+
 /**
- * The purchased body as a plain-text report: a title line with the brief, the body's text fields followed by its
- * other fields as JSON under "Details" (a string body is its own text; any other shape is indented JSON), then every
- * URL found anywhere in the body under "Sources".
+ * The purchased body as a plain-text report: a title line with the brief, then the body. A body with a `report` string
+ * is that text; otherwise the body's text fields followed by its other fields as JSON under "Details" (a string body is
+ * its own text; any other shape is indented JSON). Then every URL found anywhere in the body under "Sources".
  */
-export function composeReport(brief: string, purchased: unknown): string {
+export function composeReport(brief: string, purchased: unknown, title = "Research report"): string {
   let body: string;
   const fields = isPlainObject(purchased) ? splitFields(purchased) : undefined;
-  if (typeof purchased === "string") {
+  if (isPlainObject(purchased) && typeof purchased.report === "string" && purchased.report.trim()) {
+    body = purchased.report.trim();
+  } else if (typeof purchased === "string") {
     body = purchased.trim() || "(no content)";
   } else if (fields && fields.lines.length > 0) {
     body = fields.lines.join("\n\n");
@@ -328,5 +341,5 @@ export function composeReport(brief: string, purchased: unknown): string {
   }
   const urls = urlsIn(purchased);
   const sources = urls.length > 0 ? urls.map((u) => `- ${u}`).join("\n") : "(none found)";
-  return [`Research report: ${brief.replace(/\s+/g, " ").trim()}`, "", body, "", `Sources:\n${sources}`].join("\n");
+  return [`${title}: ${brief.replace(/\s+/g, " ").trim()}`, "", body, "", `Sources:\n${sources}`].join("\n");
 }

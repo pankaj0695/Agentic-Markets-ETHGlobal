@@ -1,0 +1,55 @@
+[
+  {
+    "id": "page-digest",
+    "name": "Page Digest",
+    "operatorId": "default",
+    "description": "Reads a live web page and returns its outline, key points, keywords and links.",
+    "priceCents": 500,
+    "stakeUsdc": "0",
+    "maxDurationSec": 3600,
+    "criteria": { "minChars": 200, "minSources": 1, "mustInclude": [] },
+    "service": "page-digest",
+    "briefHint": "Paste the link of the page to digest (https://…) and say what you want from it.",
+    "needsLink": true
+  },
+  {
+    "id": "seo-auditor",
+    "name": "SEO Auditor",
+    "operatorId": "default",
+    "description": "Runs a 12-point SEO check on a live page: title, description, headings, alt text, canonical, social tags, with what to fix first.",
+    "priceCents": 600,
+    "stakeUsdc": "0",
+    "maxDurationSec": 3600,
+    "criteria": { "minChars": 200, "minSources": 1, "mustInclude": [] },
+    "service": "seo-audit",
+    "briefHint": "Paste the link of the page to audit (https://…).",
+    "needsLink": true,
+    "customerRules": { "maxChargebacks": 1 }
+  },
+  {
+    "id": "site-compare",
+    "name": "Site Compare",
+    "operatorId": "default",
+    "description": "Compares two or three live web pages side by side: titles, length, structure, links and what each covers.",
+    "priceCents": 700,
+    "stakeUsdc": "0",
+    "maxDurationSec": 3600,
+    "criteria": { "minChars": 200, "minSources": 1, "mustInclude": [] },
+    "service": "site-compare",
+    "briefHint": "Paste two or three links to compare (https://…), for example your page and a competitor's.",
+    "needsLink": true,
+    "customerRules": { "newCustomerMaxCents": 5000, "maxRejects": { "rejects": 4, "ofLast": 5 } }
+  },
+  {
+    "id": "crypto-prices",
+    "name": "Crypto Price Snapshot",
+    "operatorId": "default",
+    "description": "Live USD prices and 24-hour change for the tokens you name, from CoinGecko. Not financial advice.",
+    "priceCents": 500,
+    "stakeUsdc": "0",
+    "maxDurationSec": 3600,
+    "criteria": { "minChars": 200, "minSources": 1, "mustInclude": [] },
+    "service": "token-prices",
+    "briefHint": "Name the tokens to price, for example BTC, ETH, HBAR, SOL (up to 10)."
+  }
+]

@@ -43,6 +43,12 @@ export type AgentOffer = {
   stakeUsdc: string;
   /** Who the agent works for, by the card's record (`CustomerRules`); rules the operator sets through its API replace these. */
   customerRules?: CustomerRules;
+  /** The merchant catalogue service its worker buys for each job (default `research`). */
+  service?: string;
+  /** What to write in the brief, shown on the hire page. */
+  briefHint?: string;
+  /** The brief must hold an http(s) link (the agent reads web pages): a brief without one is refused at creation. */
+  needsLink?: boolean;
 };
 
 export type CardConfig = {
@@ -137,6 +143,9 @@ const agentSchema = z.object({
   operatorToken: z.string().min(24).optional(),
   stakeUsdc: baseUnits,
   customerRules: customerRulesSchema.optional(),
+  service: slug.optional(),
+  briefHint: z.string().min(1).max(300).optional(),
+  needsLink: z.boolean().optional(),
 });
 
 const fail = (name: string, detail: string): never => {
@@ -179,9 +188,18 @@ function parseOperators(raw: string | undefined, legacySeller: string): Operator
  * `CARD_AGENTS`. Each agent belongs to an operator: with `CARD_OPERATORS` it must name one (`operatorId`), without it
  * it belongs to `default`. An agent without `worker` uses `CARD_WORKER` (default `WORKER_RESEARCH`).
  */
-function parseAgents(raw: string | undefined, operators: OperatorConfig[], explicit: boolean, defaultWorker: string): AgentOffer[] {
-  if (!raw) return [];
-  const parsed = parseArray("CARD_AGENTS", raw, agentSchema);
+function parseAgents(raw: string | undefined, operators: OperatorConfig[], explicit: boolean, defaultWorker: string, file?: string): AgentOffer[] {
+  const parsed = raw ? parseArray("CARD_AGENTS", raw, agentSchema) : [];
+  if (file) {
+    // CARD_AGENTS_FILE: more agents from a JSON file (a committed catalogue), after those of CARD_AGENTS.
+    let text: string;
+    try {
+      text = readFileSync(resolve(file), "utf8");
+    } catch {
+      return fail("CARD_AGENTS_FILE", `cannot read ${file}`);
+    }
+    parsed.push(...parseArray("CARD_AGENTS_FILE", text, agentSchema));
+  }
   const ids = new Set<string>();
   const known = new Set(operators.map((o) => o.id));
   const workerOwner = new Map<string, string>();
@@ -307,7 +325,7 @@ export function loadCardConfig(env: Source): CardConfig {
     ...(stripeSecretKey ? { stripeSecretKey } : {}),
     ...(stripeWebhookSecret ? { stripeWebhookSecret } : {}),
     reserveUsdc: opt(env, "CARD_RESERVE_USDC") ?? "0",
-    agents: parseAgents(opt(env, "CARD_AGENTS"), operators, explicitOperators !== undefined, (opt(env, "CARD_WORKER") ?? "WORKER_RESEARCH").toUpperCase()),
+    agents: parseAgents(opt(env, "CARD_AGENTS"), operators, explicitOperators !== undefined, (opt(env, "CARD_WORKER") ?? "WORKER_RESEARCH").toUpperCase(), opt(env, "CARD_AGENTS_FILE")),
     operators,
     ...(stakeVaultAddress ? { stakeVaultAddress: stakeVaultAddress as Address } : {}),
     ...(governed ? { governed } : {}),

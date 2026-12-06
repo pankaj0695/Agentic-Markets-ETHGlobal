@@ -53,6 +53,7 @@ function fakes(
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
     purchaseFails?: boolean;
+    serviceFor?: (job: Job) => string;
   } = {},
 ) {
   const purchases: { jobId: string; p: unknown }[] = [];
@@ -89,6 +90,7 @@ function fakes(
     sellerFor: async () => seller,
     workerFor: async () => ({ key: "WORKER_RESEARCH", address: WORKER, agent: worker }),
     merchants: [MERCHANT],
+    ...(o.serviceFor ? { serviceFor: o.serviceFor } : {}),
     deliver: async (jobId, text) => {
       calls.push(`deliver ${jobId}`);
       delivered.push({ jobId, text });
@@ -156,6 +158,14 @@ describe("researchWorker: purchases reported for the agent ledger", () => {
 });
 
 describe("researchWorker", () => {
+  it("buys the agent's catalogue service and titles the report after it", async () => {
+    const f = fakes(COMMITTED, { serviceFor: () => "seo-audit" });
+    await f.port.start(financedJob());
+    expect(f.buys.map((b) => b.service)).toEqual(["seo-audit"]);
+    expect(f.delivered).toEqual([{ jobId: JOB, text: composeReport(BRIEF, RESEARCH_BODY, "SEO audit") }]);
+    expect(f.delivered[0]!.text.startsWith(`SEO audit: ${BRIEF}`)).toBe(true);
+  });
+
   it("sets the funded budget, buys research for the brief and delivers the composed report when committed", async () => {
     const f = fakes(COMMITTED);
     await f.port.start(financedJob());
@@ -520,6 +530,11 @@ describe("researchWorker with several worker identities", () => {
 });
 
 describe("composeReport", () => {
+  it("uses a body's report text as the report, under the given title, with its sources", () => {
+    const text = composeReport("Audit https://example.org", { service: "seo-audit", report: "  Score: 9 of 12 checks pass  ", sources: ["https://example.org/"] }, "SEO audit");
+    expect(text).toBe("SEO audit: Audit https://example.org\n\nScore: 9 of 12 checks pass\n\nSources:\n- https://example.org/");
+  });
+
   it("renders a typical research body as a title, its text and a Sources list that passes the evaluator", async () => {
     const report = composeReport(BRIEF, RESEARCH_BODY);
     expect(report.split("\n")[0]).toBe(`Research report: ${BRIEF}`);

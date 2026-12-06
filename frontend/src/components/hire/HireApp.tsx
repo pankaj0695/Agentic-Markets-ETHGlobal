@@ -100,8 +100,19 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
   // The same trimmed text is validated and submitted.
   const trimmedBrief = brief.trim();
   const trimmed = trimmedBrief.length;
-  const briefError = brief.length === 0 ? undefined : trimmed < BRIEF_MIN ? `Write at least ${BRIEF_MIN} characters (${trimmed} so far).` : trimmed > BRIEF_MAX ? `Keep it to at most ${BRIEF_MAX} characters (${trimmed} now).` : undefined;
-  const valid = !!agent && trimmed >= BRIEF_MIN && trimmed <= BRIEF_MAX;
+  // An agent that reads web pages needs a link; the card service refuses the job without one, before any hold.
+  const missingLink = !!agent?.needsLink && !/https?:\/\/[^\s<>]+\.[^\s<>]+/i.test(trimmedBrief);
+  const briefError =
+    brief.length === 0
+      ? undefined
+      : trimmed < BRIEF_MIN
+        ? `Write at least ${BRIEF_MIN} characters (${trimmed} so far).`
+        : trimmed > BRIEF_MAX
+          ? `Keep it to at most ${BRIEF_MAX} characters (${trimmed} now).`
+          : missingLink
+            ? `${agent!.name} reads web pages: include a link (https://…).`
+            : undefined;
+  const valid = !!agent && trimmed >= BRIEF_MIN && trimmed <= BRIEF_MAX && !missingLink;
   const maxHold = agent ? agent.priceCents + tip : 0;
 
   function pickAgent(id: string) {
@@ -184,10 +195,10 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
               onChange={(e) => setBrief(e.target.value)}
               aria-invalid={briefError ? true : undefined}
               aria-describedby="brief-help"
-              placeholder="Describe the work, the audience and anything it must include."
+              placeholder={agent?.briefHint ?? "Describe the work, the audience and anything it must include."}
             />
             <p id="brief-help" className={briefError ? styles.fieldError : styles.hint}>
-              {briefError ?? `${BRIEF_MIN} to ${BRIEF_MAX} characters.`}
+              {briefError ?? (agent?.briefHint ? `${agent.briefHint} ${BRIEF_MIN} to ${BRIEF_MAX} characters.` : `${BRIEF_MIN} to ${BRIEF_MAX} characters.`)}
             </p>
           </div>
 

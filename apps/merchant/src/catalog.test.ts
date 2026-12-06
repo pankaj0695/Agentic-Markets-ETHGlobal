@@ -28,7 +28,20 @@ describe("GET /catalog", () => {
           network: "hedera:testnet",
           payTo: "0.0.7777",
         },
+        ...["page-digest", "seo-audit", "site-compare", "token-prices"].map((name) => expect.objectContaining({ name, url: `https://merchant.example/${name}?q=`, payTo: "0.0.7777" })),
       ],
     });
+  });
+
+  it("serves no web-data report without payment, like research", async () => {
+    // The facilitator here is unreachable, so the payment middleware answers an error: the point is that no handler runs.
+    const app = createMerchantApp(env, { publicUrl: "https://merchant.example" });
+    const research = await request(app).get("/research?topic=x");
+    expect(research.status).not.toBe(200);
+    for (const name of ["page-digest", "seo-audit", "site-compare", "token-prices"]) {
+      const res = await request(app).get(`/${name}?q=${encodeURIComponent("https://example.org")}`);
+      expect(res.status).toBe(research.status);
+      expect(res.body.report).toBeUndefined();
+    }
   });
 });
