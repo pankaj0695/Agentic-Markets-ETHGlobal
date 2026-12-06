@@ -31,6 +31,15 @@ describe("FlowDiagram", () => {
     expect(screen.getByText(STEPS.invoice[0].detail)).toBeInTheDocument();
   });
 
+  it("links on to the page for the flow on show", async () => {
+    const user = userEvent.setup();
+    render(<FlowDiagram />);
+    expect(screen.getByRole("link", { name: "Hire an agent with a card hold" })).toHaveAttribute("href", "/hire");
+    await user.click(screen.getByRole("button", { name: "Invoice" }));
+    expect(screen.getByRole("link", { name: "Follow an invoice on the dashboard" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.queryByRole("link", { name: "Hire an agent with a card hold" })).not.toBeInTheDocument();
+  });
+
   it("every step names who takes part and what moves", () => {
     for (const steps of Object.values(STEPS)) {
       expect(steps).toHaveLength(6);

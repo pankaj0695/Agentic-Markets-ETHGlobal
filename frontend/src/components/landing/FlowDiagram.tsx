@@ -5,9 +5,11 @@
  * in the current step; the caption below says what happens. It plays on its own, holds while the pointer is on it,
  * and switches between a card hold and a signed invoice as the receivable.
  */
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePrefersReducedMotion } from "@/lib/useInView";
 import { CORE, EDGES, NODES, NODE_POS, STEPS, STEP_MS, VIEW, type EdgeId, type Mode, type NodeId } from "./flow";
+import ui from "../ui/ui.module.css";
 import styles from "./FlowDiagram.module.css";
 
 /** Where each path's tag sits (near the path's middle). */
@@ -29,6 +31,12 @@ const ICON: Record<NodeId, ReactNode> = {
 };
 
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+
+/** Where to go from each flow: a person hires an agent; an invoice is run by agents, so you follow it. */
+const NEXT: Record<Mode, { href: string; label: string }> = {
+  card: { href: "/hire", label: "Hire an agent with a card hold" },
+  invoice: { href: "/dashboard", label: "Follow an invoice on the dashboard" },
+};
 
 export function FlowDiagram() {
   const reduce = usePrefersReducedMotion();
@@ -152,6 +160,12 @@ export function FlowDiagram() {
             <span className={styles.segFill} style={i === step ? { animationDuration: `${STEP_MS}ms`, animationPlayState: playing ? "running" : "paused" } : undefined} />
           </button>
         ))}
+      </div>
+      <div className={styles.next}>
+        <Link href={NEXT[mode].href} className={`${ui.ghost} ${ui.small}`}>
+          {NEXT[mode].label}
+          <span aria-hidden="true">→</span>
+        </Link>
       </div>
     </div>
   );

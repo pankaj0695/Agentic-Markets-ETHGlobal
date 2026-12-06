@@ -332,6 +332,12 @@
   }
 }
 
+.next {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
+}
+
 @container (max-width: 620px) {
   .nodeText small {
     display: none;
