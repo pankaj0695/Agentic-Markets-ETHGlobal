@@ -26,3 +26,6 @@ __pycache__/
 agents/data/
 apps/bridge/data/
 apps/card/data/
+
+# GCP deploy: the hosted Stripe webhook signing secret
+deploy/gcp/.stripe-webhook-secret

@@ -1,0 +1,18 @@
+# Public HTTPS for the CredETH backend. DOMAIN is e.g. 34-100-202-7.sslip.io (a free wildcard DNS name for the VM's
+# static IP); Caddy gets a Let's Encrypt certificate for each host on first request.
+
+api.{$DOMAIN} {
+	reverse_proxy mcp:4030
+}
+
+auth.{$DOMAIN} {
+	reverse_proxy auth:4020
+}
+
+card.{$DOMAIN} {
+	reverse_proxy card:4050
+}
+
+bridge.{$DOMAIN} {
+	reverse_proxy bridge:4040
+}

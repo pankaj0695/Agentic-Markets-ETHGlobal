@@ -1,0 +1,201 @@
+# CredETH backend on one VM (deploy/gcp/README.md). Run from /opt/credeth/src/deploy/gcp with
+#   docker compose --env-file /opt/credeth/deploy.conf up -d
+# deploy.conf sets DOMAIN (e.g. 34-100-202-7.sslip.io), FRONTEND_URL and CORS_ORIGINS.
+#
+# Every service reaches the others through their public https URLs (token audiences and issuers must match them).
+# Inside Docker those names resolve to the caddy container (network aliases below), so the traffic stays on the VM.
+# Secrets: /opt/credeth/secrets/.env and .env.accounts are mounted where the code's dotenv loader looks for them
+# (/app/.env, /app/.env.accounts); `environment:` values win over them. The attestors never see those files.
+
+name: credeth
+
+x-app: &app
+  image: credeth-backend:latest
+  restart: unless-stopped
+  init: true
+  networks: [credeth]
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+x-secrets: &secrets
+  - /opt/credeth/secrets/.env:/app/.env:ro
+  - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+
+x-urls: &urls
+  HOST: 0.0.0.0
+  AUTH_ISSUER: https://auth.${DOMAIN}
+  MCP_RESOURCE_URL: https://api.${DOMAIN}/mcp
+  BRIDGE_URL: http://bridge:4040
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/credeth/data/caddy:/data
+    networks:
+      credeth:
+        aliases:
+          - api.${DOMAIN}
+          - auth.${DOMAIN}
+          - card.${DOMAIN}
+          - bridge.${DOMAIN}
+
+  auth:
+    <<: *app
+    working_dir: /app/apps/auth-server
+    command: ["pnpm", "start"]
+    environment:
+      <<: *urls
+      AUTH_PORT: "4020"
+      AUTH_DEMO_GRANT: ${AUTH_DEMO_GRANT:-false}
+    volumes:
+      - /opt/credeth/secrets/.env:/app/.env:ro
+      - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+      - /opt/credeth/data/auth:/app/apps/auth-server/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4020/health"]
+      interval: 15s
+      start_period: 60s
+
+  mcp:
+    <<: *app
+    working_dir: /app/apps/mcp-server
+    command: ["pnpm", "start"]
+    depends_on: [auth, caddy]
+    environment:
+      <<: *urls
+      MCP_PORT: "4030"
+      MERCHANT_PORT: "3003"
+      AGENT_KEYS_IN_PROCESS: "true"
+      CREDETH_LLM_PROVIDER: heuristic
+      MERCHANT_ORIGINS: ${MERCHANT_ORIGINS}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      DATA_DIR: /data/mcp
+    volumes:
+      - /opt/credeth/secrets/.env:/app/.env:ro
+      - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+      - /opt/credeth/data/mcp:/data/mcp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4030/health"]
+      interval: 15s
+      start_period: 120s
+
+  # The demo x402 merchant shares the MCP container's network: the MCP server always admits
+  # http://localhost:$MERCHANT_PORT for the demo merchant account.
+  merchant:
+    image: credeth-backend:latest
+    restart: unless-stopped
+    init: true
+    network_mode: "service:mcp"
+    depends_on: [mcp]
+    working_dir: /app/apps/merchant
+    command: ["pnpm", "start"]
+    environment:
+      MERCHANT_PORT: "3003"
+    volumes: *secrets
+
+  # A second copy of the (stateless) demo merchant inside the card container's network: the card service's
+  # research worker buys from http://localhost:$MERCHANT_PORT/catalog, as it does locally.
+  card-merchant:
+    image: credeth-backend:latest
+    restart: unless-stopped
+    init: true
+    network_mode: "service:card"
+    depends_on: [card]
+    working_dir: /app/apps/merchant
+    command: ["pnpm", "start"]
+    environment:
+      MERCHANT_PORT: "3003"
+    volumes: *secrets
+
+  attestor-1: &attestor
+    <<: *app
+    working_dir: /app
+    command: ["pnpm", "card:attestor"]
+    environment:
+      HOST: 0.0.0.0
+      SIGNER_ENV_FILE: /signers/attestor-1.env
+    volumes:
+      - /opt/credeth/data/signers:/signers
+  attestor-2:
+    <<: *attestor
+    environment:
+      HOST: 0.0.0.0
+      SIGNER_ENV_FILE: /signers/attestor-2.env
+  attestor-3:
+    <<: *attestor
+    environment:
+      HOST: 0.0.0.0
+      SIGNER_ENV_FILE: /signers/attestor-3.env
+
+  card:
+    <<: *app
+    working_dir: /app/apps/card
+    command: ["pnpm", "start"]
+    depends_on: [mcp, attestor-1, attestor-2, attestor-3]
+    # CARD_ATTESTOR_URLS, CARD_HCS_TOPIC_ID and STRIPE_WEBHOOK_SECRET (rendered by render-env.sh)
+    env_file: /opt/credeth/runtime/card.env
+    environment:
+      <<: *urls
+      CARD_PORT: "4050"
+      CARD_STACK_FILE: /app/deployments/testnet/card-stack.json
+      CARD_STAKE_CONTROLLER: COSIGNER
+      CARD_DB_FILE: /data/card/card.db
+      CARD_DATA_FILE: data/demo/card.json
+      # The web-data agents (Page Digest, SEO Auditor, Site Compare, Crypto Price Snapshot), after those of CARD_AGENTS.
+      CARD_AGENTS_FILE: /app/apps/card/catalog/web-agents.json
+      CARD_PUBLIC_URL: ${FRONTEND_URL}
+      CARD_CORS_ORIGINS: ${CORS_ORIGINS}
+      CARD_TRUST_PROXY: "true"
+    volumes:
+      - /opt/credeth/secrets/.env:/app/.env:ro
+      - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+      - /opt/credeth/data/card:/data/card
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4050/health"]
+      interval: 15s
+      start_period: 120s
+
+  # Needs deployments/base-sepolia/treasury.json and topup.json (docs/BLOXCHAIN.md section 3): start it with
+  # `--profile treasury` once the Bloxchain treasury is provisioned and the TopUp contract deployed.
+  bridge:
+    <<: *app
+    working_dir: /app/apps/bridge
+    command: ["pnpm", "start"]
+    depends_on: [mcp]
+    profiles: ["treasury"]
+    environment:
+      <<: *urls
+      BRIDGE_PORT: "4040"
+      BRIDGE_DATA_FILE: /data/bridge/bridge.json
+      CORS_ORIGINS: ${CORS_ORIGINS}
+    volumes:
+      - /opt/credeth/secrets/.env:/app/.env:ro
+      - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+      - /opt/credeth/data/bridge:/data/bridge
+
+  # The Credit Officer, watching every OFFICER_INTERVAL_SEC. Its HCS-14 identity record is kept on the data disk so a
+  # restart does not publish a second identity.
+  officer:
+    <<: *app
+    working_dir: /app/agents
+    command: ["pnpm", "officer"]
+    depends_on: [mcp]
+    profiles: ["officer"]
+    environment:
+      <<: *urls
+      CREDETH_LLM_PROVIDER: anthropic
+    volumes:
+      - /opt/credeth/secrets/.env:/app/.env:ro
+      - /opt/credeth/secrets/.env.accounts:/app/.env.accounts:ro
+      - /opt/credeth/data/officer:/app/agents/data
+      - /opt/credeth/data/officer-identity.json:/app/deployments/testnet/officer.json
+
+networks:
+  credeth: {}
