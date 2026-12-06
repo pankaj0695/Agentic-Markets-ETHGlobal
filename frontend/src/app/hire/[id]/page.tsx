@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { JobStatus } from "@/components/hire/JobStatus";
 
 export const metadata: Metadata = {
-  title: "Your job - Cash2ETH",
+  title: "Your job · Cash2ETH",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

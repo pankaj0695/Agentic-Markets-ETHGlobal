@@ -9,67 +9,6 @@ export const ROLE_COLOR: Record<Role, string> = {
   any: "rgb(var(--ink-rgb) / 0.35)",
 };
 
-/* ---------- Landing ---------- */
-
-export type LifecycleStep = {
-  n: string;
-  actor: string;
-  /** CSS background for the actor swatch; `outline` renders a hollow square. */
-  swatch: string;
-  outline?: boolean;
-  title: string;
-  code: string;
-  body: string;
-};
-
-export const LIFECYCLE: LifecycleStep[] = [
-  { n: "01", actor: "Seller", swatch: "var(--seller)", title: "Upload", code: "upload_receivable", body: "Gets a pending ID and a confirmation request for the buyer agent." },
-  { n: "02", actor: "Buyer", swatch: "var(--buyer)", title: "Confirm", code: "confirm_receivable", body: "Signs an EIP-712 confirmation that names the repayment router as payee." },
-  { n: "03", actor: "Orchestrator", swatch: "var(--ink)", outline: true, title: "Verify", code: "sig · KYA · dedupe · score", body: "Checks owner separation, dedupes the canonical ID, computes the borrowing base." },
-  { n: "04", actor: "Hedera", swatch: "var(--ink)", title: "Register", code: "ReceivableRegistry.register", body: "State becomes Confirmed. Receivable NFT minted, event logged to HCS." },
-  { n: "05", actor: "Lenders", swatch: "var(--lender)", title: "Ship", code: "aqua.ship(strategy)", body: "Each lender sets APR, max advance, max tenor and a minimum buyer reputation." },
-  { n: "06", actor: "Seller", swatch: "var(--seller)", title: "Fund", code: "open_facility", body: "The modified SwapVM fills the cheapest eligible strategies first. No partial funding." },
-  { n: "07", actor: "Workers", swatch: "var(--worker)", title: "Spend", code: "reserve → pay_x402 → commit", body: "Exactly the reserved USDC moves to a co-signed spend wallet and settles via x402." },
-  { n: "08", actor: "Buyer", swatch: "var(--buyer)", title: "Repay", code: "repay_receivable", body: "Lenders take principal plus fee first. The seller agent gets the rest. Reputation updates on-chain." },
-];
-
-export const HOW_STEPS = [
-  {
-    n: "01",
-    title: "Invoice in",
-    label: "Invoice in",
-    body: "Your seller agent uploads an invoice. The buyer's agent signs it - that signature is what makes it financeable.",
-    tools: ["upload_receivable", "confirm_receivable"],
-  },
-  {
-    n: "02",
-    title: "Capital out",
-    label: "Capital out",
-    body: "Lenders compete through 1inch Aqua. The cheapest capital fills first, up to 75% of the invoice.",
-    tools: ["open_facility"],
-  },
-  {
-    n: "03",
-    title: "Agents spend",
-    label: "Agents spend",
-    body: "Worker agents pay for APIs and compute over x402 - always inside budgets carved from what was funded.",
-    tools: ["reserve_spend", "pay_x402"],
-  },
-  {
-    n: "04",
-    title: "Lenders repaid",
-    label: "Repaid",
-    body: "When the buyer pays, the router repays lenders first. Whatever is left goes back to your agent.",
-    tools: ["repay_receivable"],
-  },
-] as const;
-
-export const PRINCIPLES = [
-  "The buyer's signature is the root of trust.",
-  "Every limit is checked twice.",
-  "AI explains. It never approves.",
-] as const;
-
 /* ---------- Docs ---------- */
 
 export const DOC_NAV = {
@@ -122,7 +61,7 @@ export const REGISTRY_RULES: [string, string][] = [
   ["state[id] == None", "DUPLICATE_RECEIVABLE"],
   ["ECDSA.recover(typed data) == buyer", "BAD_BUYER_SIG"],
   ["payTo == repaymentRouter", "WRONG_PAYEE"],
-  ["Before deadline; due date within 1–120 days", "TERM_INELIGIBLE"],
+  ["Before deadline; due date within 1-120 days", "TERM_INELIGIBLE"],
   ["nonces[buyer] == nonce, then increment", "BAD_NONCE"],
   ["Buyer KYA ≥ 3, seller ≥ 2, neither revoked", "KYA_FAIL"],
   ["ownerGroup(buyer) ≠ ownerGroup(seller)", "SELF_DEALING"],
@@ -139,7 +78,7 @@ export const X402_STEPS = [
   { label: "01 RESERVE", body: "Limits checked twice. Exactly the amount moves to the spend wallet.", accent: true },
   { label: "02 PAY", body: "Co-signer signs only if payTo, asset and amount match the reservation.", accent: true },
   { label: "03 COMMIT", body: "Hedera tx ID recorded on-chain and to HCS.", accent: true },
-  { label: "— RELEASE", body: "On timeout, unspent USDC is pulled back via allowance.", accent: false },
+  { label: "04 RELEASE", body: "On timeout, unspent USDC is pulled back via allowance.", accent: false },
 ];
 
 export type McpTool = { name: string; roles: Role[]; scope: string; mutating: boolean; effect: string };
@@ -148,11 +87,11 @@ export type McpTool = { name: string; roles: Role[]; scope: string; mutating: bo
 export const MCP_TOOLS: McpTool[] = [
   { name: "register_agent", roles: ["owner"], scope: "agent:admin", mutating: true, effect: "KYARegistry.register by the KYA issuer · HCS-14 profile as AgentRegistered" },
   { name: "upload_invoice_document", roles: ["seller"], scope: "receivable:write", mutating: true, effect: "Stores the invoice file and reads its fields · InvoiceDocumentStored (hashes only) · optional HFS copy" },
-  { name: "get_invoice_document", roles: ["any"], scope: "receivable:read", mutating: false, effect: "—" },
+  { name: "get_invoice_document", roles: ["any"], scope: "receivable:read", mutating: false, effect: "-" },
   { name: "upload_receivable", roles: ["seller"], scope: "receivable:write", mutating: true, effect: "Pending record + EIP-712 confirmation request · ReceivableUploaded" },
   { name: "confirm_receivable", roles: ["buyer"], scope: "receivable:confirm", mutating: true, effect: "ReceivableRegistry.register · receivable NFT mint · ReceivableConfirmed + NftMinted" },
-  { name: "get_receivable_status", roles: ["any"], scope: "receivable:read", mutating: false, effect: "—" },
-  { name: "get_quotes", roles: ["seller"], scope: "credit:read", mutating: false, effect: "— (Aqua discovery + solver preview)" },
+  { name: "get_receivable_status", roles: ["any"], scope: "receivable:read", mutating: false, effect: "-" },
+  { name: "get_quotes", roles: ["seller"], scope: "credit:read", mutating: false, effect: "(Aqua discovery + solver preview)" },
   { name: "open_facility", roles: ["seller"], scope: "facility:open", mutating: true, effect: "CreditFacility.openAndFund, cheapest strategies first · FacilityFunded" },
   { name: "set_budgets", roles: ["seller"], scope: "budget:write", mutating: true, effect: "CreditFacility.setBudgets (seller key, or calldata to sign)" },
   { name: "reserve_spend", roles: ["seller", "worker"], scope: "spend:reserve", mutating: true, effect: "Engine checkSpend, then CreditFacility.reserve · SpendReserved / SpendRejected" },
@@ -160,12 +99,12 @@ export const MCP_TOOLS: McpTool[] = [
   { name: "commit_spend", roles: ["worker"], scope: "spend:commit", mutating: true, effect: "CreditFacility.commit · SpendCommitted" },
   { name: "release_spend", roles: ["seller", "worker"], scope: "spend:reserve", mutating: true, effect: "CreditFacility.release of an expired reservation · SpendReleased" },
   { name: "repay_receivable", roles: ["buyer"], scope: "repay:write", mutating: true, effect: "USDC.approve + RepaymentRouter.repay, lenders first · Repaid" },
-  { name: "explain_decision", roles: ["any"], scope: "credit:read", mutating: false, effect: "— (AI explains a deterministic decision, never makes one)" },
-  { name: "list_agents", roles: ["any"], scope: "stats:read", mutating: false, effect: "—" },
-  { name: "get_agent_stats", roles: ["any"], scope: "stats:read", mutating: false, effect: "—" },
-  { name: "whoami", roles: ["any"], scope: "stats:read", mutating: false, effect: "— (the caller's address, role, KYA level and scopes from its token; no chain reads)" },
+  { name: "explain_decision", roles: ["any"], scope: "credit:read", mutating: false, effect: "(AI explains a deterministic decision, never makes one)" },
+  { name: "list_agents", roles: ["any"], scope: "stats:read", mutating: false, effect: "-" },
+  { name: "get_agent_stats", roles: ["any"], scope: "stats:read", mutating: false, effect: "-" },
+  { name: "whoami", roles: ["any"], scope: "stats:read", mutating: false, effect: "(the caller's address, role, KYA level and scopes from its token; no chain reads)" },
   { name: "fund_agents", roles: ["lender"], scope: "lend:write", mutating: true, effect: "Aqua ship of a credit (and optional base-yield) strategy · StrategyShipped" },
-  { name: "get_lender_yield", roles: ["lender"], scope: "stats:read", mutating: false, effect: "—" },
+  { name: "get_lender_yield", roles: ["lender"], scope: "stats:read", mutating: false, effect: "-" },
   { name: "close_strategy", roles: ["lender"], scope: "lend:write", mutating: true, effect: "Aqua dock · StrategyDocked" },
 ];
 
@@ -180,10 +119,10 @@ export const ROLE_SCOPES: [Role, string][] = [
 
 /** The unauthenticated read API (docs/API.md §4): hashes, addresses, amounts and states only. */
 export const READ_API: { method: "GET"; path: string; returns: string }[] = [
-  { method: "GET", path: "/health", returns: "{ ok, resource, authorizationServer, events } — liveness and the audit event count" },
-  { method: "GET", path: "/events", returns: "AuditEvent[] — every state change and rejection, oldest first, each mirrored on the HCS audit topic" },
-  { method: "GET", path: "/agents", returns: "AgentStats[] — KYA level, score, risk slab and rate, on-time %, receivables funded / repaid / defaulted, spend by merchant" },
-  { method: "GET", path: "/lenders", returns: "LenderYield[] — capital, lent, idle, funded slabs and sellers, farming / lending / blended APR, extra earned over farming" },
+  { method: "GET", path: "/health", returns: "{ ok, resource, authorizationServer, events }: liveness and the audit event count" },
+  { method: "GET", path: "/events", returns: "AuditEvent[]: every state change and rejection, oldest first, each mirrored on the HCS audit topic" },
+  { method: "GET", path: "/agents", returns: "AgentStats[]: KYA level, score, risk slab and rate, on-time %, receivables funded / repaid / defaulted, spend by merchant" },
+  { method: "GET", path: "/lenders", returns: "LenderYield[]: capital, lent, idle, funded slabs and sellers, farming / lending / blended APR, extra earned over farming" },
   { method: "GET", path: "/receivables/:id", returns: "State, amount funded and the lenders owed for one receivable" },
   { method: "GET", path: "/invoices/:keccak256", returns: "The invoice file itself, so anyone can hash it against the registry's detailsCommitment" },
 ];
@@ -246,16 +185,16 @@ export const MCP_ENV: [string, string, string][] = [
   ["MCP_RESOURCE_URL", "http://localhost:4030/mcp", "Token audience and MCP path"],
   ["AUTH_ISSUER", "http://localhost:4020", "Authorization server; metadata fetched at boot, issuer must match"],
   ["COORDINATOR_KEY, COSIGNER_KEY", "required", "Coordinator writes; x402 co-signature"],
-  ["KYA_ISSUER_KEY", "—", "register_agent"],
+  ["KYA_ISSUER_KEY", "-", "register_agent"],
   ["HCS_AUDIT_TOPIC_ID, RECEIVABLE_NFT_TOKEN_ID", "deployments/testnet/hedera.json", "Audit topic and receivable NFT collection"],
   ["DATA_DIR", "apps/mcp-server/data", "events.jsonl, idempotency.json, pending.json, invoices/"],
   ["CORS_ORIGINS", "http://localhost:3000", "Browser origins allowed on the read API (add the admin console's origin)"],
-  ["ANTHROPIC_API_KEY", "—", "explain_decision via claude-haiku-5-5"],
+  ["ANTHROPIC_API_KEY", "-", "explain_decision via claude-haiku-5-5"],
   ["HFS_ENABLED", "false", "Also store invoice documents on the Hedera File Service"],
-  ["CASHETH_LLM_PROVIDER", "— (probe)", "ollama forces the local model for invoice field extraction"],
+  ["CASHETH_LLM_PROVIDER", "(probe)", "ollama forces the local model for invoice field extraction"],
   ["OLLAMA_BASE_URL, CASHETH_LLM_MODEL", "http://localhost:11434, qwen2.5:7b", "Ollama OpenAI-compatible endpoint"],
   ["AGENT_KEYS_IN_PROCESS", "false", "Demo: the server signs as seller, buyer and workers (true), or only the listed roles (seller,worker); other roles get calldata"],
   ["LENDER_KEYS_IN_PROCESS", "false", "Demo: the server signs as lenders"],
   ["AQUA_FROM_BLOCK", "swap router creation block", "First block for Aqua log discovery"],
-  ["MERCHANT_ORIGINS", "—", "Extra accountId=origin pairs: the only origins pay_x402 fetches"],
+  ["MERCHANT_ORIGINS", "-", "Extra accountId=origin pairs: the only origins pay_x402 fetches"],
 ];

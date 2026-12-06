@@ -2,7 +2,6 @@
 
 import { useState, type ReactNode } from "react";
 import { Logo } from "@/components/Logo";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { HCS_TOPIC_ID } from "@/lib/admin/api";
 import type { Range } from "@/lib/admin/derive";
 import type { ConnStatus } from "@/lib/admin/useAdminData";
@@ -38,7 +37,6 @@ export function TopBar({ status, query, onQuery }: { status: ConnStatus; query: 
           <i />
           <span>{conn.label}</span>
         </span>
-        <ThemeToggle variant="icon" />
         <div className={styles.me}>
           <button type="button" className={styles.meBtn} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
             AD

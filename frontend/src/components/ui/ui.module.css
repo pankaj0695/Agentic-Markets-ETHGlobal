@@ -1,0 +1,103 @@
+/* Shared primitives for the Cash2ETH pages: pill buttons, glass chips and panels, the ember gradient text. */
+
+.primary,
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.primary {
+  background: #fff;
+  color: #0b0706;
+  border: 1px solid #fff;
+  box-shadow: 0 8px 30px rgb(255 255 255 / 0.12);
+}
+.primary:hover {
+  color: #0b0706;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 36px rgb(255 140 70 / 0.35);
+}
+.ghost {
+  background: rgb(255 255 255 / 0.03);
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+}
+.ghost:hover {
+  color: var(--ink);
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  background: rgb(var(--accent-rgb) / 0.08);
+}
+.small {
+  height: 38px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+.primary:disabled,
+.ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-bd);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.015));
+  backdrop-filter: blur(14px);
+  font-size: 14px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    0 0 0 3px rgb(var(--accent-rgb) / 0.22),
+    0 0 12px rgb(var(--accent-rgb) / 0.8);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.55);
+  background: rgb(var(--accent-rgb) / 0.08);
+  color: #ffd2b3;
+  font-size: 14px;
+  box-shadow: 0 0 24px rgb(var(--accent-rgb) / 0.15) inset;
+}
+
+.glass {
+  border: 1px solid var(--glass-bd);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.012));
+}
+
+.grad {
+  background: var(--grad-ember);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

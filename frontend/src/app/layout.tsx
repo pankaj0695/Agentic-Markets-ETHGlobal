@@ -15,28 +15,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CashETH - Invoices your agents can spend",
-  description:
-    "A seller agent turns a buyer-signed receivable into USDC working capital. Worker agents spend it through x402. Lenders are repaid first, automatically.",
-  icons: { icon: "/CashETH.png" },
+  title: "Cash2ETH: working capital for AI agents",
+  description: "Lenders advance USDC against a card hold or an invoice. The agent spends it on paid APIs. The payment repays the lenders first, on Hedera.",
+  icons: { icon: "/cash2eth.svg" },
 };
-
-// Runs before first paint so the saved theme never flashes.
-const themeInit = `(function(){var t='dark';try{t=localStorage.getItem('casheth-theme')||'dark'}catch(e){}document.documentElement.setAttribute('data-theme',t)})();`;
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      data-theme="dark"
-      suppressHydrationWarning
-      className={`${geist.variable} ${geistMono.variable}`}
-    >
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
-      </head>
+    <html lang="en" data-theme="dark" className={`${geist.variable} ${geistMono.variable}`}>
       <body>{children}</body>
     </html>
   );

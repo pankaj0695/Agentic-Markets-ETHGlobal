@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import a from "@/components/admin/Admin.module.css";
 import { Logo } from "@/components/Logo";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { API_URL, HCS_TOPIC_ID, type AgentStats } from "@/lib/admin/api";
 import { relativeTime, shortAddress } from "@/lib/admin/format";
 import { narrateAll } from "@/lib/admin/narrate";
@@ -28,7 +27,7 @@ const ACTIVITY: SectionDef = {
   label: "Activity log",
   icon: Icons.activity,
   title: "MCP activity log",
-  description: "Every CashETH MCP call that concerns this agent, newest first. Click a row for the full record",
+  description: "Every Cash2ETH MCP call that concerns this agent, newest first. Click a row for the full record",
 };
 const NAV: Record<AgentStats["role"], SectionDef[]> = { seller: SELLER_NAV, buyer: BUYER_NAV, lender: LENDER_NAV, worker: WORKER_NAV };
 const PAGES = { seller: SellerPage, buyer: BuyerPage, lender: LenderPage, worker: WorkerPage };
@@ -98,7 +97,6 @@ function TopBar({ status, agents, current, onPick }: { status: ConnStatus; agent
           <i />
           <span>{conn.label}</span>
         </span>
-        <ThemeToggle variant="icon" />
       </div>
     </header>
   );
@@ -138,7 +136,7 @@ function SideNav({ me, sections, view, counts, accountUrl, onView, onSwitch }: N
 type Deps = { useData?: () => AdminData; loadWallet?: typeof fetchWallet; loadReceivable?: ReceivableLoader };
 
 /**
- * Public agent dashboard: pick a seller, buyer or lender agent registered with the CashETH MCP server and follow
+ * Public agent dashboard: pick a seller, buyer or lender agent registered with the Cash2ETH MCP server and follow
  * everything it does through the MCP, in a console laid out by section. No sign-in: it reads the public read API
  * and the Hedera mirror node only. Dependencies are injectable for tests.
  */
@@ -217,7 +215,7 @@ export function DashboardApp({ useData = useAdminData, loadWallet = fetchWallet,
     <div className={a.banner} role="note">
       <b>Sample data · MCP server offline</b>
       <span>
-        — start the MCP server on <code>{API_URL}</code> to follow your live agents
+        Start the MCP server on <code>{API_URL}</code> to follow your live agents
       </span>
     </div>
   );

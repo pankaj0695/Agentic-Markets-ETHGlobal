@@ -114,4 +114,4 @@ export function useReceivables(ids: string[], enabled = true, load: ReceivableLo
 }
 
 export const formatHbar = (tinybars: number | undefined): string =>
-  typeof tinybars === "number" ? `${(tinybars / 1e8).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ℏ` : "—";
+  typeof tinybars === "number" ? `${(tinybars / 1e8).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ℏ` : "-";

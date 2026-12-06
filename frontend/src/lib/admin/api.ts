@@ -1,5 +1,5 @@
 /**
- * Typed client for the CashETH read API (docs/API.md section 4), served by apps/mcp-server. No auth.
+ * Typed client for the Cash2ETH read API (docs/API.md section 4), served by apps/mcp-server. No auth.
  * Amounts are USDC base-unit decimal strings.
  */
 

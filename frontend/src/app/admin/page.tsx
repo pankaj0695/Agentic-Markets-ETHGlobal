@@ -7,7 +7,7 @@ import { SESSION_COOKIE, isValidSession } from "@/lib/admin/session";
 import { AdminApp } from "@/components/admin/AdminApp";
 
 export const metadata: Metadata = {
-  title: "Admin console - CashETH",
+  title: "Admin console · Cash2ETH",
   robots: { index: false, follow: false },
 };
 

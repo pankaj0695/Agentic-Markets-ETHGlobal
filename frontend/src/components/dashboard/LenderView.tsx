@@ -162,7 +162,7 @@ function PositionTable({ positions, agents, nowMs, compact }: { positions: Posit
                 <Party address={p.invoice.seller} agents={agents} />
               </td>
               <td className={`${d.num} ${a.mono}`}>{usd(p.principal)}</td>
-              <td className={`${d.num} ${a.mono}`}>{p.aprBps !== undefined ? pct(p.aprBps / 100) : "—"}</td>
+              <td className={`${d.num} ${a.mono}`}>{p.aprBps !== undefined ? pct(p.aprBps / 100) : "-"}</td>
               {!compact && <td className={`${d.num} ${a.mono}`}>{usd(p.fee)}</td>}
               <td>
                 <DueLabel invoice={p.invoice} nowMs={nowMs} />

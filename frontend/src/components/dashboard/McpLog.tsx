@@ -105,7 +105,7 @@ function Details({ e }: { e: AuditEvent }) {
             </code>
           </a>
         ) : (
-          <code>{e.hcsError ? "not published" : "—"}</code>
+          <code>{e.hcsError ? "not published" : "-"}</code>
         )}
       </Field>
     </div>
@@ -171,7 +171,7 @@ export function McpLog({ items, raw, nowMs, agentName, showActor = true }: Props
       </div>
       {!shown.length ? (
         <Empty title={items.length ? "Nothing matches these filters" : "No MCP calls yet"}>
-          {items.length ? undefined : "Calls this agent makes to the CashETH MCP server show up here within seconds."}
+          {items.length ? undefined : "Calls this agent makes to the Cash2ETH MCP server show up here within seconds."}
         </Empty>
       ) : (
         <div className={a.tableWrap} style={{ paddingTop: 0 }}>
@@ -222,7 +222,7 @@ export function McpLog({ items, raw, nowMs, agentName, showActor = true }: Props
                         </span>
                         {item.detail && <span className={d.sub}>{item.detail}</span>}
                       </td>
-                      <td className={`${d.num} ${a.mono}`}>{item.amount ? formatUsdc(item.amount) : "—"}</td>
+                      <td className={`${d.num} ${a.mono}`}>{item.amount ? formatUsdc(item.amount) : "-"}</td>
                       <td>
                         <span className={`${a.chip} ${item.tone === "blocked" ? a.chipBad : item.tone === "warn" ? a.chipWarn : a.chipGood}`}>
                           <i />
@@ -235,7 +235,7 @@ export function McpLog({ items, raw, nowMs, agentName, showActor = true }: Props
                             View ↗
                           </a>
                         ) : (
-                          <span className={a.proofNone}>—</span>
+                          <span className={a.proofNone}>-</span>
                         )}
                       </td>
                     </tr>

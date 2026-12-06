@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { LedgerView } from "@/components/audit/LedgerView";
 
 export const metadata: Metadata = {
-  title: "Agent profit and loss - Cash2ETH",
+  title: "Agent profit and loss · Cash2ETH",
 };
 
 type Params = Promise<{ id: string }>;

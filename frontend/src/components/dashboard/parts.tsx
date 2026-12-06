@@ -87,7 +87,7 @@ export function StateChip({ state }: { state: InvoiceState }) {
 }
 
 export function DueLabel({ invoice, nowMs }: { invoice: Invoice; nowMs: number }) {
-  if (!invoice.dueDate) return <span className={a.when}>—</span>;
+  if (!invoice.dueDate) return <span className={a.when}>-</span>;
   const date = new Date(invoice.dueDate * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const settled = invoice.state === "Repaid" || invoice.state === "Cancelled" || invoice.state === "Rejected";
   const days = daysUntil(invoice.dueDate, nowMs);
@@ -112,7 +112,7 @@ export function InvoiceName({ invoice }: { invoice: Invoice }) {
 
 /** Another party shown by its registered label when known, else its short address. */
 export function Party({ address, agents }: { address?: string; agents: AgentStats[] }) {
-  if (!address) return <span className={a.when}>—</span>;
+  if (!address) return <span className={a.when}>-</span>;
   const known = agents.find((x) => x.address.toLowerCase() === address);
   const name = known?.label || shortAddress(address);
   return (
@@ -129,7 +129,7 @@ export function Proof({ url }: { url?: string }) {
       HashScan ↗
     </a>
   ) : (
-    <span className={a.proofNone}>—</span>
+    <span className={a.proofNone}>-</span>
   );
 }
 

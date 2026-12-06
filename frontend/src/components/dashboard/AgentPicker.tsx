@@ -52,7 +52,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
     e.preventDefault();
     if (!q) return setError("Paste your agent's EVM address (0x…) or UAID, or pick one below.");
     const hit = findAgent(agents, q) ?? (rows.length === 1 ? rows[0] : undefined);
-    if (!hit) return setError("No agent with that address or UAID is registered with the CashETH MCP server.");
+    if (!hit) return setError("No agent with that address or UAID is registered with the Cash2ETH MCP server.");
     setError(undefined);
     onPick(hit.address.toLowerCase());
   };
@@ -61,7 +61,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
     <div className={d.picker}>
       <section className={d.pickHero}>
         <h1>Follow your agent</h1>
-        <p>Track what your seller, buyer or lender agent does through the CashETH MCP server: its wallet, credit, invoices and every tool call, each with Hedera proof.</p>
+        <p>Track what your seller, buyer or lender agent does through the Cash2ETH MCP server: its wallet, credit, invoices and every tool call, each with Hedera proof.</p>
         <form className={d.pickForm} onSubmit={submit} role="search">
           <span className={d.pickIcon}>
             <Icons.search />
@@ -103,7 +103,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
         <header className={d.panelHead}>
           <div>
             <h2>Registered agents</h2>
-            <p>Agents with an on-chain KYA identity on the CashETH MCP server</p>
+            <p>Agents with an on-chain KYA identity on the Cash2ETH MCP server</p>
           </div>
           <span className={a.when}>
             {rows.length} of {agents.length}
@@ -162,7 +162,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, onPick }
                       <td>
                         <ScoreBar score={x.score} />
                       </td>
-                      <td className={a.when}>{seen ? relativeTime(seen, nowMs) : "—"}</td>
+                      <td className={a.when}>{seen ? relativeTime(seen, nowMs) : "-"}</td>
                       <td>
                         <button
                           type="button"

@@ -214,7 +214,7 @@ describe("agentRows", () => {
 
   it("degrades to a dash and survives garbage amounts", () => {
     const rows = agentRows([stats("0xl", "lender", "L"), stats("0xw", "worker", "W", { spendByMerchant: { a: "oops", b: "5" } })], [], [], NOW);
-    expect(rows.find((r) => r.stats.label === "L")!.money).toBe("—");
+    expect(rows.find((r) => r.stats.label === "L")!.money).toBe("-");
     expect(rows.find((r) => r.stats.label === "W")!.money).toBe("$0.00 spent");
   });
 });

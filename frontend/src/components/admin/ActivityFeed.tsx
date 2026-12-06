@@ -12,7 +12,7 @@ type Props = {
 };
 
 /** Plain-English activity rows. Rows are keyed by seq, so the fade-in plays only when a row first mounts (a new action). */
-export function ActivityFeed({ items, nowMs, limit, emptyText = "No activity yet — connect an agent to the MCP server", onSelectAgent }: Props) {
+export function ActivityFeed({ items, nowMs, limit, emptyText = "No activity yet. Connect an agent to the MCP server", onSelectAgent }: Props) {
   const shown = limit ? items.slice(0, limit) : items;
 
   if (!shown.length) return <Empty title={emptyText} />;

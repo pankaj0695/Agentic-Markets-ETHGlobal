@@ -100,7 +100,7 @@ export function AgentDetails({ me, lenders, wallet, log, nowMs }: Pick<RoleViewP
           { label: "Role", value: <span style={{ textTransform: "capitalize" }}>{me.role}</span> },
           { label: "What it does", value: jobOf(me.role, lender) },
           { label: "EVM address", value: <span className={a.mono}>{shortAddress(me.address)}</span>, title: me.address },
-          { label: "Hedera account", value: wallet.accountId ?? "—" },
+          { label: "Hedera account", value: wallet.accountId ?? "-" },
           { label: "UAID", value: <span className={a.mono}>{me.uaid.length > 24 ? `${me.uaid.slice(0, 22)}…` : me.uaid}</span>, title: me.uaid },
           { label: "KYA level", value: `Level ${me.level}` },
           { label: "Credit score", value: `${formatScore(me.score)} · ${scoreBand(me.score).label}` },
@@ -154,7 +154,7 @@ export function ToolUsage({ log, raw, more }: Pick<RoleViewProps, "log" | "raw">
   }, [log, raw]);
   const max = Math.max(1, ...rows.map(([, c]) => c.n));
   return (
-    <Panel title="MCP tools used" description="Calls per CashETH MCP tool" more={more}>
+    <Panel title="MCP tools used" description="Calls per Cash2ETH MCP tool" more={more}>
       {rows.length ? (
         <ul className={d.bars}>
           {rows.slice(0, 7).map(([tool, c]) => (
@@ -182,7 +182,7 @@ const STATUS_TEXT = { live: "Connected", offline: "Unreachable", loading: "Conne
 /** Health of the services the dashboard (and the agent) depend on. */
 export function Connections({ status, wallet, sample, log }: Pick<RoleViewProps, "status" | "wallet" | "sample" | "log">) {
   const rows: { name: string; detail: string; state: "ok" | "warn" | "bad" }[] = [
-    { name: "CashETH MCP server", detail: `Read API · ${STATUS_TEXT[status]}`, state: status === "live" ? "ok" : status === "loading" ? "warn" : "bad" },
+    { name: "Cash2ETH MCP server", detail: `Read API · ${STATUS_TEXT[status]}`, state: status === "live" ? "ok" : status === "loading" ? "warn" : "bad" },
     {
       name: "Hedera mirror node",
       detail: sample ? "Skipped for sample data" : wallet.status === "ok" ? "Wallet balance read" : wallet.status === "loading" ? "Reading…" : "Unavailable",

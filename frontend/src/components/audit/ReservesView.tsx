@@ -89,7 +89,7 @@ export function ReservesView({ deps = defaultDeps }: { deps?: ReservesDeps }) {
         <p className={styles.kicker}>Public audit</p>
         <h1 className={hire.title}>Proof of reserves</h1>
         <p className={styles.lede}>
-          Do the card dollars and the on-chain dollars agree? Every 24 hours the service checks each captured card payment against its settlement on Hedera, and what lenders are owed against the money that backs it. This is the latest report, unedited.
+          Do card dollars and chain dollars agree? Checked every 24 hours. This is the latest report, unedited.
         </p>
       </header>
 

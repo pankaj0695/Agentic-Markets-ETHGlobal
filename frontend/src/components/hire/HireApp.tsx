@@ -4,10 +4,11 @@
  * /hire: choose an agent, describe the job, pick an optional tip and continue to the card checkout. The card is only
  * held; it is charged when the work is delivered and the customer accepts it. Rejecting costs the customer nothing.
  */
-import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { createJob, listAgents, type Agent, type CreatedJob } from "@/lib/hire/api";
 import { dollars, tipOptions } from "@/lib/hire/format";
+import { SiteNav } from "../SiteNav";
+import ui from "../ui/ui.module.css";
 import styles from "./Hire.module.css";
 
 export type HireDeps = {
@@ -38,31 +39,11 @@ function safeCheckoutUrl(raw: string): string | undefined {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The public card pages, linked from every header. */
-const NAV: { href: string; label: string }[] = [
-  { href: "/hire", label: "Hire" },
-  { href: "/audit/agents", label: "Agents" },
-  { href: "/audit/reserves", label: "Reserves" },
-  { href: "/operator", label: "Operators" },
-];
-
-/** Header shared by the customer and public audit pages. `wide` gives tables more room. */
+/** Header and frame shared by the customer and public audit pages. `wide` gives tables more room. */
 export function HireChrome({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className={styles.app}>
-      <header className={styles.bar}>
-        <Link href="/" className={styles.brand}>
-          Cash2ETH
-        </Link>
-        <nav className={styles.nav} aria-label="Card jobs">
-          {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className={styles.navLink}>
-              {n.label}
-            </Link>
-          ))}
-        </nav>
-        <span className={styles.testnet}>Testnet · test cards only</span>
-      </header>
+      <SiteNav />
       <main className={`${styles.main} ${wide ? styles.mainWide : ""}`}>{children}</main>
     </div>
   );
@@ -75,7 +56,7 @@ export function PromiseBanner() {
         ✓
       </span>
       <span>
-        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. If the work does not arrive in time, or you reject it, the hold is released and you pay nothing.
+        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. Late or rejected work costs you nothing.
       </span>
     </p>
   );
@@ -104,6 +85,13 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
       live = false;
     };
   }, [deps]);
+
+  // A brief suggested on the landing page arrives as `?brief=`.
+  useEffect(() => {
+    const suggested = new URLSearchParams(window.location.search).get("brief");
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (suggested) setBrief((cur) => cur || suggested.slice(0, BRIEF_MAX));
+  }, []);
 
   const agent = agents?.find((a) => a.id === agentId);
   const tips = agent ? tipOptions(agent.priceCents, agent.maxTipCentsLimit) : [0];
@@ -143,7 +131,9 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
   return (
     <HireChrome>
       <section className={styles.hero}>
-        <h1 className={styles.title}>Hire an agent, pay only for work you accept</h1>
+        <h1 className={styles.title}>
+          Hire an <span className={ui.grad}>agent</span>
+        </h1>
         <PromiseBanner />
       </section>
 

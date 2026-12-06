@@ -311,7 +311,7 @@ export function lenderOf(lenders: LenderYield[], address: string): LenderYield |
 /* ---------- which MCP tool produced an event ---------- */
 
 /**
- * The CashETH MCP tool behind an audit event. Calls a seller made on its counterparties' behalf carry a derived
+ * The Cash2ETH MCP tool behind an audit event. Calls a seller made on its counterparties' behalf carry a derived
  * `jti` (`<seller jti>:<uuid>`, orchestrator/counterparty.ts), so they are attributed to the seller-driven tool.
  */
 export function toolOf(e: AuditEvent): string {

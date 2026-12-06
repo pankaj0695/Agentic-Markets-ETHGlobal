@@ -1,6 +1,6 @@
 /** Pure display helpers for the admin dashboard. Amount maths stays on decimal strings (no float loss). */
 
-const DASH = "—";
+const DASH = "-";
 
 /** USDC base units (6 decimals, decimal string) -> "$1,234.56", truncated to 2 decimals. */
 export function formatUsdc(units: string | undefined): string {
@@ -68,14 +68,14 @@ export const SCORE_MAX = 750;
 
 /** The advance band the engine gives a score (same thresholds as `advanceFor`). */
 export function scoreBand(score: number): { label: string; advance: string; tone: "good" | "ok" | "warn" | "bad" } {
-  if (!Number.isFinite(score)) return { label: "Unknown", advance: "—", tone: "warn" };
+  if (!Number.isFinite(score)) return { label: "Unknown", advance: "-", tone: "warn" };
   if (score >= 700) return { label: "Excellent", advance: "80% advance", tone: "good" };
   if (score >= 600) return { label: "Good", advance: "75% advance", tone: "ok" };
   if (score >= 500) return { label: "Fair", advance: "60% advance", tone: "warn" };
   return { label: "Below 500", advance: "credit declined", tone: "bad" };
 }
 
-/** "630 / 750"; "—" for a missing or non-numeric score. */
+/** "630 / 750"; "-" for a missing or non-numeric score. */
 export function formatScore(score: number): string {
   return Number.isFinite(score) ? `${Math.round(score)} / ${SCORE_MAX}` : DASH;
 }

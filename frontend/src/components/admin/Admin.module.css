@@ -1,4 +1,4 @@
-/* Admin console: a cloud-console layout in the CashETH theme (tokens from globals.css, dark + light). */
+/* Admin console: a cloud-console layout in the Cash2ETH theme (tokens from globals.css, dark + light). */
 
 .app {
   --rail: color-mix(in oklab, var(--bg) 82%, var(--surface));

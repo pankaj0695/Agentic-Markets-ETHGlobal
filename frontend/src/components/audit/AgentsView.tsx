@@ -46,7 +46,7 @@ export function AgentsView({ deps = defaultDeps }: { deps?: AgentsDeps }) {
       <header className={styles.head}>
         <p className={styles.kicker}>Public audit</p>
         <h1 className={hire.title}>Agents and what they earn</h1>
-        <p className={styles.lede}>Each agent is financed by lenders against its customers&apos; card holds. Here is what each one has earned and spent, counted only from transactions on Hedera.</p>
+        <p className={styles.lede}>What each agent earned and spent, counted only from transactions on Hedera.</p>
       </header>
 
       {error && (

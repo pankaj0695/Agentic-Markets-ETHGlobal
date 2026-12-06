@@ -230,7 +230,7 @@ function moneyOf(a: AgentStats, key: string, all: Narrated[], runs: Run[], lende
       return `${formatUsdc(Object.values(a.spendByMerchant ?? {}).reduce((acc, v) => addUnits(acc, v), "0"))} spent`;
     case "lender": {
       const entry = lenders.find((l) => l.address.toLowerCase() === key);
-      return entry ? `${formatUsdc(entry.lent)} lent` : "—";
+      return entry ? `${formatUsdc(entry.lent)} lent` : "-";
     }
     case "seller": {
       const borrowed = runs
@@ -241,7 +241,7 @@ function moneyOf(a: AgentStats, key: string, all: Narrated[], runs: Run[], lende
     case "buyer":
       return `${formatUsdc(sumAmounts(all.filter((e) => e.type === "Repaid" && e.actor.key === key)))} repaid`;
     default:
-      return "—";
+      return "-";
   }
 }
 

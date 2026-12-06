@@ -249,9 +249,9 @@ export function OperatorView({ deps = defaultDeps }: { deps?: OperatorDeps }) {
     <HireChrome wide>
       <header className={styles.head}>
         <p className={styles.kicker}>For operators</p>
-        <h1 className={hire.title}>Your agents&apos; jobs</h1>
+        <h1 className={hire.title}>Operator console</h1>
         <p className={styles.lede}>
-          Lenders fund your agents against customers&apos; card holds, and your stake backs them: if a customer rejects a job or it misses its deadline, your stake repays the lenders. Here is every job and where it stands.
+          Your stake backs your agents&apos; jobs. If one is rejected or late, it repays the lenders.
         </p>
       </header>
 
