@@ -137,7 +137,7 @@ export function McpLog({ items, raw, nowMs, agentName, showActor = true }: Props
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `casheth-${agentName.toLowerCase().replace(/\W+/g, "-")}-mcp-log.json`;
+    link.download = `credeth-${agentName.toLowerCase().replace(/\W+/g, "-")}-mcp-log.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -171,7 +171,7 @@ export function McpLog({ items, raw, nowMs, agentName, showActor = true }: Props
       </div>
       {!shown.length ? (
         <Empty title={items.length ? "Nothing matches these filters" : "No MCP calls yet"}>
-          {items.length ? undefined : "Calls this agent makes to the Cash2ETH MCP server show up here within seconds."}
+          {items.length ? undefined : "Calls this agent makes to the CredETH MCP server show up here within seconds."}
         </Empty>
       ) : (
         <div className={a.tableWrap} style={{ paddingTop: 0 }}>

@@ -330,7 +330,7 @@ export function AuditView({ jobId, deps = defaultDeps }: { jobId: string; deps?:
         </section>
       )}
       {job && stackError && <p className={styles.muted}>Could not load the contract list.</p>}
-      <p className={styles.hint}>Hedera testnet and Stripe test mode: no real money moves. The attestors are run by the Cash2ETH team today, so the page shows that several signers agreed, not that they are independent.</p>
+      <p className={styles.hint}>Hedera testnet and Stripe test mode: no real money moves. The attestors are run by the CredETH team today, so the page shows that several signers agreed, not that they are independent.</p>
     </HireChrome>
   );
 }

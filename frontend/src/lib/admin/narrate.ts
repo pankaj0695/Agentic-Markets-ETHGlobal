@@ -25,7 +25,7 @@ export type Narrated = {
 
 type Text = { sentence: string; detail: string; tone: Tone };
 
-const MCP_NAME = "Cash2ETH MCP";
+const MCP_NAME = "CredETH MCP";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
 const lower = (v: unknown): string | undefined => str(v)?.toLowerCase();
@@ -164,7 +164,7 @@ type Refs = ReadonlyMap<string, string>;
 
 const TEXT: Record<string, (e: AuditEvent, refs?: Refs) => Text> = {
   AgentRegistered: (e) => ({
-    sentence: "joined Cash2ETH",
+    sentence: "joined CredETH",
     detail: `Identity registered on Hedera${typeof e.level === "number" && Number.isFinite(e.level) ? ` · trust level ${e.level}` : ""}`,
     tone: "info",
   }),

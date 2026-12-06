@@ -101,7 +101,7 @@ describe("seller console", () => {
     const workers = screen.getByRole("region", { name: "Worker agents" });
     expect(within(workers).getByText(/1 blocked by guardrails/)).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Recent invoices" })).getByText("PO-1003")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Service health" })).getByText("Cash2ETH MCP server")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Service health" })).getByText("CredETH MCP server")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "MCP tools used" })).getByText("open_facility")).toBeInTheDocument();
   });
 

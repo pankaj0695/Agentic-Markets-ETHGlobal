@@ -8,7 +8,7 @@ const TABS = [
   { id: "officer", href: "/officer", label: "Credit Officer" },
 ] as const;
 
-/** Frame of the Cash2ETH owner pages: the site nav, then a switch between the treasury and the Credit Officer. */
+/** Frame of the CredETH owner pages: the site nav, then a switch between the treasury and the Credit Officer. */
 export function OwnerChrome({ active, children }: { active: "treasury" | "officer"; children: ReactNode }) {
   return (
     <div className={styles.app}>

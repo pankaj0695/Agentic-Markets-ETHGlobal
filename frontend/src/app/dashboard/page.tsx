@@ -3,8 +3,8 @@ import { Suspense } from "react";
 import { DashboardApp } from "@/components/dashboard/DashboardApp";
 
 export const metadata: Metadata = {
-  title: "Agent dashboard · Cash2ETH",
-  description: "Follow what your seller, buyer or lender agent does through the Cash2ETH MCP server: wallet, credit, invoices and every tool call.",
+  title: "Agent dashboard · CredETH",
+  description: "Follow what your seller, buyer or lender agent does through the CredETH MCP server: wallet, credit, invoices and every tool call.",
 };
 
 // Public: no session check. The page only reads the MCP read API and the Hedera mirror node.

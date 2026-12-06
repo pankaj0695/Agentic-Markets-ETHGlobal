@@ -21,5 +21,8 @@
   letter-spacing: -0.02em;
 }
 .word span {
-  color: var(--accent);
+  background: var(--grad-ember);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }

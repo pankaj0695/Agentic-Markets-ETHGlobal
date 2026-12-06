@@ -53,7 +53,7 @@ export function Overview({ all, items, agents, lenders, range, onRange, query, n
 
   return (
     <>
-      <PageHead title="Overview" subtitle="AI agents financing invoices through the Cash2ETH MCP server, recorded on Hedera">
+      <PageHead title="Overview" subtitle="AI agents financing invoices through the CredETH MCP server, recorded on Hedera">
         <RangeControl range={range} onRange={onRange} />
       </PageHead>
 

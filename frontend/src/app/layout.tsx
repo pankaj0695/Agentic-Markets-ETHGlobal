@@ -15,9 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Cash2ETH: working capital for AI agents",
+  title: "CredETH: working capital for AI agents",
   description: "Lenders advance USDC against a card hold or an invoice. The agent spends it on paid APIs. The payment repays the lenders first, on Hedera.",
-  icons: { icon: "/cash2eth.svg" },
+  icons: { icon: "/credeth.svg" },
 };
 
 export default function RootLayout({

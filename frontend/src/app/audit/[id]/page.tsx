@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { AuditView } from "@/components/hire/AuditView";
 
 export const metadata: Metadata = {
-  title: "Public record of a job · Cash2ETH",
+  title: "Public record of a job · CredETH",
 };
 
 type Params = Promise<{ id: string }>;

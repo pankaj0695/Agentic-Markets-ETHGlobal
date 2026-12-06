@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { Logo } from "./Logo";
 
 describe("Logo", () => {
-  it("reads Cash2ETH and links home", () => {
+  it("reads CredETH and links home", () => {
     render(<Logo />);
-    const link = screen.getByRole("link", { name: "Cash2ETH home" });
+    const link = screen.getByRole("link", { name: "CredETH home" });
     expect(link).toHaveAttribute("href", "/");
-    expect(link).toHaveTextContent("Cash2ETH");
+    expect(link).toHaveTextContent("CredETH");
   });
 });

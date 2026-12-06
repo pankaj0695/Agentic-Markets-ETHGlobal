@@ -10,7 +10,7 @@ describe("POST /api/admin/logout", () => {
     const res = await POST(req());
     expect(res.status).toBe(200);
     const cookie = res.headers.get("set-cookie") ?? "";
-    expect(cookie).toContain("casheth_admin=;");
+    expect(cookie).toContain("credeth_admin=;");
     expect(cookie).toContain("Max-Age=0");
   });
 

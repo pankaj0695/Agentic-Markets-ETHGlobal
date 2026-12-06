@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { OperatorView } from "@/components/audit/OperatorView";
 
 export const metadata: Metadata = {
-  title: "Operator console · Cash2ETH",
+  title: "Operator console · CredETH",
   robots: { index: false, follow: false },
 };
 

@@ -20,7 +20,7 @@ import { SELLER_NAV, SellerPage } from "./SellerView";
 import type { RoleViewProps, SectionDef } from "./types";
 import { WORKER_NAV, WorkerPage } from "./WorkerView";
 
-export const SAVED_AGENT_KEY = "casheth-dashboard-agent";
+export const SAVED_AGENT_KEY = "credeth-dashboard-agent";
 
 const ACTIVITY: SectionDef = {
   id: "activity",
@@ -106,7 +106,7 @@ function SideNav({ me, sections, view, counts, accountUrl, onView, onSwitch }: N
 type Deps = { useData?: () => AdminData; loadWallet?: typeof fetchWallet; loadReceivable?: ReceivableLoader };
 
 /**
- * Public agent dashboard: pick a seller, buyer or lender agent registered with the Cash2ETH MCP server and follow
+ * Public agent dashboard: pick a seller, buyer or lender agent registered with the CredETH MCP server and follow
  * everything it does through the MCP, in a console laid out by section. No sign-in: it reads the public read API
  * and the Hedera mirror node only. Dependencies are injectable for tests.
  */

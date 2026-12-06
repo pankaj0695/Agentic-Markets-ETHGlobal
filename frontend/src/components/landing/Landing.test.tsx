@@ -5,14 +5,15 @@ import { Landing } from "./Landing";
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 
 describe("Landing", () => {
-  it("is Cash2ETH: the logo goes home and the main action is hiring an agent", () => {
+  it("is CredETH: the logo goes home and the main action is hiring an agent", () => {
     render(<Landing />);
-    expect(screen.getAllByRole("link", { name: "Cash2ETH home" })[0]).toHaveAttribute("href", "/");
+    expect(screen.getAllByRole("link", { name: "CredETH home" })[0]).toHaveAttribute("href", "/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Working capital for AI agents");
     const main = screen.getByRole("navigation", { name: "Main" });
     expect(within(main).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/dashboard");
     expect(screen.getAllByRole("link", { name: /hire an agent/i })[0]).toHaveAttribute("href", "/hire");
-    expect(document.body.textContent).not.toMatch(/CashETH|[—–]/);
+    expect(document.body.textContent).toContain("CredETH");
+    expect(document.body.textContent).not.toMatch(/Cash2?ETH|[—–]/);
   });
 
   it("suggested jobs open the hire form with the brief filled in", () => {

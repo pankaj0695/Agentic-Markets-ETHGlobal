@@ -13,7 +13,7 @@ describe("POST /api/admin/login", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     const cookie = res.headers.get("set-cookie") ?? "";
-    expect(cookie).toContain("casheth_admin=");
+    expect(cookie).toContain("credeth_admin=");
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("Max-Age=43200");
     expect(cookie).toMatch(/SameSite=lax/i);

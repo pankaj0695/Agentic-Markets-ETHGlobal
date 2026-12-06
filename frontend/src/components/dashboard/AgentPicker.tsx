@@ -53,7 +53,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, badge, o
     e.preventDefault();
     if (!q) return setError("Paste your agent's EVM address (0x…) or UAID, or pick one below.");
     const hit = findAgent(agents, q) ?? (rows.length === 1 ? rows[0] : undefined);
-    if (!hit) return setError("No agent with that address or UAID is registered with the Cash2ETH MCP server.");
+    if (!hit) return setError("No agent with that address or UAID is registered with the CredETH MCP server.");
     setError(undefined);
     onPick(hit.address.toLowerCase());
   };

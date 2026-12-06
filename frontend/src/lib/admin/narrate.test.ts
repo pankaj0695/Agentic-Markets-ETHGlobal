@@ -49,7 +49,7 @@ describe("narrate: one row per event type", () => {
     {
       name: "AgentRegistered",
       event: ev("AgentRegistered", { name: "New Seller", role: "seller", evmAddress: "0xFfff00000000000000000000000000000000Ffff", level: 2 }),
-      sentence: "joined Cash2ETH",
+      sentence: "joined CredETH",
       actor: "New Seller",
       tone: "info",
       detail: "Identity registered on Hedera · trust level 2",
@@ -117,9 +117,9 @@ describe("narrate: one row per event type", () => {
       detail: "Merchant not on its allow-list · the guardrail worked",
     },
     { name: "Repaid", event: ev("Repaid", { agent: BUYER, id: "INV-1", amount: "800000000" }), sentence: "repaid $800.00 on invoice INV-1", actor: "Bolt Buyer", tone: "ok", detail: "Lenders were paid back first" },
-    { name: "Overdue", event: ev("Overdue", { id: "INV-1" }), sentence: "flagged invoice INV-1 as overdue", actor: "Cash2ETH MCP", tone: "warn", detail: "Set on time by Hedera's schedule service" },
-    { name: "Defaulted", event: ev("Defaulted", { id: "INV-1" }), sentence: "flagged invoice INV-1 as defaulted", actor: "Cash2ETH MCP", tone: "blocked", detail: "Lenders' losses are now recorded" },
-    { name: "Disputed", event: ev("Disputed", { id: "INV-1" }), sentence: "marked invoice INV-1 as disputed", actor: "Cash2ETH MCP", tone: "warn", detail: "Financing paused while it is resolved" },
+    { name: "Overdue", event: ev("Overdue", { id: "INV-1" }), sentence: "flagged invoice INV-1 as overdue", actor: "CredETH MCP", tone: "warn", detail: "Set on time by Hedera's schedule service" },
+    { name: "Defaulted", event: ev("Defaulted", { id: "INV-1" }), sentence: "flagged invoice INV-1 as defaulted", actor: "CredETH MCP", tone: "blocked", detail: "Lenders' losses are now recorded" },
+    { name: "Disputed", event: ev("Disputed", { id: "INV-1" }), sentence: "marked invoice INV-1 as disputed", actor: "CredETH MCP", tone: "warn", detail: "Financing paused while it is resolved" },
     {
       name: "LlmToolCall ok",
       event: ev("LlmToolCall", { agentUaid: "uaid:Research Worker", tool: "reserve_spend", outcome: "ok" }),
@@ -137,7 +137,7 @@ describe("narrate: one row per event type", () => {
       detail: "Outcome: refused",
     },
     { name: "LlmRunFinished", event: ev("LlmRunFinished", { agentUaid: "uaid:Research Worker", status: "completed" }), sentence: "finished its task", actor: "Research Worker", tone: "info", detail: "Status: completed" },
-    { name: "unknown type", event: ev("SomethingNew"), sentence: "recorded SomethingNew", actor: "Cash2ETH MCP", tone: "info", detail: "" },
+    { name: "unknown type", event: ev("SomethingNew"), sentence: "recorded SomethingNew", actor: "CredETH MCP", tone: "info", detail: "" },
   ];
 
   for (const c of cases) {
@@ -202,8 +202,8 @@ describe("resolveActor", () => {
     expect(unknownMakers.key).not.toBe(SELLER.toLowerCase());
   });
 
-  it("falls back to Cash2ETH MCP for unknown events with no agent", () => {
-    expect(resolveActor(ev("SomethingNew"), [])).toMatchObject({ name: "Cash2ETH MCP", role: "mcp", key: "mcp:Cash2ETH MCP" });
+  it("falls back to CredETH MCP for unknown events with no agent", () => {
+    expect(resolveActor(ev("SomethingNew"), [])).toMatchObject({ name: "CredETH MCP", role: "mcp", key: "mcp:CredETH MCP" });
   });
 
   it("falls back to the generic type actor for an unknown agent address", () => {
@@ -212,8 +212,8 @@ describe("resolveActor", () => {
     expect(actor.address).toBe("0x9999000000000000000000000000000000009999");
   });
 
-  it("uses Cash2ETH MCP for Overdue even when the agent is unknown", () => {
-    expect(resolveActor(ev("Overdue", { agent: "0x9999000000000000000000000000000000009999" }), AGENTS).name).toBe("Cash2ETH MCP");
+  it("uses CredETH MCP for Overdue even when the agent is unknown", () => {
+    expect(resolveActor(ev("Overdue", { agent: "0x9999000000000000000000000000000000009999" }), AGENTS).name).toBe("CredETH MCP");
   });
 });
 
@@ -250,7 +250,7 @@ describe("narrate: degrading gracefully", () => {
 
   it("never throws on an AgentRegistered with no fields", () => {
     const n = run(ev("AgentRegistered"));
-    expect(n.sentence).toBe("joined Cash2ETH");
+    expect(n.sentence).toBe("joined CredETH");
     expect(n.detail).not.toMatch(/undefined|NaN/);
   });
 });

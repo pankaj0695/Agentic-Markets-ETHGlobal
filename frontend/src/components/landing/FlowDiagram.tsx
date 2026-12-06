@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The hero diagram: one job's money moving through Cash2ETH, step by step. Packets travel the paths that carry money
+ * The hero diagram: one job's money moving through CredETH, step by step. Packets travel the paths that carry money
  * in the current step; the caption below says what happens. It plays on its own, holds while the pointer is on it,
  * and switches between a card hold and a signed invoice as the receivable.
  */
@@ -127,7 +127,7 @@ export function FlowDiagram() {
             <span className={`${styles.ring} ${styles.ring2}`} />
             <span className={styles.ball} />
           </div>
-          <span className={styles.coreName}>Cash2ETH</span>
+          <span className={styles.coreName}>CredETH</span>
           <span key={`${mode}-${step}`} className={styles.hcs}>
             <span className={styles.hcsDot} />
             Logged on Hedera

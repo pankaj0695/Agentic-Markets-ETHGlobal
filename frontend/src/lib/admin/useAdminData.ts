@@ -25,7 +25,7 @@ export const POLL_INTERVAL_MS = 3000;
 /** `/agents` + `/lenders`: chain-derived and cached server-side for about ten seconds. */
 export const STATS_POLL_INTERVAL_MS = 10_000;
 /** localStorage key of the last live data, shown at once on the next visit while the server is asked again. */
-export const CACHE_KEY = "casheth.admin-data.v1";
+export const CACHE_KEY = "credeth.admin-data.v1";
 
 const INITIAL: AdminData = { status: "loading", sample: false, events: [], agents: [], lenders: [], statsReady: false };
 

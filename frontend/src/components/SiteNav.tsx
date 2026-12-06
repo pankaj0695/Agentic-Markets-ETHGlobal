@@ -1,6 +1,6 @@
 "use client";
 
-/** The header every Cash2ETH page shares: the wordmark (home), the main pages and the "Hire an agent" button. */
+/** The header every CredETH page shares: the wordmark (home), the main pages and the "Hire an agent" button. */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";

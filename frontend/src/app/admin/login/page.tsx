@@ -4,7 +4,7 @@ import { LoginForm } from "@/components/admin/LoginForm";
 import styles from "@/components/admin/Login.module.css";
 
 export const metadata: Metadata = {
-  title: "Admin sign in · Cash2ETH",
+  title: "Admin sign in · CredETH",
   robots: { index: false, follow: false },
 };
 
@@ -18,7 +18,7 @@ export default function AdminLoginPage() {
         <div className={styles.head}>
           <Logo size={24} />
           <h1 className={styles.title}>Admin console</h1>
-          <p className={styles.sub}>Live view of the agents on the Cash2ETH MCP server</p>
+          <p className={styles.sub}>Live view of the agents on the CredETH MCP server</p>
         </div>
         <LoginForm />
       </section>

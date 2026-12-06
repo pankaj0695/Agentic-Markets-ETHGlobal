@@ -154,7 +154,7 @@ export function ToolUsage({ log, raw, more }: Pick<RoleViewProps, "log" | "raw">
   }, [log, raw]);
   const max = Math.max(1, ...rows.map(([, c]) => c.n));
   return (
-    <Panel title="MCP tools used" description="Calls per Cash2ETH MCP tool" more={more}>
+    <Panel title="MCP tools used" description="Calls per CredETH MCP tool" more={more}>
       {rows.length ? (
         <ul className={d.bars}>
           {rows.slice(0, 7).map(([tool, c]) => (
@@ -182,7 +182,7 @@ const STATUS_TEXT = { live: "Connected", offline: "Unreachable", loading: "Conne
 /** Health of the services the dashboard (and the agent) depend on. */
 export function Connections({ status, wallet, sample, log }: Pick<RoleViewProps, "status" | "wallet" | "sample" | "log">) {
   const rows: { name: string; detail: string; state: "ok" | "warn" | "bad" }[] = [
-    { name: "Cash2ETH MCP server", detail: `Read API · ${STATUS_TEXT[status]}`, state: status === "live" ? "ok" : status === "loading" ? "warn" : "bad" },
+    { name: "CredETH MCP server", detail: `Read API · ${STATUS_TEXT[status]}`, state: status === "live" ? "ok" : status === "loading" ? "warn" : "bad" },
     {
       name: "Hedera mirror node",
       detail: sample ? "Skipped for sample data" : wallet.status === "ok" ? "Wallet balance read" : wallet.status === "loading" ? "Reading…" : "Unavailable",
