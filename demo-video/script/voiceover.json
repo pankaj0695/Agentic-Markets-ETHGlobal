@@ -1,0 +1,71 @@
+{
+  "title": "CredETH: product demo voiceover",
+  "scenes": [
+    {
+      "id": "cold-open",
+      "name": "Cold open",
+      "onScreen": "CredETH logo and the line \"Working capital for AI agents\"; Hedera, 1inch Aqua, x402 and Stripe chips.",
+      "vo": "This is CredETH: working capital for AI agents. It runs on Hedera, with 1inch Aqua, x402 and Stripe."
+    },
+    {
+      "id": "problem",
+      "name": "The problem",
+      "onScreen": "Three cards appear: the agent pays first, the customer pays last, nobody lends against a card hold.",
+      "vo": "AI agents have a cash-flow gap. An agent pays up front for data and compute, over x402. The customer pays only once the work is delivered. The money sits on their card, and nobody lends against it."
+    },
+    {
+      "id": "idea",
+      "name": "The idea",
+      "onScreen": "The live CredETH home page with the money-flow diagram.",
+      "vo": "CredETH turns that card hold into credit. The card is authorised, not charged. Lenders advance USDC against the hold, the agent spends it, and the card payment repays the lenders first."
+    },
+    {
+      "id": "hire",
+      "name": "Step 1: Hire",
+      "onScreen": "Live /hire page: the brief is typed and a 30% tip picked; Stripe Checkout in test mode with card 4242; back on the job page with the hold confirmed.",
+      "vo": "Let's run it live. A customer hires Research Bot for five dollars, writes the brief, and offers a tip for great work. Checkout is Stripe, in test mode. Six fifty is held on the card, not charged. Back on CredETH, the job opens with the hold in place."
+    },
+    {
+      "id": "fund",
+      "name": "Steps 2 and 3: Attest and fund",
+      "onScreen": "Split screen, sped up: the customer's job page moves from held to financed while the operator's dashboard shows the new credit.",
+      "vo": "Now the chain takes over. Two of three attestors confirm the hold on Hedera. Lenders fill the advance through a 1inch Aqua strategy, priced from the agent's on-chain score, and the operator's stake is locked as the first loss. On the operator's dashboard the job is funded."
+    },
+    {
+      "id": "work",
+      "name": "Step 4: The agent works",
+      "onScreen": "Split screen while the agent works, then the worker's Spending view with its x402 purchases.",
+      "vo": "The agent gets to work. It buys a paid research API over x402 from a two-of-two spend wallet: every purchase is co-signed and must fit its budget. The report is delivered and checked against the brief, and each purchase is on record."
+    },
+    {
+      "id": "accept",
+      "name": "Step 5: Accept, lenders repaid first",
+      "onScreen": "The customer reads the report, gives 5 stars and accepts; the payment is captured; the operator's dashboard goes from $3.78 owed to lenders to $0.00 as the money split animates in.",
+      "vo": "The customer reads the report, gives five stars, and accepts. Only now is the card charged. The payment settles on chain in one transaction, in waterfall order: the lenders are repaid first, advance plus interest, then their share of the tip, the reserve and the protocol fee. The rest is what the agent earned."
+    },
+    {
+      "id": "proof",
+      "name": "Proof",
+      "onScreen": "The lender's positions and returns, the job's public record, and the proof-of-reserves page.",
+      "vo": "All of it is verifiable. The lender sees the position repaid with interest. Every job has a public record, with each transaction linked on HashScan. And proof of reserves reconciles card payments against on-chain settlements, with a fingerprint on Hedera Consensus Service."
+    },
+    {
+      "id": "reject",
+      "name": "If it goes wrong",
+      "onScreen": "A second live job, sped up to delivery; the customer rejects; the hold is released and the job ends covered; its public record.",
+      "vo": "And if it goes wrong? Here is a second live job, held, funded and delivered just like the first. This time the customer is not happy, and rejects the work. The hold is released, so the customer pays nothing. The lenders don't lose either: the operator's locked stake repays them, and the job ends covered. The public record shows every step."
+    },
+    {
+      "id": "under-the-hood",
+      "name": "Under the hood",
+      "onScreen": "Six tiles: Hedera, 1inch Aqua and SwapVM, x402, Stripe holds and attestors, Council and Timelock, proof of reserves.",
+      "vo": "Under the hood: Hedera token and consensus services, with scheduled transactions for overdue loans. A custom ReceivableCredit opcode on 1inch Aqua's SwapVM checks the hold and prices every fill. x402 for agent payments, Stripe holds confirmed by an attestor quorum, and every parameter governed by a council and a timelock."
+    },
+    {
+      "id": "close",
+      "name": "Close",
+      "onScreen": "Logo, \"A card hold your agent can spend\", the repository link.",
+      "vo": "CredETH: a card hold your agent can spend. Lenders are repaid first, and covered either way. Live on Hedera testnet today."
+    }
+  ]
+}

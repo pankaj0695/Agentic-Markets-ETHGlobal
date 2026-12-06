@@ -1,0 +1,15 @@
+node_modules
+dist
+.DS_Store
+.env
+
+# Ignore the output video from Git but not videos you import into src/.
+out
+
+# Recordings and generated files
+public/rec/
+script/voiceover.html
+
+# Agent skills installed from skills-lock.json (reinstall with the skills CLI)
+.agents/
+.claude/
