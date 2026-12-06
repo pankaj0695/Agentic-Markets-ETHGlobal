@@ -86,8 +86,6 @@ export type McpTool = { name: string; roles: Role[]; scope: string; mutating: bo
 /** All 21 tools, in `apps/mcp-server/src/tools.ts` order, with its roles and scopes (docs/API.md §3). */
 export const MCP_TOOLS: McpTool[] = [
   { name: "register_agent", roles: ["owner"], scope: "agent:admin", mutating: true, effect: "KYARegistry.register by the KYA issuer · HCS-14 profile as AgentRegistered" },
-  { name: "upload_invoice_document", roles: ["seller"], scope: "receivable:write", mutating: true, effect: "Stores the invoice file and reads its fields · InvoiceDocumentStored (hashes only) · optional HFS copy" },
-  { name: "get_invoice_document", roles: ["any"], scope: "receivable:read", mutating: false, effect: "-" },
   { name: "upload_receivable", roles: ["seller"], scope: "receivable:write", mutating: true, effect: "Pending record + EIP-712 confirmation request · ReceivableUploaded" },
   { name: "confirm_receivable", roles: ["buyer"], scope: "receivable:confirm", mutating: true, effect: "ReceivableRegistry.register · receivable NFT mint · ReceivableConfirmed + NftMinted" },
   { name: "get_receivable_status", roles: ["any"], scope: "receivable:read", mutating: false, effect: "-" },
@@ -124,7 +122,6 @@ export const READ_API: { method: "GET"; path: string; returns: string }[] = [
   { method: "GET", path: "/agents", returns: "AgentStats[]: KYA level, score, risk slab and rate, on-time %, receivables funded / repaid / defaulted, spend by merchant" },
   { method: "GET", path: "/lenders", returns: "LenderYield[]: capital, lent, idle, funded slabs and sellers, farming / lending / blended APR, extra earned over farming" },
   { method: "GET", path: "/receivables/:id", returns: "State, amount funded and the lenders owed for one receivable" },
-  { method: "GET", path: "/invoices/:keccak256", returns: "The invoice file itself, so anyone can hash it against the registry's detailsCommitment" },
 ];
 
 export const ERROR_CODES: [string, string][] = [
@@ -142,7 +139,6 @@ export const MCP_ERROR_CODES: [string, string][] = [
   ["INSUFFICIENT_SCOPE", "The token lacks the tool's scope or role (reason: scope | role)"],
   ["NOT_PARTY", "The caller is not the seller, buyer or worker this call is about"],
   ["BAD_INPUT", "Malformed id, address, amount or URL (field)"],
-  ["INVOICE_MISMATCH", "The invoice document's printed terms differ from the submitted ones"],
   ["NOT_FOUND", "Unknown pending id, receivable or strategy"],
   ["NOT_DEPLOYED", "addresses.json lacks a contract the call needs"],
   ["IDEMPOTENCY_KEY_REUSED", "Same idempotency key, different arguments"],
@@ -187,11 +183,9 @@ export const MCP_ENV: [string, string, string][] = [
   ["COORDINATOR_KEY, COSIGNER_KEY", "required", "Coordinator writes; x402 co-signature"],
   ["KYA_ISSUER_KEY", "-", "register_agent"],
   ["HCS_AUDIT_TOPIC_ID, RECEIVABLE_NFT_TOKEN_ID", "deployments/testnet/hedera.json", "Audit topic and receivable NFT collection"],
-  ["DATA_DIR", "apps/mcp-server/data", "events.jsonl, idempotency.json, pending.json, invoices/"],
+  ["DATA_DIR", "apps/mcp-server/data", "events.jsonl, idempotency.json, pending.json"],
   ["CORS_ORIGINS", "http://localhost:3000", "Browser origins allowed on the read API (add the admin console's origin)"],
   ["ANTHROPIC_API_KEY", "-", "explain_decision via claude-haiku-5-5"],
-  ["HFS_ENABLED", "false", "Also store invoice documents on the Hedera File Service"],
-  ["CREDETH_LLM_PROVIDER", "(probe)", "ollama forces the local model for invoice field extraction"],
   ["OLLAMA_BASE_URL, CREDETH_LLM_MODEL", "http://localhost:11434, qwen2.5:7b", "Ollama OpenAI-compatible endpoint"],
   ["AGENT_KEYS_IN_PROCESS", "false", "Demo: the server signs as seller, buyer and workers (true), or only the listed roles (seller,worker); other roles get calldata"],
   ["LENDER_KEYS_IN_PROCESS", "false", "Demo: the server signs as lenders"],

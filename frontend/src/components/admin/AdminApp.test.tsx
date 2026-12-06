@@ -33,9 +33,9 @@ describe("Overview", () => {
 
   it("shows the four headline numbers, the live run and plain-English activity with proof links", () => {
     render(<Overview {...base} all={all} items={all} />);
-    for (const label of ["Agents connected", "Invoices financed", "Agent spending (x402)", "On-chain records"]) expect(screen.getByText(label)).toBeInTheDocument();
+    for (const label of ["Agents connected", "Card jobs financed", "Agent spending (x402)", "On-chain records"]) expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText("$3,600.00")).toBeInTheDocument(); // 1,200 + 1,600 + 800 financed
-    expect(screen.getByText("Live run · Invoice PO-1003")).toBeInTheDocument();
+    expect(screen.getByText("Live run · Card job JOB-1003")).toBeInTheDocument();
     expect(screen.getAllByText(/^paid \$/).length).toBeGreaterThan(0);
     const proof = screen.getAllByRole("link", { name: "View proof ↗" })[0];
     expect(proof).toHaveAttribute("target", "_blank");
@@ -45,7 +45,7 @@ describe("Overview", () => {
   it("shows friendly empty states with no data", () => {
     render(<Overview {...base} agents={[]} lenders={[]} all={[]} items={[]} />);
     expect(screen.getByText(/No activity yet/)).toBeInTheDocument();
-    expect(screen.getByText("No invoice in flight yet")).toBeInTheDocument();
+    expect(screen.getByText("No card job in flight yet")).toBeInTheDocument();
     expect(screen.getByText("No agents registered yet")).toBeInTheDocument();
     expect(screen.getByText("No records yet")).toBeInTheDocument();
   });
@@ -125,10 +125,10 @@ describe("Activity view", () => {
 describe("Runs view", () => {
   it("lists runs newest first and opens a repaid run with every step done", async () => {
     renderAt("#runs");
-    const titles = screen.getAllByText(/^Invoice PO-/).map((el) => el.textContent);
-    expect(titles).toEqual(["Invoice PO-1003", "Invoice PO-1002", "Invoice PO-1001"]);
-    fireEvent.click(screen.getByText("Invoice PO-1002"));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Invoice PO-1002"));
+    const titles = screen.getAllByText(/^Card job JOB-/).map((el) => el.textContent);
+    expect(titles).toEqual(["Card job JOB-1003", "Card job JOB-1002", "Card job JOB-1001"]);
+    fireEvent.click(screen.getByText("Card job JOB-1002"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Card job JOB-1002"));
     const steps = within(screen.getByRole("list", { name: /progress/ })).getAllByRole("listitem");
     expect(steps).toHaveLength(5);
     for (const step of steps) expect(step).toHaveAttribute("data-done", "true");

@@ -14,7 +14,7 @@ export const LENDER_NAV: SectionDef[] = [
   { id: "overview", label: "Overview", icon: Icons.overview, title: "Overview", description: "Your capital, what it earns and who it is lent to" },
   { id: "sellers", label: "Sellers", icon: Icons.agents, title: "Sellers", description: "Agents you can back: each one's risk slab and the rate it pays, set on chain from its score" },
   { id: "liquidity", label: "Liquidity", icon: Icons.coins, title: "Liquidity", description: "Non-custodial: your USDC stays in your wallet until one of your 1inch Aqua strategies fills" },
-  { id: "positions", label: "Positions", icon: Icons.runs, title: "Positions", description: "Invoices your credit strategy funded, and where each loan stands" },
+  { id: "positions", label: "Positions", icon: Icons.runs, title: "Positions", description: "Card jobs your credit strategy funded, and where each loan stands" },
   { id: "returns", label: "Returns", icon: Icons.percent, title: "Returns", description: "Fees earned from sellers' credit and from base-yield swaps" },
 ];
 
@@ -136,13 +136,13 @@ function SellerTable({ y, agents }: { y?: LenderYield; agents: RoleViewProps["ag
 }
 
 function PositionTable({ positions, agents, nowMs, compact }: { positions: Position[]; agents: RoleViewProps["agents"]; nowMs: number; compact?: boolean }) {
-  if (!positions.length) return <Empty title="No positions yet">When a seller&apos;s invoice fills your credit strategy, the position shows here.</Empty>;
+  if (!positions.length) return <Empty title="No positions yet">When a card job fills your credit strategy, the position shows here.</Empty>;
   return (
     <div className={a.tableWrap} style={{ paddingTop: 0 }}>
       <table className={a.table}>
         <thead>
           <tr>
-            <th>Invoice</th>
+            <th>Card job</th>
             <th>Seller</th>
             <th className={d.num}>Your principal</th>
             <th className={d.num}>APR</th>
@@ -228,7 +228,7 @@ export function LenderPage({ view, ...p }: RoleViewProps & { view: string }) {
       );
     case "positions":
       return (
-        <Panel title="Positions" description={`${positions.length} invoice${positions.length === 1 ? "" : "s"} you funded`} flush>
+        <Panel title="Positions" description={`${positions.length} card job${positions.length === 1 ? "" : "s"} you funded`} flush>
           <PositionTable positions={positions} agents={agents} nowMs={nowMs} />
         </Panel>
       );

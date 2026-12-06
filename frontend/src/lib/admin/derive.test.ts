@@ -33,19 +33,19 @@ function fixture(): Narrated[] {
   const big = "9007199254740993";
   return [
     n("AgentRegistered", WORKER, ago(180 * MIN)),
-    // PO-1002: full lifecycle, repaid
-    n("ReceivableUploaded", SELLER, ago(150 * MIN), { id: ID2, ref: "PO-1002", amount: big }),
-    n("InvoiceDocumentStored", SELLER, ago(149 * MIN), { id: ID2, ref: "PO-1002" }),
-    n("ReceivableConfirmed", BUYER, ago(148 * MIN), { id: ID2, ref: "PO-1002", amount: big }),
-    n("FacilityFunded", LENDERS, ago(147 * MIN), { id: ID2, ref: "PO-1002", amount: big }),
-    n("SpendReserved", WORKER, ago(146 * MIN), { id: ID2, ref: "PO-1002", amount: "500" }),
-    n("SpendCommitted", WORKER, ago(145 * MIN), { id: ID2, ref: "PO-1002", amount: "500" }),
-    n("Repaid", BUYER, ago(120 * MIN), { id: ID2.toUpperCase().replace("0X", "0x"), ref: "PO-1002", amount: big }),
-    // PO-1003: uploaded -> confirmed -> funded -> one payment
-    n("ReceivableUploaded", SELLER, ago(50 * MIN), { id: ID3, ref: "PO-1003", amount: "3000000" }),
-    n("ReceivableConfirmed", BUYER, ago(45 * MIN), { id: ID3, ref: "PO-1003", amount: "3000000" }),
-    n("FacilityFunded", LENDERS, ago(40 * MIN), { id: ID3, ref: "PO-1003", amount: "1000001" }),
-    n("SpendCommitted", WORKER, ago(30_000), { id: ID3, ref: "PO-1003", amount: "1200000" }),
+    // JOB-1002: full lifecycle, repaid
+    n("ReceivableUploaded", SELLER, ago(150 * MIN), { id: ID2, ref: "JOB-1002", amount: big }),
+    n("InvoiceDocumentStored", SELLER, ago(149 * MIN), { id: ID2, ref: "JOB-1002" }),
+    n("ReceivableConfirmed", BUYER, ago(148 * MIN), { id: ID2, ref: "JOB-1002", amount: big }),
+    n("FacilityFunded", LENDERS, ago(147 * MIN), { id: ID2, ref: "JOB-1002", amount: big }),
+    n("SpendReserved", WORKER, ago(146 * MIN), { id: ID2, ref: "JOB-1002", amount: "500" }),
+    n("SpendCommitted", WORKER, ago(145 * MIN), { id: ID2, ref: "JOB-1002", amount: "500" }),
+    n("Repaid", BUYER, ago(120 * MIN), { id: ID2.toUpperCase().replace("0X", "0x"), ref: "JOB-1002", amount: big }),
+    // JOB-1003: uploaded -> confirmed -> funded -> one payment
+    n("ReceivableUploaded", SELLER, ago(50 * MIN), { id: ID3, ref: "JOB-1003", amount: "3000000" }),
+    n("ReceivableConfirmed", BUYER, ago(45 * MIN), { id: ID3, ref: "JOB-1003", amount: "3000000" }),
+    n("FacilityFunded", LENDERS, ago(40 * MIN), { id: ID3, ref: "JOB-1003", amount: "1000001" }),
+    n("SpendCommitted", WORKER, ago(30_000), { id: ID3, ref: "JOB-1003", amount: "1200000" }),
     n("LlmRunFinished", actor("Worker", "worker"), ago(20 * MIN)),
   ];
 }
@@ -64,13 +64,13 @@ describe("inRange", () => {
 describe("groupRuns", () => {
   it("orders runs newest first with the setup group last", () => {
     const runs = groupRuns(fixture());
-    expect(runs.map((r) => r.title)).toEqual(["Invoice PO-1003", "Invoice PO-1002", "Setup & other"]);
+    expect(runs.map((r) => r.title)).toEqual(["Card job JOB-1003", "Card job JOB-1002", "Setup & other"]);
     expect(runs[2].id).toBe(SETUP_RUN_ID);
-    expect(runs[0].ref).toBe("PO-1003");
+    expect(runs[0].ref).toBe("JOB-1003");
   });
 
   it("merges ids that differ only in case and reports a repaid run with every step done", () => {
-    const r = groupRuns(fixture()).find((x) => x.ref === "PO-1002")!;
+    const r = groupRuns(fixture()).find((x) => x.ref === "JOB-1002")!;
     expect(r.status).toBe("repaid");
     expect(r.steps.map((s) => s.label)).toEqual(["Invoice uploaded", "Buyer confirmed", "Lenders funded", "Agents spending", "Repaid"]);
     expect(r.steps.every((s) => s.done)).toBe(true);
@@ -84,7 +84,7 @@ describe("groupRuns", () => {
   });
 
   it("shows an in-progress run with the current step marked", () => {
-    const r = groupRuns(fixture()).find((x) => x.ref === "PO-1003")!;
+    const r = groupRuns(fixture()).find((x) => x.ref === "JOB-1003")!;
     expect(r.status).toBe("in_progress");
     expect(r.steps.map((s) => s.done)).toEqual([true, true, true, true, false]);
     expect(r.steps.map((s) => s.current)).toEqual([false, false, false, false, true]);
@@ -101,7 +101,7 @@ describe("groupRuns", () => {
 
   it("falls back to the short id when no reference is known", () => {
     const runs = groupRuns([n("ReceivableUploaded", SELLER, ago(MIN), { id: ID3 })]);
-    expect(runs[0].title).toBe(`Invoice ${ID3.slice(0, 6)}…${ID3.slice(-4)}`);
+    expect(runs[0].title).toBe(`Card job ${ID3.slice(0, 6)}…${ID3.slice(-4)}`);
     expect(runs[0].ref).toBeUndefined();
   });
 

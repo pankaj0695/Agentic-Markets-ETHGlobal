@@ -5,40 +5,6 @@
   margin: 0 auto;
 }
 
-.modes {
-  display: flex;
-  width: max-content;
-  margin: 0 auto 10px;
-  padding: 4px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgb(10 8 7 / 0.7);
-  backdrop-filter: blur(12px);
-}
-.mode {
-  padding: 8px 18px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13.5px;
-  cursor: pointer;
-  transition:
-    background 0.25s,
-    color 0.25s;
-}
-.mode:hover {
-  color: var(--ink);
-}
-.modeOn {
-  background: #fff;
-  color: #0b0706;
-}
-.modeOn:hover {
-  color: #0b0706;
-}
-
 .stage {
   position: relative;
   width: 100%;

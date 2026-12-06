@@ -76,7 +76,7 @@ const ADVANCE = 0.8;
 const SELLER_APR_BPS = 1010;
 const u = (n: number) => String(Math.round(n));
 
-/** `funded` is what the lenders advanced; the invoice's face value is funded / ADVANCE. `dueIn` is ms after upload. */
+/** `funded` is what the lenders advanced; the card hold's face value is funded / ADVANCE. `dueIn` is ms after upload. */
 function invoice(ref: string, tag: string, funded: string, start: number, lenders: string[], spends: { worker: string; merchant: string; amount: string; at: number }[], repaidAt?: number, dueIn = 30 * DAY): Draft[] {
   const id = hash(`f${tag}`);
   const doc = hash(`d0c${tag}`);
@@ -130,7 +130,7 @@ function drafts(): Draft[] {
     { at: 3 * DAY - 12 * MIN, type: "StrategyShipped", agent: LENDER_B, hashscan: tx("51b") },
   );
 
-  const po1003 = invoice("PO-1003", "3", "800000000", 10 * MIN, [LENDER_A, LENDER_B], [
+  const po1003 = invoice("JOB-1003", "3", "800000000", 10 * MIN, [LENDER_A, LENDER_B], [
     { worker: WORKER_1, merchant: DATA_API, amount: "1200000", at: 3 * MIN },
     { worker: WORKER_2, merchant: SEARCH_API, amount: "800000", at: 45_000 },
   ], undefined, 14 * DAY);
@@ -139,8 +139,8 @@ function drafts(): Draft[] {
 
   return [
     ...setup,
-    ...invoice("PO-1001", "1", "1200000000", 2 * DAY, [LENDER_A, LENDER_B], [{ worker: WORKER_1, merchant: DATA_API, amount: "2400000", at: 2 * DAY - 30 * MIN }], DAY),
-    ...invoice("PO-1002", "2", "1600000000", 20 * HOUR, [LENDER_A], [{ worker: WORKER_2, merchant: SEARCH_API, amount: "4100000", at: 19 * HOUR }], 6 * HOUR),
+    ...invoice("JOB-1001", "1", "1200000000", 2 * DAY, [LENDER_A, LENDER_B], [{ worker: WORKER_1, merchant: DATA_API, amount: "2400000", at: 2 * DAY - 30 * MIN }], DAY),
+    ...invoice("JOB-1002", "2", "1600000000", 20 * HOUR, [LENDER_A], [{ worker: WORKER_2, merchant: SEARCH_API, amount: "4100000", at: 19 * HOUR }], 6 * HOUR),
     ...po1003,
   ];
 }

@@ -45,7 +45,7 @@ const CODES: Record<string, string> = {
   KYA_FAIL: "Agent identity check failed",
   KYA_LEVEL_TOO_LOW: "Agent trust level too low",
   SELF_DEALING: "Seller and buyer are the same party",
-  DUPLICATE_RECEIVABLE: "Invoice already financed",
+  DUPLICATE_RECEIVABLE: "Card job already financed",
   CREDIT_DECLINED: "Credit check declined",
   COSIGNER_REFUSED: "Payment co-signer refused",
   RESERVATION_EXPIRED: "Reservation expired",

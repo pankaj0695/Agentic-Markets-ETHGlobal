@@ -21,7 +21,7 @@ export function RunsView(props: ViewProps & { runId?: string }) {
 
   return (
     <>
-      <PageHead title="Runs" subtitle="Every invoice an agent has financed, from upload to repayment" />
+      <PageHead title="Runs" subtitle="Every card job an agent has financed, from hold to repayment" />
       <section className={styles.card}>
         {!runs.length ? (
           <Empty title="No runs yet">A run starts when a seller agent uploads an invoice.</Empty>
@@ -30,7 +30,7 @@ export function RunsView(props: ViewProps & { runId?: string }) {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th>Invoice</th>
+                  <th>Card job</th>
                   <th>Status</th>
                   <th>Amount</th>
                   <th>Progress</th>
@@ -123,7 +123,7 @@ function RunNotFound({ go }: { go: ViewProps["go"] }) {
     <>
       <PageHead back={{ label: "All runs", onClick: () => go({ view: "runs" }) }} title="Run not found" />
       <div className={styles.card}>
-        <Empty title="Run not found">No invoice with this id has been recorded.</Empty>
+        <Empty title="Run not found">No card job with this id has been recorded.</Empty>
       </div>
     </>
   );

@@ -30,7 +30,7 @@ export function TopBar({ status, query, onQuery }: { status: ConnStatus; query: 
       </span>
       <label className={styles.search}>
         <Icon.search />
-        <input type="search" placeholder="Search agents, invoices, transactions" value={query} onChange={(e) => onQuery(e.target.value)} aria-label="Search" />
+        <input type="search" placeholder="Search agents, card jobs, transactions" value={query} onChange={(e) => onQuery(e.target.value)} aria-label="Search" />
       </label>
       <div className={styles.barRight}>
         <span className={`${styles.conn} ${conn.cls}`} role="status" aria-label={conn.label}>

@@ -96,7 +96,7 @@ function buildRun(id: string, events: Narrated[], isSetup: boolean): Run {
   const amount = events.find((e) => AMOUNT_TYPES.has(e.type) && e.amount)?.amount;
   return {
     id,
-    title: isSetup ? "Setup & other" : `Invoice ${ref ?? shortAddress(id)}`,
+    title: isSetup ? "Setup & other" : `Card job ${ref ?? shortAddress(id)}`,
     ...(ref && !isSetup ? { ref } : {}),
     status,
     ...(amount && !isSetup ? { amount } : {}),

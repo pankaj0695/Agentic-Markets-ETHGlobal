@@ -19,9 +19,9 @@ describe("docs content", () => {
     }
   });
 
-  it("documents all 21 MCP server tools in tools.ts order", () => {
+  it("documents all 19 MCP server tools in tools.ts order", () => {
     expect(MCP_TOOLS.map((t) => t.name)).toEqual([
-      "register_agent", "upload_invoice_document", "get_invoice_document", "upload_receivable", "confirm_receivable",
+      "register_agent", "upload_receivable", "confirm_receivable",
       "get_receivable_status", "get_quotes", "open_facility", "set_budgets", "reserve_spend", "pay_x402", "commit_spend",
       "release_spend", "repay_receivable", "explain_decision", "list_agents", "get_agent_stats", "whoami", "fund_agents",
       "get_lender_yield", "close_strategy",

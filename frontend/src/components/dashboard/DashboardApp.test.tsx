@@ -78,12 +78,12 @@ describe("console shell", () => {
   it("has a side nav of the role's sections, breadcrumbs, and navigates between sections", async () => {
     renderAt(`#agent=${addrOf("Seller")}`);
     const nav = within(screen.getByRole("navigation", { name: "Agent console" }));
-    for (const s of ["Overview", "Wallet & credit", "Worker agents", "Invoices", "Payback", "Activity log"]) expect(nav.getByRole("button", { name: new RegExp(s) })).toBeInTheDocument();
+    for (const s of ["Overview", "Wallet & credit", "Worker agents", "Card jobs", "Payback", "Activity log"]) expect(nav.getByRole("button", { name: new RegExp(s) })).toBeInTheDocument();
     expect(nav.getByRole("button", { name: /Overview/ })).toHaveAttribute("aria-current", "page");
-    await userEvent.click(nav.getByRole("button", { name: /Invoices/ }));
+    await userEvent.click(nav.getByRole("button", { name: /Card jobs/ }));
     expect(window.location.hash).toBe(`#agent=${addrOf("Seller")}&view=invoices`);
     const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
-    expect(crumbs.getByText("Invoices")).toHaveAttribute("aria-current", "page");
+    expect(crumbs.getByText("Card jobs")).toHaveAttribute("aria-current", "page");
     await userEvent.click(crumbs.getByRole("button", { name: "Agents" }));
     expect(window.location.hash).toBe("");
   });
@@ -100,14 +100,14 @@ describe("seller console", () => {
     expect(within(screen.getByRole("region", { name: "Agent details" })).getByText("0.0.1234")).toBeInTheDocument();
     const workers = screen.getByRole("region", { name: "Worker agents" });
     expect(within(workers).getByText(/1 blocked by guardrails/)).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Recent invoices" })).getByText("PO-1003")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Recent card jobs" })).getByText("JOB-1003")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Service health" })).getByText("CredETH MCP server")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "MCP tools used" })).getByText("open_facility")).toBeInTheDocument();
   });
 
-  it("invoices and payback sections", () => {
+  it("card jobs and payback sections", () => {
     renderAt(`#agent=${addrOf("Seller")}&view=invoices`);
-    const invoices = screen.getByRole("region", { name: "Invoices" });
+    const invoices = screen.getByRole("region", { name: "Card jobs" });
     expect(within(invoices).getAllByText("Repaid")).toHaveLength(2);
     expect(within(invoices).getAllByText("HashScan ↗")).toHaveLength(3);
   });
@@ -129,8 +129,8 @@ describe("buyer console", () => {
   it("overview shows what is due and when, without worker spending", () => {
     renderAt(`#agent=${addrOf("Buyer")}`);
     for (const label of ["Total due", "Next payment", "Paid so far", "Wallet covers dues"]) expect(within(screen.getByRole("region", { name: "Payables" })).getByText(label)).toBeInTheDocument();
-    const due = screen.getByRole("region", { name: "Invoices due" });
-    expect(within(due).getByText("PO-1003")).toBeInTheDocument();
+    const due = screen.getByRole("region", { name: "Holds to repay" });
+    expect(within(due).getByText("JOB-1003")).toBeInTheDocument();
     expect(within(due).getByText(/in 14 days/)).toBeInTheDocument();
     expect(screen.queryByText("commit_spend")).not.toBeInTheDocument();
   });

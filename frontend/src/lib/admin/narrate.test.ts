@@ -58,34 +58,34 @@ describe("narrate: one row per event type", () => {
     {
       name: "ReceivableUploaded",
       event: ev("ReceivableUploaded", { agent: SELLER, id: "INV-1", amount: "800000000" }),
-      sentence: "uploaded invoice INV-1 for $800.00",
+      sentence: "uploaded card job INV-1 for $800.00",
       actor: "Acme Seller",
       tone: "ok",
-      detail: "Waiting for the buyer to confirm",
+      detail: "Waiting for the guarantor to confirm",
     },
     {
       name: "ReceivableConfirmed",
       event: ev("ReceivableConfirmed", { agent: BUYER, id: "INV-1", amount: "800000000" }),
-      sentence: "confirmed it owes $800.00 on invoice INV-1",
+      sentence: "confirmed it owes $800.00 on card job INV-1",
       actor: "Bolt Buyer",
       tone: "ok",
-      detail: "Signed by the buyer's agent",
+      detail: "Signed by the card guarantor",
     },
     {
       name: "ReceivableRejected",
       event: ev("ReceivableRejected", { agent: BUYER, id: "INV-1", code: "KYA_LEVEL_TOO_LOW" }),
-      sentence: "was refused for invoice INV-1",
+      sentence: "was refused for card job INV-1",
       actor: "Bolt Buyer",
       tone: "blocked",
       detail: "Agent trust level too low · the guardrail worked",
     },
-    { name: "NftMinted", event: ev("NftMinted", { agent: BUYER, id: "INV-1" }), sentence: "turned invoice INV-1 into an on-chain asset", actor: "Bolt Buyer", tone: "ok", detail: "Receivable NFT minted on Hedera" },
+    { name: "NftMinted", event: ev("NftMinted", { agent: BUYER, id: "INV-1" }), sentence: "turned card job INV-1 into an on-chain asset", actor: "Bolt Buyer", tone: "ok", detail: "Receivable NFT minted on Hedera" },
     { name: "StrategyShipped", event: ev("StrategyShipped", { agent: LENDER }), sentence: "offered capital to lend", actor: "Prime Lender", tone: "info", detail: "Lending strategy published on 1inch Aqua" },
     { name: "StrategyDocked", event: ev("StrategyDocked", { agent: LENDER }), sentence: "withdrew its lending offer", actor: "Prime Lender", tone: "info", detail: "Capital returned to the lender" },
     {
       name: "FacilityFunded",
       event: ev("FacilityFunded", { agent: SELLER, makers: [LENDER], id: "INV-1", amount: "640000000" }),
-      sentence: "lent $640.00 against invoice INV-1",
+      sentence: "lent $640.00 against card job INV-1",
       actor: "Prime Lender",
       tone: "ok",
       detail: "Cheapest offers filled first",
@@ -116,10 +116,10 @@ describe("narrate: one row per event type", () => {
       tone: "blocked",
       detail: "Merchant not on its allow-list · the guardrail worked",
     },
-    { name: "Repaid", event: ev("Repaid", { agent: BUYER, id: "INV-1", amount: "800000000" }), sentence: "repaid $800.00 on invoice INV-1", actor: "Bolt Buyer", tone: "ok", detail: "Lenders were paid back first" },
-    { name: "Overdue", event: ev("Overdue", { id: "INV-1" }), sentence: "flagged invoice INV-1 as overdue", actor: "CredETH MCP", tone: "warn", detail: "Set on time by Hedera's schedule service" },
-    { name: "Defaulted", event: ev("Defaulted", { id: "INV-1" }), sentence: "flagged invoice INV-1 as defaulted", actor: "CredETH MCP", tone: "blocked", detail: "Lenders' losses are now recorded" },
-    { name: "Disputed", event: ev("Disputed", { id: "INV-1" }), sentence: "marked invoice INV-1 as disputed", actor: "CredETH MCP", tone: "warn", detail: "Financing paused while it is resolved" },
+    { name: "Repaid", event: ev("Repaid", { agent: BUYER, id: "INV-1", amount: "800000000" }), sentence: "repaid $800.00 on card job INV-1", actor: "Bolt Buyer", tone: "ok", detail: "Lenders were paid back first" },
+    { name: "Overdue", event: ev("Overdue", { id: "INV-1" }), sentence: "flagged card job INV-1 as overdue", actor: "CredETH MCP", tone: "warn", detail: "Set on time by Hedera's schedule service" },
+    { name: "Defaulted", event: ev("Defaulted", { id: "INV-1" }), sentence: "flagged card job INV-1 as defaulted", actor: "CredETH MCP", tone: "blocked", detail: "Lenders' losses are now recorded" },
+    { name: "Disputed", event: ev("Disputed", { id: "INV-1" }), sentence: "marked card job INV-1 as disputed", actor: "CredETH MCP", tone: "warn", detail: "Financing paused while it is resolved" },
     {
       name: "LlmToolCall ok",
       event: ev("LlmToolCall", { agentUaid: "uaid:Research Worker", tool: "reserve_spend", outcome: "ok" }),
@@ -225,11 +225,11 @@ describe("narrate: degrading gracefully", () => {
     expect(n.amount).toBeUndefined();
   });
 
-  it("drops the amount and uses a generic invoice when fields are missing", () => {
-    expect(run(ev("ReceivableUploaded", { agent: SELLER })).sentence).toBe("uploaded an invoice");
-    expect(run(ev("ReceivableConfirmed", { agent: BUYER })).sentence).toBe("confirmed it owes money on an invoice");
-    expect(run(ev("FacilityFunded", { agent: SELLER })).sentence).toBe("lent money against an invoice");
-    expect(run(ev("Overdue")).sentence).toBe("flagged an invoice as overdue");
+  it("drops the amount and uses a generic card job when fields are missing", () => {
+    expect(run(ev("ReceivableUploaded", { agent: SELLER })).sentence).toBe("uploaded a card job");
+    expect(run(ev("ReceivableConfirmed", { agent: BUYER })).sentence).toBe("confirmed it owes money on a card job");
+    expect(run(ev("FacilityFunded", { agent: SELLER })).sentence).toBe("lent money against a card job");
+    expect(run(ev("Overdue")).sentence).toBe("flagged a card job as overdue");
     expect(run(ev("SpendReleased", { agent: WORKER })).sentence).toBe("cancelled a reservation");
     expect(run(ev("SpendRejected", { agent: WORKER })).sentence).toBe("was blocked from spending money");
     expect(run(ev("SpendReserved", { agent: WORKER })).sentence).toBe("set aside money to pay a merchant");
@@ -237,7 +237,7 @@ describe("narrate: degrading gracefully", () => {
 
   it("treats a garbage amount as missing", () => {
     const n = run(ev("Repaid", { agent: BUYER, id: "INV-1", amount: "abc" }));
-    expect(n.sentence).toBe("repaid money on invoice INV-1");
+    expect(n.sentence).toBe("repaid money on card job INV-1");
     expect(n.amount).toBeUndefined();
   });
 
@@ -288,7 +288,7 @@ describe("narrate: ids", () => {
   });
   it("shortens a long on-chain invoice id in the sentence", () => {
     const id = `0x${"ab".repeat(32)}`;
-    expect(run(ev("Repaid", { agent: BUYER, id, amount: "1000000" })).sentence).toBe("repaid $1.00 on invoice 0xabab…abab");
+    expect(run(ev("Repaid", { agent: BUYER, id, amount: "1000000" })).sentence).toBe("repaid $1.00 on card job 0xabab…abab");
   });
 });
 
@@ -308,18 +308,18 @@ describe("narrateAll: PO labels from invoice documents", () => {
   const ID = `0x${"12".repeat(31)}cd`;
   const KECCAK = `0x${"ab".repeat(32)}`;
   const upload = (extra: Record<string, unknown> = {}) => ev("ReceivableUploaded", { agent: SELLER, id: ID, amount: "800000000", documentKeccak: KECCAK, ...extra });
-  const stored = (extra: Record<string, unknown> = {}) => ev("InvoiceDocumentStored", { agent: SELLER, receivableRef: "PO-1003", keccak256: KECCAK, ...extra });
+  const stored = (extra: Record<string, unknown> = {}) => ev("InvoiceDocumentStored", { agent: SELLER, receivableRef: "JOB-1003", keccak256: KECCAK, ...extra });
 
   it("joins an Uploaded + DocumentStored pair via the document hash", () => {
     const out = narrateAll([stored(), upload(), ev("FacilityFunded", { agent: SELLER, makers: [LENDER], id: ID, amount: "640000000" })], AGENTS, TOPIC);
     const up = out.find((n) => n.type === "ReceivableUploaded")!;
     const doc = out.find((n) => n.type === "InvoiceDocumentStored")!;
     const funded = out.find((n) => n.type === "FacilityFunded")!;
-    expect(up.sentence).toBe("uploaded invoice PO-1003 for $800.00");
-    expect(funded.sentence).toBe("lent $640.00 against invoice PO-1003");
-    expect(up.ref).toBe("PO-1003");
-    expect(doc.ref).toBe("PO-1003");
-    expect(funded.ref).toBe("PO-1003");
+    expect(up.sentence).toBe("uploaded card job JOB-1003 for $800.00");
+    expect(funded.sentence).toBe("lent $640.00 against card job JOB-1003");
+    expect(up.ref).toBe("JOB-1003");
+    expect(doc.ref).toBe("JOB-1003");
+    expect(funded.ref).toBe("JOB-1003");
     expect(doc.id).toBe(ID);
     expect(up.id).toBe(ID);
     expect(doc.sentence).toBe("stored an invoice document");
@@ -327,18 +327,18 @@ describe("narrateAll: PO labels from invoice documents", () => {
 
   it("matches the document hash case-insensitively and regardless of event order", () => {
     const out = narrateAll([upload({ documentKeccak: KECCAK.toUpperCase().replace("0X", "0x") }), stored()], AGENTS, TOPIC);
-    expect(out.every((n) => n.ref === "PO-1003" && n.id === ID)).toBe(true);
+    expect(out.every((n) => n.ref === "JOB-1003" && n.id === ID)).toBe(true);
   });
 
   it("falls back to the short hash without a document", () => {
     const out = narrateAll([upload({ documentKeccak: undefined })], AGENTS, TOPIC);
-    expect(out[0].sentence).toBe("uploaded invoice 0x1212…12cd for $800.00");
+    expect(out[0].sentence).toBe("uploaded card job 0x1212…12cd for $800.00");
     expect(out[0].ref).toBeUndefined();
   });
 
   it("an unlinked document keeps its own PO ref but gets no id", () => {
     const [doc] = narrateAll([stored({ keccak256: `0x${"ee".repeat(32)}` })], AGENTS, TOPIC);
-    expect(doc.ref).toBe("PO-1003");
+    expect(doc.ref).toBe("JOB-1003");
     expect(doc.id).toBeUndefined();
   });
 
@@ -349,7 +349,7 @@ describe("narrateAll: PO labels from invoice documents", () => {
     expect(doc.id).toBe(ID);
     expect(doc.ref).toBeUndefined();
     expect(up.ref).toBeUndefined();
-    expect(up.sentence).toBe("uploaded invoice 0x1212…12cd for $800.00");
+    expect(up.sentence).toBe("uploaded card job 0x1212…12cd for $800.00");
   });
 
   it("ignores a hash receivableRef that is not a known id", () => {
@@ -360,9 +360,9 @@ describe("narrateAll: PO labels from invoice documents", () => {
 
   it("narrate() takes an optional refs map (lowercase id -> ref) and keeps working without it", () => {
     const e = ev("Repaid", { agent: BUYER, id: ID, amount: "1000000" });
-    expect(narrate(e, AGENTS, TOPIC).sentence).toBe("repaid $1.00 on invoice 0x1212…12cd");
+    expect(narrate(e, AGENTS, TOPIC).sentence).toBe("repaid $1.00 on card job 0x1212…12cd");
     const n = narrate(e, AGENTS, TOPIC, new Map([[ID.toLowerCase(), "PO-7"]]));
-    expect(n.sentence).toBe("repaid $1.00 on invoice PO-7");
+    expect(n.sentence).toBe("repaid $1.00 on card job PO-7");
     expect(n.ref).toBe("PO-7");
   });
 });

@@ -1,10 +1,9 @@
 /**
- * The hero diagram's script: who takes part, the paths money moves on, and the steps of one job in each mode (a card
- * hold or a signed invoice backs the loan). Positions are in the diagram's 1000 x 560 viewBox.
+ * The hero diagram's script: who takes part, the paths money moves on, and the steps of one card-backed job.
+ * Positions are in the diagram's 1000 x 560 viewBox.
  */
 export type NodeId = "payer" | "lenders" | "agent" | "apis" | "backstop";
 export type EdgeId = "payer" | "lenders" | "agent" | "apis" | "deliver" | "backstop";
-export type Mode = "card" | "invoice";
 
 export const VIEW = { w: 1000, h: 560 };
 export const CORE = { x: 500, y: 290 };
@@ -29,21 +28,12 @@ export const EDGES: Record<EdgeId, string> = {
 
 export type NodeCopy = { title: string; sub: string };
 
-export const NODES: Record<Mode, Record<NodeId, NodeCopy>> = {
-  card: {
-    payer: { title: "Customer", sub: "Card held, not charged" },
-    lenders: { title: "Lenders", sub: "Advance USDC" },
-    agent: { title: "AI agent", sub: "Does the job" },
-    apis: { title: "Paid APIs", sub: "Paid over x402" },
-    backstop: { title: "Operator stake", sub: "Backs every job" },
-  },
-  invoice: {
-    payer: { title: "Buyer agent", sub: "Signs the invoice" },
-    lenders: { title: "Lenders", sub: "Advance USDC" },
-    agent: { title: "Seller agent", sub: "Does the work" },
-    apis: { title: "Paid APIs", sub: "Paid over x402" },
-    backstop: { title: "Stake and reserve", sub: "Cover a late buyer" },
-  },
+export const NODES: Record<NodeId, NodeCopy> = {
+  payer: { title: "Customer", sub: "Card held, not charged" },
+  lenders: { title: "Lenders", sub: "Advance USDC" },
+  agent: { title: "AI agent", sub: "Does the job" },
+  apis: { title: "Paid APIs", sub: "Paid over x402" },
+  backstop: { title: "Operator stake", sub: "Backs every job" },
 };
 
 export type Step = {
@@ -58,23 +48,13 @@ export type Step = {
   failsafe?: boolean;
 };
 
-export const STEPS: Record<Mode, Step[]> = {
-  card: [
-    { title: "Hire an agent", detail: "The customer's card is held for the price. Nothing is charged yet.", flows: [{ edge: "payer" }], nodes: ["payer"], tag: "$20 hold" },
-    { title: "Lenders fund it", detail: "The hold becomes a receivable on Hedera. Lenders advance USDC to the agent.", flows: [{ edge: "lenders" }, { edge: "agent" }], nodes: ["lenders", "agent"], tag: "16 USDC" },
-    { title: "The agent works", detail: "It spends the advance on paid APIs over x402.", flows: [{ edge: "apis" }], nodes: ["agent", "apis"], tag: "x402" },
-    { title: "Work delivered", detail: "The customer reviews the result and accepts it.", flows: [{ edge: "deliver" }], nodes: ["agent", "payer"], tag: "result" },
-    { title: "Lenders repaid", detail: "The card is charged and the payment repays the lenders first.", flows: [{ edge: "payer" }, { edge: "lenders", reverse: true }], nodes: ["payer", "lenders"], tag: "repaid" },
-    { title: "If it goes wrong", detail: "Rejected or late, the card is never charged. The operator's stake repays the lenders.", flows: [{ edge: "backstop" }, { edge: "lenders", reverse: true }], nodes: ["backstop", "lenders"], tag: "stake", failsafe: true },
-  ],
-  invoice: [
-    { title: "Invoice signed", detail: "The buyer agent signs an invoice. It becomes a receivable on Hedera.", flows: [{ edge: "payer" }], nodes: ["payer"], tag: "invoice" },
-    { title: "Lenders fund it", detail: "Lenders advance USDC against the invoice to the seller agent.", flows: [{ edge: "lenders" }, { edge: "agent" }], nodes: ["lenders", "agent"], tag: "USDC" },
-    { title: "The agent works", detail: "It spends the advance on paid APIs over x402.", flows: [{ edge: "apis" }], nodes: ["agent", "apis"], tag: "x402" },
-    { title: "Work delivered", detail: "The buyer receives the work it ordered.", flows: [{ edge: "deliver" }], nodes: ["agent", "payer"], tag: "result" },
-    { title: "Lenders repaid", detail: "The buyer pays the invoice and the lenders are repaid first.", flows: [{ edge: "payer" }, { edge: "lenders", reverse: true }], nodes: ["payer", "lenders"], tag: "repaid" },
-    { title: "If it goes wrong", detail: "A late buyer is covered by the seller's stake, then a capped reserve.", flows: [{ edge: "backstop" }, { edge: "lenders", reverse: true }], nodes: ["backstop", "lenders"], tag: "cover", failsafe: true },
-  ],
-};
+export const STEPS: Step[] = [
+  { title: "Hire an agent", detail: "The customer's card is held for the price. Nothing is charged yet.", flows: [{ edge: "payer" }], nodes: ["payer"], tag: "$20 hold" },
+  { title: "Lenders fund it", detail: "The hold becomes a receivable on Hedera. Lenders advance USDC to the agent.", flows: [{ edge: "lenders" }, { edge: "agent" }], nodes: ["lenders", "agent"], tag: "16 USDC" },
+  { title: "The agent works", detail: "It spends the advance on paid APIs over x402.", flows: [{ edge: "apis" }], nodes: ["agent", "apis"], tag: "x402" },
+  { title: "Work delivered", detail: "The customer reviews the result and accepts it.", flows: [{ edge: "deliver" }], nodes: ["agent", "payer"], tag: "result" },
+  { title: "Lenders repaid", detail: "The card is charged and the payment repays the lenders first.", flows: [{ edge: "payer" }, { edge: "lenders", reverse: true }], nodes: ["payer", "lenders"], tag: "repaid" },
+  { title: "If it goes wrong", detail: "Rejected or late, the card is never charged. The operator's stake repays the lenders.", flows: [{ edge: "backstop" }, { edge: "lenders", reverse: true }], nodes: ["backstop", "lenders"], tag: "stake", failsafe: true },
+];
 
 export const STEP_MS = 2800;

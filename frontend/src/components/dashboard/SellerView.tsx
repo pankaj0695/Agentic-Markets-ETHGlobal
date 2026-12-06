@@ -10,17 +10,17 @@ import { DueLabel, Icons, InvoiceName, KV, Meter, Party, Proof, Stat, StateChip,
 import type { RoleViewProps, SectionDef } from "./types";
 
 export const SELLER_NAV: SectionDef[] = [
-  { id: "overview", label: "Overview", icon: Icons.overview, title: "Overview", description: "Your credit, your agents and your invoices at a glance" },
-  { id: "wallet", label: "Wallet & credit", icon: Icons.wallet, title: "Wallet & credit", description: "What you hold, what your invoices raised and what is left to spend" },
+  { id: "overview", label: "Overview", icon: Icons.overview, title: "Overview", description: "Your credit, your agents and your card jobs at a glance" },
+  { id: "wallet", label: "Wallet & credit", icon: Icons.wallet, title: "Wallet & credit", description: "What you hold, what your card jobs raised and what is left to spend" },
   { id: "workers", label: "Worker agents", icon: Icons.agents, title: "Worker agents", description: "Agents spending your credit on paid APIs through x402, within the budgets you set" },
-  { id: "invoices", label: "Invoices", icon: Icons.runs, title: "Invoices", description: "Every invoice you financed through the MCP server and where it stands" },
+  { id: "invoices", label: "Card jobs", icon: Icons.runs, title: "Card jobs", description: "Every card job you financed through the MCP server and where it stands" },
   { id: "payback", label: "Payback", icon: Icons.check, title: "Payback", description: "Buyers repay the loan: lenders are paid principal and fee first, you keep the rest" },
 ];
 
 function Kpis({ s, mine, workers }: { s: SellerSummary; mine: Invoice[]; workers: WorkerBudget[] }) {
   return (
     <section className={a.kpis} aria-label="Credit">
-      <Stat label="Credit raised" value={usd(s.raised)} sub={`${s.open} open facilit${s.open === 1 ? "y" : "ies"} · ${mine.length} invoice${mine.length === 1 ? "" : "s"}`} tone="accent" icon={<Icons.coins />} />
+      <Stat label="Credit raised" value={usd(s.raised)} sub={`${s.open} open facilit${s.open === 1 ? "y" : "ies"} · ${mine.length} card job${mine.length === 1 ? "" : "s"}`} tone="accent" icon={<Icons.coins />} />
       <Stat label="Credit available" value={usd(s.available)} sub={`${usd(s.reserved)} reserved by workers`} icon={<Icons.wallet />} />
       <Stat label="Spent by your agents" value={usd(s.spent)} sub={`${workers.reduce((n, w) => n + w.payments, 0)} x402 payments`} icon={<Icons.card />} />
       <Stat label="Owed to lenders" value={usd(s.owed)} sub="Principal + fee, repaid first" tone={Number(s.owed) > 0 ? "warn" : "muted"} icon={<Icons.clock />} />
@@ -107,7 +107,7 @@ function InvoiceTable({ invoices, agents, nowMs, compact }: { invoices: Invoice[
       <table className={a.table}>
         <thead>
           <tr>
-            <th>Invoice</th>
+            <th>Card job</th>
             <th>Buyer</th>
             <th className={d.num}>Face value</th>
             <th className={d.num}>Credit raised</th>
@@ -182,7 +182,7 @@ export function SellerPage({ view, ...p }: RoleViewProps & { view: string }) {
       );
     case "invoices":
       return (
-        <Panel title="Invoices" description={`${mine.length} uploaded through the MCP server`} flush>
+        <Panel title="Card jobs" description={`${mine.length} financed through the MCP server`} flush>
           <InvoiceTable invoices={mine} agents={agents} nowMs={nowMs} />
         </Panel>
       );
@@ -192,13 +192,13 @@ export function SellerPage({ view, ...p }: RoleViewProps & { view: string }) {
           <Panel title="Payback summary" description="Lenders are always paid first">
             <PaybackKV s={s} me={me} />
           </Panel>
-          <Panel title="Repaid invoices" description={`${repaid.length} settled`} flush>
+          <Panel title="Repaid card jobs" description={`${repaid.length} settled`} flush>
             {repaid.length ? (
               <div className={a.tableWrap} style={{ paddingTop: 0 }}>
                 <table className={a.table}>
                   <thead>
                     <tr>
-                      <th>Invoice</th>
+                      <th>Card job</th>
                       <th className={d.num}>Buyer paid</th>
                       <th className={d.num}>To lenders</th>
                       <th className={d.num}>To you</th>
@@ -243,7 +243,7 @@ export function SellerPage({ view, ...p }: RoleViewProps & { view: string }) {
               <Connections {...p} />
             </div>
           </div>
-          <Panel title="Recent invoices" description="Latest three" flush className={d.section} more={{ label: `All ${mine.length} invoices`, onClick: () => go("invoices") }}>
+          <Panel title="Recent card jobs" description="Latest three" flush className={d.section} more={{ label: `All ${mine.length} card jobs`, onClick: () => go("invoices") }}>
             <InvoiceTable invoices={mine.slice(0, 3)} agents={agents} nowMs={nowMs} compact />
           </Panel>
           <div className={d.grid2}>

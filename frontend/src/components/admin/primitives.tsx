@@ -19,9 +19,9 @@ export const ROLE_PLURAL: Record<ActorRole, string> = { seller: "Sellers", buyer
 export function jobOf(role: ActorRole, lender?: LenderYield): string {
   switch (role) {
     case "seller":
-      return "Borrows against its invoices";
+      return "Borrows against its customers' card holds";
     case "buyer":
-      return "Confirms and pays invoices";
+      return "Guarantees card holds and repays them";
     case "worker":
       return "Spends the loan on paid APIs";
     case "lender":

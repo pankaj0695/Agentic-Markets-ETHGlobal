@@ -13,7 +13,7 @@ import type { RoleViewProps, SectionDef } from "./types";
 export const BUYER_NAV: SectionDef[] = [
   { id: "overview", label: "Overview", icon: Icons.overview, title: "Overview", description: "What you owe, when it is due and how you have paid" },
   { id: "wallet", label: "Wallet", icon: Icons.wallet, title: "Wallet", description: "Your USDC balance against what is due" },
-  { id: "invoices", label: "Invoices due", icon: Icons.runs, title: "Invoices due", description: "Confirmed invoices waiting for payment, soonest first. Pay one with repay_receivable" },
+  { id: "invoices", label: "Holds to repay", icon: Icons.runs, title: "Holds to repay", description: "Card holds you guarantee that are waiting for repayment, soonest first. Pay one with repay_receivable" },
   { id: "payments", label: "Payments", icon: Icons.check, title: "Payments", description: "Repayments you made: lenders are paid first, the seller gets the rest" },
 ];
 
@@ -23,11 +23,11 @@ function Kpis({ s, wallet, payments, nowMs }: { s: BuyerSummary; wallet: Wallet;
   const short = wallet.usdc !== undefined ? subU(s.due, wallet.usdc) : undefined;
   return (
     <section className={a.kpis} aria-label="Payables">
-      <Stat label="Total due" value={usd(s.due)} sub={`${s.dueCount} invoice${s.dueCount === 1 ? "" : "s"} to pay${s.overdue ? ` · ${s.overdue} late` : ""}`} tone={s.overdue ? "err" : "accent"} icon={<Icons.coins />} />
+      <Stat label="Total due" value={usd(s.due)} sub={`${s.dueCount} card job${s.dueCount === 1 ? "" : "s"} to repay${s.overdue ? ` · ${s.overdue} late` : ""}`} tone={s.overdue ? "err" : "accent"} icon={<Icons.coins />} />
       <Stat
         label="Next payment"
         value={next ? usd(outstanding(next)) : "-"}
-        sub={next && days !== undefined ? (days < 0 ? `${-days} days late · ${next.ref ?? "invoice"}` : `Due in ${days} day${days === 1 ? "" : "s"} · ${next.ref ?? "invoice"}`) : "Nothing scheduled"}
+        sub={next && days !== undefined ? (days < 0 ? `${-days} days late · ${next.ref ?? "card job"}` : `Due in ${days} day${days === 1 ? "" : "s"} · ${next.ref ?? "card job"}`) : "Nothing scheduled"}
         tone={days !== undefined && days < 0 ? "err" : days !== undefined && days <= 7 ? "warn" : "muted"}
         icon={<Icons.clock />}
       />
@@ -44,13 +44,13 @@ function Kpis({ s, wallet, payments, nowMs }: { s: BuyerSummary; wallet: Wallet;
 }
 
 function DueTable({ due, agents, nowMs, compact }: { due: Invoice[]; agents: RoleViewProps["agents"]; nowMs: number; compact?: boolean }) {
-  if (!due.length) return <Empty title="Nothing to pay">You have no confirmed invoices waiting for payment.</Empty>;
+  if (!due.length) return <Empty title="Nothing to pay">You guarantee no card holds waiting for repayment.</Empty>;
   return (
     <div className={a.tableWrap} style={{ paddingTop: 0 }}>
       <table className={a.table}>
         <thead>
           <tr>
-            <th>Invoice</th>
+            <th>Card job</th>
             <th>Seller</th>
             <th className={d.num}>Amount due</th>
             <th>Due</th>
@@ -98,7 +98,7 @@ function PaymentTable({ payments, byId, nowMs }: { payments: AuditEvent[]; byId:
         <thead>
           <tr>
             <th>When</th>
-            <th>Invoice</th>
+            <th>Card job</th>
             <th className={d.num}>You paid</th>
             <th className={d.num}>To lenders</th>
             <th className={d.num}>To seller</th>
@@ -136,7 +136,7 @@ function Record({ me }: { me: RoleViewProps["me"] }) {
     <KV
       rows={[
         { label: "On-time payments", value: formatOnTime(me) },
-        { label: "Invoices paid", value: String(me.receivablesRepaid) },
+        { label: "Card jobs repaid", value: String(me.receivablesRepaid) },
         { label: "Defaults", value: String(me.receivablesDefaulted) },
         { label: "Average days to pay", value: me.avgDaysToRepay ? `${me.avgDaysToRepay} d` : "-" },
         { label: "Credit score", value: formatScore(me.score), hint: scoreBand(me.score).label },
@@ -184,11 +184,11 @@ export function BuyerPage({ view, ...p }: RoleViewProps & { view: string }) {
     case "invoices":
       return (
         <>
-          <Panel title="Invoices due" description={`${due.length} to pay, soonest first`} flush className={d.section}>
+          <Panel title="Holds to repay" description={`${due.length} to repay, soonest first`} flush className={d.section}>
             <DueTable due={due} agents={agents} nowMs={nowMs} />
           </Panel>
           {awaiting.length > 0 && (
-            <Panel title="Waiting for your confirmation" description={`${awaiting.length} invoice${awaiting.length === 1 ? "" : "s"} · ${usd(addU(...awaiting.map((i) => i.amount)))} · sign with confirm_receivable`} flush>
+            <Panel title="Waiting for your confirmation" description={`${awaiting.length} card job${awaiting.length === 1 ? "" : "s"} · ${usd(addU(...awaiting.map((i) => i.amount)))} · sign with confirm_receivable`} flush>
               <DueTable due={awaiting} agents={agents} nowMs={nowMs} />
             </Panel>
           )}
@@ -214,11 +214,11 @@ export function BuyerPage({ view, ...p }: RoleViewProps & { view: string }) {
             <WalletPanel {...p} more={{ label: "Wallet vs dues", onClick: () => go("wallet") }} />
           </div>
           <div className={d.split}>
-            <Panel title="Invoices due" description="Soonest first" flush more={{ label: "All invoices due", onClick: () => go("invoices") }}>
+            <Panel title="Holds to repay" description="Soonest first" flush more={{ label: "All holds to repay", onClick: () => go("invoices") }}>
               <DueTable due={due.slice(0, 4)} agents={agents} nowMs={nowMs} compact />
               {awaiting.length > 0 && (
                 <div className={d.notice}>
-                  {awaiting.length} invoice{awaiting.length === 1 ? "" : "s"} waiting for your confirmation ({usd(addU(...awaiting.map((i) => i.amount)))})
+                  {awaiting.length} card job{awaiting.length === 1 ? "" : "s"} waiting for your confirmation ({usd(addU(...awaiting.map((i) => i.amount)))})
                 </div>
               )}
             </Panel>

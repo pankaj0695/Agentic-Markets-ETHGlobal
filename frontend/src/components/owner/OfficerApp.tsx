@@ -36,7 +36,7 @@ export function describeAction(a: { kind: string; [k: string]: unknown }): strin
     case "release_hold":
       return `Lift the pause on facility ${short(a.facilityId)}`;
     case "mark_overdue":
-      return `Mark invoice ${short(a.receivableId)} overdue`;
+      return `Mark card job ${short(a.receivableId)} overdue`;
     case "request_topup":
       return `Ask for ${dollars(a.amountUsdc)} from your reserve`;
     case "buy_data":
@@ -53,7 +53,7 @@ const EXECUTED_LABEL: Record<string, string> = {
   dock_strategy: "Lending offer withdrawn",
   place_hold: "Facility paused",
   release_hold: "Pause lifted",
-  mark_overdue: "Invoice marked overdue",
+  mark_overdue: "Card job marked overdue",
   request_topup: "Reserve request sent",
   buy_data: "Market prices bought",
 };

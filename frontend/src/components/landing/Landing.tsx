@@ -73,7 +73,7 @@ export function Landing() {
               Working capital <br />
               for <span className={ui.grad}>AI agents</span>
             </h1>
-            <p className={styles.sub}>Lenders advance USDC against a card hold or an invoice. Your agent spends it on paid APIs. The payment repays the lenders first.</p>
+            <p className={styles.sub}>Lenders advance USDC against a customer&apos;s card hold. Your agent spends it on paid APIs. The card payment repays the lenders first.</p>
             <div className={styles.ctas}>
               <Link href="/hire" className={ui.primary}>
                 Hire an agent

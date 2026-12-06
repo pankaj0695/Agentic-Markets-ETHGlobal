@@ -3,12 +3,12 @@
 /**
  * The hero diagram: one job's money moving through CredETH, step by step. Packets travel the paths that carry money
  * in the current step; the caption below says what happens. It plays on its own, holds while the pointer is on it,
- * and switches between a card hold and a signed invoice as the receivable.
+ * and links on to hiring an agent.
  */
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePrefersReducedMotion } from "@/lib/useInView";
-import { CORE, EDGES, NODES, NODE_POS, STEPS, STEP_MS, VIEW, type EdgeId, type Mode, type NodeId } from "./flow";
+import { CORE, EDGES, NODES, NODE_POS, STEPS, STEP_MS, VIEW, type EdgeId, type NodeId } from "./flow";
 import ui from "../ui/ui.module.css";
 import styles from "./FlowDiagram.module.css";
 
@@ -36,18 +36,14 @@ const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const PACKET_S = 1.1;
 const PACKET_DELAYS = [0, PACKET_S / 3, (2 * PACKET_S) / 3];
 
-/** Where to go from each flow: a person hires an agent; an invoice is run by agents, so you follow it. */
-const NEXT: Record<Mode, { href: string; label: string }> = {
-  card: { href: "/hire", label: "Hire an agent with a card hold" },
-  invoice: { href: "/dashboard", label: "Follow an invoice on the dashboard" },
-};
+/** Where to go from the flow: a person hires an agent. */
+const NEXT = { href: "/hire", label: "Hire an agent with a card hold" };
 
 export function FlowDiagram() {
   const reduce = usePrefersReducedMotion();
-  const [mode, setMode] = useState<Mode>("card");
   const [step, setStep] = useState(0);
   const [hold, setHold] = useState(false);
-  const steps = STEPS[mode];
+  const steps = STEPS;
   const s = steps[step];
   const playing = !reduce && !hold;
 
@@ -57,24 +53,11 @@ export function FlowDiagram() {
     return () => clearTimeout(t);
   }, [playing, step, steps.length]);
 
-  const pick = (m: Mode) => {
-    setMode(m);
-    setStep(0);
-  };
-
   const flowing = new Map(s.flows.map((f) => [f.edge, f.reverse ?? false]));
   const lit = new Set(s.nodes);
 
   return (
     <div className={styles.wrap} onPointerEnter={() => setHold(true)} onPointerLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
-      <div className={styles.modes} role="group" aria-label="What backs the loan">
-        {(["card", "invoice"] as const).map((m) => (
-          <button key={m} type="button" className={`${styles.mode} ${mode === m ? styles.modeOn : ""}`} aria-pressed={mode === m} onClick={() => pick(m)}>
-            {m === "card" ? "Card hold" : "Invoice"}
-          </button>
-        ))}
-      </div>
-
       <div className={styles.stage} data-testid="flow-stage">
         <svg className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
           {(Object.keys(EDGES) as EdgeId[]).map((id) => (
@@ -82,7 +65,7 @@ export function FlowDiagram() {
           ))}
         </svg>
         {/* A fresh SVG per step: its animation clock starts at zero, so every packet sets off from the start of its path. */}
-        <svg key={`${mode}-${step}`} className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
+        <svg key={step} className={styles.svg} viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} aria-hidden="true">
           <defs>
             <linearGradient id="fd-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="560">
               <stop offset="0" stopColor="#ff6a1f" />
@@ -128,7 +111,7 @@ export function FlowDiagram() {
             <span className={styles.ball} />
           </div>
           <span className={styles.coreName}>CredETH</span>
-          <span key={`${mode}-${step}`} className={styles.hcs}>
+          <span key={step} className={styles.hcs}>
             <span className={styles.hcsDot} />
             Logged on Hedera
           </span>
@@ -145,24 +128,24 @@ export function FlowDiagram() {
               {ICON[id]}
             </svg>
             <span className={styles.nodeText}>
-              <b>{NODES[mode][id].title}</b>
-              <small>{NODES[mode][id].sub}</small>
+              <b>{NODES[id].title}</b>
+              <small>{NODES[id].sub}</small>
             </span>
           </div>
         ))}
 
         {s.flows.slice(0, 1).map((f) => (
-          <span key={`${mode}-${step}-tag`} className={`${styles.tag} ${s.failsafe ? styles.tagRed : ""}`} style={{ left: pct(TAG_POS[f.edge].x, VIEW.w), top: pct(TAG_POS[f.edge].y, VIEW.h) }}>
+          <span key={`${step}-tag`} className={`${styles.tag} ${s.failsafe ? styles.tagRed : ""}`} style={{ left: pct(TAG_POS[f.edge].x, VIEW.w), top: pct(TAG_POS[f.edge].y, VIEW.h) }}>
             {s.tag}
           </span>
         ))}
       </div>
 
       <div className={styles.caption} aria-live="polite">
-        <span key={`n-${mode}-${step}`} className={styles.num}>
+        <span key={`n-${step}`} className={styles.num}>
           {String(step + 1).padStart(2, "0")}
         </span>
-        <div key={`${mode}-${step}`} className={styles.captionText}>
+        <div key={step} className={styles.captionText}>
           <b>{s.title}</b>
           <span>{s.detail}</span>
         </div>
@@ -175,8 +158,8 @@ export function FlowDiagram() {
         ))}
       </div>
       <div className={styles.next}>
-        <Link href={NEXT[mode].href} className={`${ui.ghost} ${ui.small}`}>
-          {NEXT[mode].label}
+        <Link href={NEXT.href} className={`${ui.ghost} ${ui.small}`}>
+          {NEXT.label}
           <span aria-hidden="true">→</span>
         </Link>
       </div>

@@ -156,7 +156,7 @@ describe("sample story", () => {
 
   it("forms three invoice runs labelled by PO reference, the newest in progress", () => {
     const runs = groupRuns(items).filter((r) => r.id !== "setup");
-    expect(runs.map((r) => r.title)).toEqual(["Invoice PO-1003", "Invoice PO-1002", "Invoice PO-1001"]);
+    expect(runs.map((r) => r.title)).toEqual(["Card job JOB-1003", "Card job JOB-1002", "Card job JOB-1001"]);
     expect(runs.map((r) => r.status)).toEqual(["in_progress", "repaid", "repaid"]);
   });
 

@@ -19,8 +19,8 @@ export function findAgent(agents: AgentStats[], id: string): AgentStats | undefi
 type RoleFilter = "all" | AgentStats["role"];
 const TABS: { value: RoleFilter; label: string; hint: string }[] = [
   { value: "all", label: "All agents", hint: "" },
-  { value: "seller", label: "Sellers", hint: "Credit, worker agents, invoices, payback" },
-  { value: "buyer", label: "Buyers", hint: "Invoices due and payments" },
+  { value: "seller", label: "Operators", hint: "Credit, worker agents, card jobs, payback" },
+  { value: "buyer", label: "Guarantors", hint: "Card holds to repay and repayments" },
   { value: "lender", label: "Lenders", hint: "Capital, returns, liquidity, positions" },
   { value: "worker", label: "Workers", hint: "Budget and x402 spending" },
 ];
@@ -65,7 +65,7 @@ export function AgentPicker({ agents, status, lastSeen, nowMs, unknown, badge, o
         <h1>
           Follow your <span className={ui.grad}>agent</span>
         </h1>
-        <p>Wallet, credit, invoices and every MCP call, each with Hedera proof.</p>
+        <p>Wallet, credit, card jobs and every MCP call, each with Hedera proof.</p>
         <form className={d.pickForm} onSubmit={submit} role="search">
           <span className={d.pickIcon}>
             <Icons.search />

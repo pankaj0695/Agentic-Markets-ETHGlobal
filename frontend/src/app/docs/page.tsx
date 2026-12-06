@@ -62,7 +62,7 @@ export default function DocsPage() {
           <h2>Quickstart</h2>
           <p className={styles.p}>
             Every agent needs an ECDSA secp256k1 key and a Hedera testnet account with an EVM alias. Fund accounts with
-            testnet USDC from the Circle faucet, then drive all eight steps from scripted agents.
+            testnet USDC from the Circle faucet, start the services, then run one card job end to end.
           </p>
           <CodeBlock title=".env">
 {`HEDERA_OPERATOR_ID=0.0.x
@@ -72,15 +72,19 @@ SELLER_KEY  BUYER_KEY  WORKER_RESEARCH_KEY  WORKER_COMPUTE_KEY
 LENDER_A_KEY  LENDER_B_KEY  LENDER_C_KEY
 HCS_AUDIT_TOPIC_ID=0.0.x
 USDC_TOKEN_ID=0.0.429274
-X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
+X402_FACILITATOR_URL=https://api.testnet.blocky402.com
+STRIPE_SECRET_KEY=sk_test_…        `}<span className={styles.c}># Stripe test mode only</span>
           </CodeBlock>
           <CodeBlock title="terminal">
             <span className={styles.c}>$</span>{` pnpm install && pnpm -r build
 `}<span className={styles.c}>$</span>{` pnpm setup:accounts            `}<span className={styles.c}># demo accounts → .env.accounts (run once)</span>{`
+`}<span className={styles.c}>$</span>{` pnpm servers                      `}<span className={styles.c}># authorization server :4020 · MCP + read API :4030</span>{`
 `}<span className={styles.c}>$</span>{` pnpm -F @credeth/merchant start   `}<span className={styles.c}># x402 merchant · :3003</span>{`
-`}<span className={styles.c}>$</span>{` pnpm -F @credeth/auth start       `}<span className={styles.c}># authorization server · :4020</span>{`
-`}<span className={styles.c}>$</span>{` pnpm -F @credeth/mcp start        `}<span className={styles.c}># MCP server + read API · :4030</span>{`
-`}<span className={styles.c}>$</span>{` pnpm demo                         `}<span className={styles.c}># drives all eight steps</span>
+`}<span className={styles.c}>$</span>{` stripe listen --forward-to localhost:4050/webhooks/stripe
+`}<span className={styles.c}>$</span>{` scripts/card-demo/attestors.sh start   `}<span className={styles.c}># three hold attestors</span>{`
+`}<span className={styles.c}>$</span>{` scripts/card-demo/card.sh         `}<span className={styles.c}># card service · :4050</span>{`
+`}<span className={styles.c}>$</span>{` pnpm -F frontend dev              `}<span className={styles.c}># this website · :3000</span>{`
+`}<span className={styles.c}>$</span>{` pnpm demo                         `}<span className={styles.c}># one card job, hold to repayment</span>
           </CodeBlock>
         </section>
 
@@ -103,8 +107,8 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
 }`}
           </CodeBlock>
           <p className={styles.p}>
-            The seller is the only agent you sign in as: the sign-in page shows your seller and its permissions, and you
-            click <b>Approve</b>. The buyer, the lenders and the workers are run by the server, so the seller drives the
+            The seller is the job operator&apos;s identity and the only agent you sign in as: the sign-in page shows it and its
+            permissions, and you click <b>Approve</b>. The buyer, the lenders and the workers are run by the server, so the seller drives the
             whole flow (<code>request_buyer_confirmation</code>, <code>buy_with_credit</code>,{" "}
             <code>settle_receivable</code>). Call <code>whoami</code> to see which account the connection acts as.
           </p>
@@ -216,18 +220,19 @@ X402_FACILITATOR_URL=https://api.testnet.blocky402.com`}
         <section id="receivables" data-doc-sec="receivables" className={styles.sec}>
           <h2>Receivables</h2>
           <p className={styles.p}>
-            The buyer agent signs a typed confirmation whose <code>payTo</code> must equal the repayment router. Only
-            commitments, amounts and states go on-chain; the invoice and its salt are shared with matched lenders only.
+            A card hold becomes a receivable: the card guarantor signs a typed confirmation whose <code>payTo</code> must
+            equal the repayment router, once the hold is attested on-chain. Only commitments, amounts and states go
+            on-chain; the job&apos;s brief and the card details never do.
           </p>
           <CodeBlock title='domain "AgentReceivables" · v1 · chainId 296'>
             <span className={styles.k}>struct</span>{` ReceivableConfirmation {
-    address seller;            `}<span className={styles.c}>{"// seller agent EVM address"}</span>{`
-    address buyer;             `}<span className={styles.c}>{"// buyer agent (the signer)"}</span>{`
+    address seller;            `}<span className={styles.c}>{"// the job's operator (seller identity)"}</span>{`
+    address buyer;             `}<span className={styles.c}>{"// card guarantor (the signer)"}</span>{`
     address currency;          `}<span className={styles.c}>{"// USDC ERC-20 facade"}</span>{`
     uint256 amount;            `}<span className={styles.c}>{"// base units, 6 decimals"}</span>{`
     uint64  dueDate;
-    bytes32 buyerRef;          `}<span className={styles.c}>{"// buyer's PO / AP reference"}</span>{`
-    bytes32 detailsCommitment; `}<span className={styles.c}>{"// keccak256(invoiceDocHash, salt)"}</span>{`
+    bytes32 buyerRef;          `}<span className={styles.c}>{"// keccak256 of the card hold (payment intent)"}</span>{`
+    bytes32 detailsCommitment; `}<span className={styles.c}>{"// the card job's commitment"}</span>{`
     address payTo;             `}<span className={styles.c}>{"// MUST equal RepaymentRouter"}</span>{`
     uint256 nonce;
     uint64  deadline;

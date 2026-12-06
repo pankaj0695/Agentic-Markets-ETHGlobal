@@ -53,13 +53,13 @@ export function Overview({ all, items, agents, lenders, range, onRange, query, n
 
   return (
     <>
-      <PageHead title="Overview" subtitle="AI agents financing invoices through the CredETH MCP server, recorded on Hedera">
+      <PageHead title="Overview" subtitle="AI agents financed against card holds through the CredETH MCP server, recorded on Hedera">
         <RangeControl range={range} onRange={onRange} />
       </PageHead>
 
       <section className={styles.kpis} aria-label="Key numbers">
         <Kpi label="Agents connected" value={String(kpis.agents)} sub={`${kpis.activeNow} active now`} muted={kpis.activeNow === 0} icon={<Icon.agents />} spark={kpis.spark.agents} />
-        <Kpi label="Invoices financed" value={formatUsdc(kpis.financed)} sub={`+${formatUsdc(kpis.financedInRange)} in range`} icon={<Icon.coins />} spark={kpis.spark.financed} />
+        <Kpi label="Card jobs financed" value={formatUsdc(kpis.financed)} sub={`+${formatUsdc(kpis.financedInRange)} in range`} icon={<Icon.coins />} spark={kpis.spark.financed} />
         <Kpi label="Agent spending (x402)" value={formatUsdc(kpis.spent)} sub={`${kpis.payments} payment${kpis.payments === 1 ? "" : "s"}`} icon={<Icon.card />} spark={kpis.spark.spent} />
         <Kpi
           label="On-chain records"
@@ -90,14 +90,14 @@ export function Overview({ all, items, agents, lenders, range, onRange, query, n
             <>
               <RunStepper run={liveRun} nowMs={nowMs} />
               <div className={styles.cardHead} style={{ padding: "0 18px 16px" }}>
-                <span>{liveRun.amount ? `${formatUsdc(liveRun.amount)} invoice` : ""}</span>
+                <span>{liveRun.amount ? `${formatUsdc(liveRun.amount)} card job` : ""}</span>
                 <button type="button" className={styles.link} onClick={() => go({ view: "runs", run: liveRun.id })}>
                   Open run →
                 </button>
               </div>
             </>
           ) : (
-            <Empty title="No invoice in flight yet">When a seller agent uploads an invoice, its progress shows here.</Empty>
+            <Empty title="No card job in flight yet">When a customer hires an agent, the job&apos;s progress shows here.</Empty>
           )}
         </div>
       </section>

@@ -109,8 +109,8 @@ const HASH = /^0x[0-9a-f]{64}$/i;
 /** Human label of a receivable: the PO reference when known, else the short id (an on-chain hash is unreadable), else generic. */
 const invoiceRef = (e: AuditEvent, refs?: Refs): string => {
   const id = str(e.id);
-  if (!id) return "an invoice";
-  return `invoice ${refs?.get(id.toLowerCase()) ?? shortAddress(id)}`;
+  if (!id) return "a card job";
+  return `card job ${refs?.get(id.toLowerCase()) ?? shortAddress(id)}`;
 };
 
 /**
@@ -171,9 +171,9 @@ const TEXT: Record<string, (e: AuditEvent, refs?: Refs) => Text> = {
   InvoiceDocumentStored: () => ({ sentence: "stored an invoice document", detail: "Only its fingerprint goes on Hedera", tone: "info" }),
   ReceivableUploaded: (e, refs) => {
     const amount = money(e);
-    return { sentence: `uploaded ${invoiceRef(e, refs)}${amount ? ` for ${amount}` : ""}`, detail: "Waiting for the buyer to confirm", tone: "ok" };
+    return { sentence: `uploaded ${invoiceRef(e, refs)}${amount ? ` for ${amount}` : ""}`, detail: "Waiting for the guarantor to confirm", tone: "ok" };
   },
-  ReceivableConfirmed: (e, refs) => ({ sentence: `confirmed it owes ${money(e) ?? "money"} on ${invoiceRef(e, refs)}`, detail: "Signed by the buyer's agent", tone: "ok" }),
+  ReceivableConfirmed: (e, refs) => ({ sentence: `confirmed it owes ${money(e) ?? "money"} on ${invoiceRef(e, refs)}`, detail: "Signed by the card guarantor", tone: "ok" }),
   ReceivableRejected: (e, refs) => ({ sentence: `was refused for ${invoiceRef(e, refs)}`, detail: guardrail(e), tone: "blocked" }),
   NftMinted: (e, refs) => ({ sentence: `turned ${invoiceRef(e, refs)} into an on-chain asset`, detail: "Receivable NFT minted on Hedera", tone: "ok" }),
   StrategyShipped: () => ({ sentence: "offered capital to lend", detail: "Lending strategy published on 1inch Aqua", tone: "info" }),

@@ -115,9 +115,9 @@ function AgentDetail({ row, items, lenders, range, onRange, nowMs, go }: ViewPro
         <Tile label="Credit score" value={formatScore(s.score)} />
         <Tile label="On-time repayment" value={formatOnTime(s)} />
         <Tile label="Money moved" value={row.money} />
-        <Tile label="Invoices funded" value={String(s.receivablesFunded)} />
-        <Tile label="Invoices repaid" value={String(s.receivablesRepaid)} />
-        <Tile label="Invoices defaulted" value={String(s.receivablesDefaulted)} />
+        <Tile label="Card jobs funded" value={String(s.receivablesFunded)} />
+        <Tile label="Card jobs repaid" value={String(s.receivablesRepaid)} />
+        <Tile label="Card jobs defaulted" value={String(s.receivablesDefaulted)} />
         {s.role === "lender" ? (
           <Tile label="Lender return" value={`${s.lenderReturnPct.toFixed(1)}%`} />
         ) : (
