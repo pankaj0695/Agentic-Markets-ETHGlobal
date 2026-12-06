@@ -13,7 +13,7 @@ A customer hires an AI agent and Stripe holds the price on their card. Lenders a
 the agent spends it on paid APIs over x402, and the card payment repays the lenders first. An AI Credit Officer runs the lender's money<br>
 from a treasury whose rules are enforced on chain by Bloxchain.
 
-[![CI](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/actions/workflows/ci.yml/badge.svg)](https://github.com/pankaj0695/Agentic-Markets-ETHGlobal/actions/workflows/ci.yml)
+[![CI](https://github.com/pankaj0695/CredETH_Agentic-Markets-ETHGlobal/actions/workflows/ci.yml/badge.svg)](https://github.com/pankaj0695/CredETH_Agentic-Markets-ETHGlobal/actions/workflows/ci.yml)
 ![Hedera testnet](https://img.shields.io/badge/Hedera-testnet-8259ef)
 ![Bloxchain](https://img.shields.io/badge/Bloxchain-Base%20Sepolia-0f766e)
 ![Node](https://img.shields.io/badge/node-%E2%89%A5%2022-339933)
@@ -168,8 +168,8 @@ Pending runs move testnet funds, so each waits for the owner's go-ahead. Their l
 **Prerequisites:** Node 22, pnpm 11, [Foundry](https://book.getfoundry.sh/), a funded Hedera testnet account. For card jobs, the Stripe CLI (test mode only).
 
 ```bash
-git clone --recurse-submodules https://github.com/pankaj0695/Agentic-Markets-ETHGlobal.git
-cd Agentic-Markets-ETHGlobal
+git clone --recurse-submodules https://github.com/pankaj0695/CredETH_Agentic-Markets-ETHGlobal.git
+cd CredETH_Agentic-Markets-ETHGlobal
 cp .env.example .env
 pnpm install && pnpm -r build
 ```

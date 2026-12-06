@@ -140,7 +140,7 @@ export function Landing() {
           <Link href="/audit/reserves">Reserves</Link>
           <Link href="/audit/agents">Agents</Link>
           <Link href="/dashboard">Dashboard</Link>
-          <a href="https://github.com/pankaj0695/Agentic-Markets-ETHGlobal" target="_blank" rel="noopener noreferrer">
+          <a href="https://github.com/pankaj0695/CredETH_Agentic-Markets-ETHGlobal" target="_blank" rel="noopener noreferrer">
             GitHub
           </a>
         </nav>

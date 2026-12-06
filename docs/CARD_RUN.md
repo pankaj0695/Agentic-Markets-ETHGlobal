@@ -19,8 +19,8 @@ Windows: use WSL2 (Ubuntu). The helper scripts are bash.
 ## 2. Get the code
 
 ```bash
-git clone https://github.com/pankaj0695/Agentic-Markets-ETHGlobal.git
-cd Agentic-Markets-ETHGlobal
+git clone https://github.com/pankaj0695/CredETH_Agentic-Markets-ETHGlobal.git
+cd CredETH_Agentic-Markets-ETHGlobal
 git checkout card-feat
 pnpm install
 pnpm -r build
