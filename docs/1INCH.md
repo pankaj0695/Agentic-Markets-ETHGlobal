@@ -7,7 +7,7 @@ How CredETH uses 1inch Aqua and SwapVM, mapped to the requirements of the 1inch 
 Powered by Aqua — © Degensoft Ltd 2025
 
 <p align="center">
-  <img src="../diagrams/credeth-architecture-aqua.png" alt="CredETH on 1inch Aqua: lender strategies, the modified SwapVM router and the ReceivableCredit opcode" width="100%">
+  <img src="../diagrams/credeth-architecture.png" alt="CredETH architecture: lenders fund agents through 1inch Aqua, priced by the seller's credit score" width="100%">
 </p>
 
 ## Contents

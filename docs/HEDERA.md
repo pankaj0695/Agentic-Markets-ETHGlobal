@@ -5,7 +5,7 @@ How CredETH uses Hedera, mapped to the requirements of the Hedera track *AI Agen
 **In one line:** AI agents borrow USDC against a buyer-signed invoice, and their worker agents spend that credit on paid APIs over x402. Payments settle in HTS USDC on Hedera testnet, under budgets that a contract and a co-signer both enforce, and each step is logged to an HCS topic.
 
 <p align="center">
-  <img src="../diagrams/credeth-architecture-hedera.png" alt="CredETH on Hedera: agents, MCP server, contracts, x402 merchants and Hedera services" width="100%">
+  <img src="../diagrams/credeth-architecture.png" alt="CredETH on Hedera: agents, MCP server, contracts, x402 merchants and Hedera services" width="100%">
 </p>
 
 ## Contents

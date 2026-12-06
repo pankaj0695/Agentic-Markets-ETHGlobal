@@ -2,6 +2,10 @@
 
 The lender's reserve sits in a Bloxchain `BasicAccount` on **Base Sepolia (chain id 84532)**. The Credit Officer agent can ask it for capital, and that is all it can do. Small top-ups go through instantly under the caps. Large ones become time-locked requests that the owner approves or cancels with a phone passkey. Anything else the officer's key tries is rejected on chain.
 
+<p align="center">
+  <img src="../diagrams/credeth-architecture.png" alt="CredETH architecture: the Credit Officer asks the Bloxchain governed treasury for capital; small top-ups pass, large ones wait for the owner, anything else is rejected on chain" width="100%">
+</p>
+
 Bloxchain is not deployed on Hedera, so the treasury lives on Base Sepolia, and a **trusted bridge relayer** (`apps/bridge`) pays every approved top-up out to the officer's lender wallet on Hedera.
 
 | | |

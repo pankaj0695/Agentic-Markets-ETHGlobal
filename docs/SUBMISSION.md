@@ -12,7 +12,7 @@ Built for ETHGlobal Mumbai. Targets: Hedera "AI Agents That Pay (x402)" and 1inc
 
 Powered by Aqua — © Degensoft Ltd 2025
 
-![CredETH architecture](../diagrams/credeth-architecture-hedera.png)
+![CredETH architecture](../diagrams/credeth-architecture.png)
 
 ## Contents
 

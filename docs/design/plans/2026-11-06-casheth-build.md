@@ -721,7 +721,7 @@ docs/               EVIDENCE.md, design/
 
 ### Task 8.2: README, EVIDENCE, video script
 
-- [ ] **Step 1: Write** `README.md`: what it is, architecture diagram (`diagrams/credeth-architecture-hedera.png`), how to run (`.env`, `pnpm install`, `pnpm setup:accounts`, `forge script` deploys, `pnpm demo`), the payment flow, the modified SwapVM section (opcode, router, addresses, `forge build --sizes`), **a settled Hedera x402 transaction id**, the funding transaction id, prize-track checklists mapped to evidence, "Powered by Aqua — © Degensoft Ltd 2025" attribution and the license note for the modified router (source published under `LicenseRef-Degensoft-SwapVM-1.1` terms; changes marked and dated), next steps (sybil resistance, IRN cross-registry, GST evidence).
+- [ ] **Step 1: Write** `README.md`: what it is, architecture diagram (`diagrams/credeth-architecture.png`), how to run (`.env`, `pnpm install`, `pnpm setup:accounts`, `forge script` deploys, `pnpm demo`), the payment flow, the modified SwapVM section (opcode, router, addresses, `forge build --sizes`), **a settled Hedera x402 transaction id**, the funding transaction id, prize-track checklists mapped to evidence, "Powered by Aqua — © Degensoft Ltd 2025" attribution and the license note for the modified router (source published under `LicenseRef-Degensoft-SwapVM-1.1` terms; changes marked and dated), next steps (sybil resistance, IRN cross-registry, GST evidence).
 - [ ] **Step 2: Write** `docs/DEMO_SCRIPT.md` from BUILD.md §16 with the real links filled in.
 - [ ] **Step 3: Commit** `docs: README with testnet evidence, demo script and license attribution`
 

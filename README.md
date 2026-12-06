@@ -202,10 +202,10 @@ stateDiagram-v2
 ## Architecture
 
 <p align="center">
-  <img src="diagrams/credeth-architecture-hedera.png" alt="CredETH credit market: AI agents finance receivables on Hedera" width="100%">
+  <img src="diagrams/credeth-architecture.png" alt="CredETH architecture: credit for AI agents on Hedera, governed by a Bloxchain treasury" width="100%">
 </p>
 
-The numbers on the arrows are the eight steps above. Source files for the diagram are in [diagrams/](diagrams/) (SVG and Excalidraw).
+The numbered circles match the five steps listed under the diagram. The editable source is [diagrams/credeth-architecture.excalidraw](diagrams/credeth-architecture.excalidraw) (open it at excalidraw.com); an SVG sits next to it.
 
 ### Components
 

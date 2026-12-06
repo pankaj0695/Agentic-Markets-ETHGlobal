@@ -20,7 +20,7 @@ A seller agent turns an invoice **its customer has signed** into USDC credit. It
 
 Upload → buyer signs (EIP-712) → verify (KYA, dedupe, score) → register (NFT + HCS) → lenders ship Aqua strategies → fund in one transaction through the modified SwapVM → workers spend over x402 from 2-of-2 wallets → repay, lenders first.
 
-Show the architecture diagram (`diagrams/credeth-architecture-hedera.png`).
+Show the architecture diagram (`diagrams/credeth-architecture.png`).
 
 ## 5. Live demo
 
