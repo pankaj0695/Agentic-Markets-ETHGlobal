@@ -88,21 +88,21 @@
     "status": "granted",
     "token": "0.0.429274",
     "spender": {
-      "contractId": "0.0.11341529",
-      "evmAddress": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0"
+      "contractId": "0.0.11759379",
+      "evmAddress": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5"
     },
     "units": "1000000000",
     "wallets": {
       "SPEND_WALLET_RESEARCH": {
-        "transactionId": "0.0.11333252@1793983019.448799343",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1793983019.448799343",
-        "spender": "0.0.11341529",
+        "transactionId": "0.0.11333252@1796545910.694799958",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1796545910.694799958",
+        "spender": "0.0.11759379",
         "units": "1000000000"
       },
       "SPEND_WALLET_COMPUTE": {
-        "transactionId": "0.0.11333252@1793983022.085110936",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1793983022.085110936",
-        "spender": "0.0.11341529",
+        "transactionId": "0.0.11333252@1796545913.101713726",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1796545913.101713726",
+        "spender": "0.0.11759379",
         "units": "1000000000"
       }
     },
@@ -117,5 +117,5 @@
       }
     }
   },
-  "updatedAt": "2026-11-06T16:37:28.414Z"
+  "updatedAt": "2026-12-06T08:32:04.795Z"
 }

@@ -18,21 +18,6 @@
       },
       "block": 42741303
     },
-    "orderBuilder": {
-      "address": "0x4125108453A1E9c333b100a917F630b84F3413Fb",
-      "contractId": "0.0.11339998",
-      "tx": {
-        "hash": "0x0416f387d7fd908a9f61a3895a7f9ecc327baeceeede2ffc6cccc689ea5d91f1",
-        "transactionId": "0.0.7314364@1793973249.483160364",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793973249.483160364"
-      },
-      "gas": {
-        "limit": 2675029,
-        "used": 1955808,
-        "consumed": 1955808
-      },
-      "block": 42741322
-    },
     "tUsdt": {
       "address": "0x65C25Cc145f0836C8fFAb83Bf9676e98a8a2648a",
       "contractId": "0.0.11340006",
@@ -139,11 +124,11 @@
     },
     "kya": {
       "label": "KYARegistry.register(lenderD)",
-      "hash": "0x0e9a4308c9fe024968ee48fa1688b366930fc6bbbee65492a4bb578c409f31ee",
-      "transactionId": "0.0.7314364@1793980554.341621558",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980554.341621558",
+      "hash": "0x0da2e7e6d75e7ae7174afd7f3330d90c573569195baaac92522f43949c4bdab6",
+      "transactionId": "0.0.7314364@1796545875.100463383",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545875.100463383",
       "gas": {
-        "limit": 167944,
+        "limit": 159448,
         "used": 115769,
         "consumed": 115769
       }
@@ -166,34 +151,34 @@
       "block": 42741303
     },
     "swapRouter": {
-      "address": "0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b",
-      "contractId": "0.0.11341628",
+      "address": "0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B",
+      "contractId": "0.0.11759392",
       "tx": {
-        "hash": "0x83096485142ec82cb8f3b7dd16821a771a3f870b02b7cbe98fb037ba03408e7f",
-        "transactionId": "0.0.7314364@1793980328.280390902",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980328.280390902"
+        "hash": "0x1e9166cb320450fa167806b74f957a8778427c7f0e4d7a485b5f7ba63fd83339",
+        "transactionId": "0.0.7314364@1796545820.032553080",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545820.032553080"
       },
       "gas": {
-        "limit": 7564878,
-        "used": 5236940,
-        "consumed": 5236940
+        "limit": 7313012,
+        "used": 5314174,
+        "consumed": 5314174
       },
-      "block": 42744761
+      "block": 43997382
     },
     "orderBuilder": {
-      "address": "0x4125108453A1E9c333b100a917F630b84F3413Fb",
-      "contractId": "0.0.11339998",
+      "address": "0xfd1bC6ef4d4051d4179C7A354FCa7cD884b3B3bA",
+      "contractId": "0.0.11759394",
       "tx": {
-        "hash": "0x0416f387d7fd908a9f61a3895a7f9ecc327baeceeede2ffc6cccc689ea5d91f1",
-        "transactionId": "0.0.7314364@1793973249.483160364",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793973249.483160364"
+        "hash": "0x86eba5e2b8dea087093fec23ebe3d6f64d4514289ae39d60229345895e706fc3",
+        "transactionId": "0.0.7314364@1796545822.694153450",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545822.694153450"
       },
       "gas": {
-        "limit": 2675029,
-        "used": 1955808,
-        "consumed": 1955808
+        "limit": 2640114,
+        "used": 1917761,
+        "consumed": 1917761
       },
-      "block": 42741322
+      "block": 43997384
     },
     "tUsdt": {
       "address": "0x65C25Cc145f0836C8fFAb83Bf9676e98a8a2648a",
@@ -211,57 +196,57 @@
       "block": 42741343
     },
     "taker": {
-      "address": "0x8FC7B1BBa8EEdf5a4C9Ac9FEA746ABAd17804B5B",
-      "contractId": "0.0.11341636",
+      "address": "0x46b86B79cD920d42C727F34983b5c8e0C0f1Db4B",
+      "contractId": "0.0.11759395",
       "tx": {
-        "hash": "0xc1153e3ba86a6c0944361b297fdd0eae4502c08afd226b3eff3398915d62a656",
-        "transactionId": "0.0.7314364@1793980360.664551738",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980360.664551738"
+        "hash": "0xed82ceae9c85d92fed525ec758ad421f7e353c3cd7b1b1b0dd818d37e0f65ed9",
+        "transactionId": "0.0.7314364@1796545827.555969055",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545827.555969055"
       },
       "gas": {
-        "limit": 1882605,
-        "used": 1271948,
-        "consumed": 1271948
+        "limit": 1751600,
+        "used": 1271960,
+        "consumed": 1271960
       },
-      "block": 42744777
+      "block": 43997387
     }
   },
   "wiring": {
     "rcn": {
       "label": "ReceivableCreditNote.wire(facility, repaymentRouter, swapRouter, aqua)",
-      "hash": "0x4a753ec24c2481d7ea38cb49b719cf4ecafd1e07614b75b06e3399d6684336d7",
-      "transactionId": "0.0.7314364@1793980425.858553275",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980425.858553275",
+      "hash": "0xb9650c5c39dc37b8efcfe4b6e42387427ce1485a2afd70c627f4eb4d8700d6c3",
+      "transactionId": "0.0.7314364@1796545844.455050494",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545844.455050494",
       "gas": {
-        "limit": 165395,
-        "used": 113900,
-        "consumed": 113900
+        "limit": 156904,
+        "used": 113912,
+        "consumed": 113912
       }
     },
     "facility": {
       "label": "CreditFacility.wire(swapRouter, repaymentRouter)",
-      "hash": "0x595941c20b54516b7c6dcae07db1051fef5085f06b2f577dce4b7636548d34e2",
-      "transactionId": "0.0.7314364@1793980444.372359298",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980444.372359298",
+      "hash": "0x1b53a509e05a0cf7a336bb42212a6cd4b5ebea7e02cc7ba18ff715e2cdc45f03",
+      "transactionId": "0.0.7314364@1796545849.506513788",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545849.506513788",
       "gas": {
-        "limit": 99515,
-        "used": 69259,
-        "consumed": 69259
+        "limit": 95728,
+        "used": 69271,
+        "consumed": 69271
       }
     }
   },
   "verified": {
-    "rcn.facility()": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
-    "rcn.repaymentRouter()": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
-    "rcn.swapRouter()": "0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b",
+    "rcn.facility()": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
+    "rcn.repaymentRouter()": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
+    "rcn.swapRouter()": "0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B",
     "rcn.aqua()": "0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c",
-    "facility.swapRouter()": "0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b",
-    "facility.repaymentRouter()": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
+    "facility.swapRouter()": "0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B",
+    "facility.repaymentRouter()": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
     "aqua.owner()": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
     "swapRouter.AQUA()": "0xc65A0788a9AE598aEAB5DbC529B7649a1383d54c",
-    "swapRouter.REGISTRY()": "0x0D118059D67cbe738aD86C4B8c25cdf06837791f",
-    "swapRouter.KYA()": "0x81d1935e41705DCD4c4499285c74c955626673dD",
-    "swapRouter.FACILITY()": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
+    "swapRouter.REGISTRY()": "0xb73c52bf903840027162BDF86dE782B63587Bfdf",
+    "swapRouter.KYA()": "0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9",
+    "swapRouter.FACILITY()": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
     "swapRouter.owner()": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
     "swapRouter.eip712Domain().name": "CashETH SwapVM",
     "swapRouter.eip712Domain().version": "1.0.0",
@@ -275,9 +260,9 @@
     "tUsdt.balanceOf(LENDER_C)": "50000000",
     "tUsdt.balanceOf(operator (trader))": "20000000",
     "taker.owner()": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
-    "taker.ROUTER()": "0x458b3b7CaDec64Cd0AE0B244d582006C4E99ce1b",
+    "taker.ROUTER()": "0x2f910cd24557c90Be6C5D8563A4DB65E7e0B8D4B",
     "taker.USDC()": "0x0000000000000000000000000000000000068cDa",
-    "taker USDC association": "0.0.11341636 <-> 0.0.429274"
+    "taker USDC association": "0.0.11759395 <-> 0.0.429274"
   },
   "registration": {
     "confirmation": {
@@ -285,26 +270,26 @@
       "buyer": "0xf5FFbCd1e9ca403Fec295127EAcE1A3674f949c9",
       "currency": "0x0000000000000000000000000000000000068cDa",
       "amount": "6000000",
-      "dueDate": "1796572574",
+      "dueDate": "1799137880",
       "buyerRef": "0x9928d28ec7aa4286690d97ba1a7149d2ac12ab0fd6b185d8a2460f44e8aaf4f6",
       "detailsCommitment": "0x878be6ef5388ff7fa03442f24ac85a3e026dd7ca058493a49a1b2ebd64118fb9",
-      "payTo": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
+      "payTo": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
       "nonce": "0",
-      "deadline": "1794066974"
+      "deadline": "1796632280"
     },
-    "signature": "0x1b009260b1e48803914a8259e8cd048f40e423b1d81eaec3d1161ddc423a3ae32badb24029b035bbc4a3bcf0afbfbb2a05a440e4520f7a1ee944039b235542941b",
-    "digest": "0x00180b77bd3de63c18bdec8ce6cfaa3aab92b30bf4f295531fba70d5b7eb74fc",
+    "signature": "0xcdbd1335bcfdf7a317ed9be15b458dd0bde5719a539aa882bfb7ee35e44a56ee1dcf4e3e1dd65d97bf49d1cca29531b5512ef176cf1d2f2749127dbb0f2eaf821c",
+    "digest": "0x0d1c958eb2d5d3497f65f38d339a0c72dd6398900dc6bb0afb24df934fdbbfd4",
     "receivableId": "0xb1a0a92a58af18bbeb4bad3485f23aeb7f6987d15c271513a5d5b6072bee844c",
     "submitter": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
     "tx": {
       "label": "ReceivableRegistry.register(PO-1002)",
-      "hash": "0xb8ec9f802709779ecfe2a30f734cccde9ccfeb151392c805cac938f92afffa33",
-      "transactionId": "0.0.7314364@1793980592.500689981",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980592.500689981",
+      "hash": "0xe219b91368546dc4b822087644cd7d502d42bde93da1e805f0636a6aee4f6dbc",
+      "transactionId": "0.0.7314364@1796545885.032115774",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545885.032115774",
       "gas": {
-        "limit": 337745,
-        "used": 233012,
-        "consumed": 233012
+        "limit": 322197,
+        "used": 233024,
+        "consumed": 233024
       }
     },
     "onChain": {
@@ -313,32 +298,32 @@
       "buyer": "0xf5FFbCd1e9ca403Fec295127EAcE1A3674f949c9",
       "currency": "0x0000000000000000000000000000000000068cDa",
       "amount": "6000000",
-      "dueDate": "1796572574",
-      "registeredAt": "1793980598",
+      "dueDate": "1799137880",
+      "registeredAt": "1796545890",
       "detailsCommitment": "0x878be6ef5388ff7fa03442f24ac85a3e026dd7ca058493a49a1b2ebd64118fb9",
       "nonces(buyer) after": "1"
     }
   },
   "audit": {
     "receivableConfirmed": {
-      "seq": 34,
-      "txId": "0.0.11333252@1793980598.332603471",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1793980598.332603471",
-      "prevSeq": 33
+      "seq": 226,
+      "txId": "0.0.11333252@1796545893.121390677",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1796545893.121390677",
+      "prevSeq": 225
     },
     "nftMinted": {
-      "seq": 35,
-      "txId": "0.0.11333252@1793980602.620678492",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1793980602.620678492",
-      "prevSeq": 34
+      "seq": 227,
+      "txId": "0.0.11333252@1796545895.200282696",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1796545895.200282696",
+      "prevSeq": 226
     }
   },
   "nft": {
     "tokenId": "0.0.11338934",
-    "serial": 2,
-    "metadata": "{\"id\":\"0xb1a0a92a58af18bbeb4bad3485f23aeb7f6987d15c271513a5d5b6072bee844c\",\"seq\":34}",
-    "txId": "0.0.11333252@1793980599.981683574",
-    "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1793980599.981683574"
+    "serial": 22,
+    "metadata": "{\"id\":\"0xb1a0a92a58af18bbeb4bad3485f23aeb7f6987d15c271513a5d5b6072bee844c\",\"seq\":226}",
+    "txId": "0.0.11333252@1796545893.646554365",
+    "hashscan": "https://hashscan.io/testnet/transaction/0.0.11333252@1796545893.646554365"
   },
   "duplicate": {
     "confirmation": {
@@ -346,12 +331,12 @@
       "buyer": "0xf5FFbCd1e9ca403Fec295127EAcE1A3674f949c9",
       "currency": "0x0000000000000000000000000000000000068cDa",
       "amount": "6000000",
-      "dueDate": "1796572574",
+      "dueDate": "1799137880",
       "buyerRef": "0x9928d28ec7aa4286690d97ba1a7149d2ac12ab0fd6b185d8a2460f44e8aaf4f6",
       "detailsCommitment": "0x878be6ef5388ff7fa03442f24ac85a3e026dd7ca058493a49a1b2ebd64118fb9",
-      "payTo": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
+      "payTo": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
       "nonce": "1",
-      "deadline": "1794067043"
+      "deadline": "1796632297"
     },
     "simulation": {
       "duplicate": "DUPLICATE_RECEIVABLE()",
@@ -361,13 +346,13 @@
       "expected": "DUPLICATE_RECEIVABLE",
       "tx": {
         "label": "register(PO-1002 again, next nonce)",
-        "hash": "0x8e6e2f5696a0a0f54b428ffbe739a73bdd3b2ceed3a157cecdc3161ddfee6ee0",
-        "transactionId": "0.0.7314364@1793980736.789329045",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980736.789329045",
+        "hash": "0x066d42e5ea7417c3f2027c80801e1bfa3968f2ca824c4aa73b65d45eb7966a46",
+        "transactionId": "0.0.7314364@1796545902.109320430",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545902.109320430",
         "gas": {
           "limit": 300000,
-          "used": 32170,
-          "consumed": 32170
+          "used": 32140,
+          "consumed": 32140
         }
       },
       "status": "CONTRACT_REVERT_EXECUTED",

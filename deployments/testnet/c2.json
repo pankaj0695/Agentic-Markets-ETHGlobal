@@ -2,31 +2,31 @@
   "network": "testnet",
   "chainId": 296,
   "kyaRegistry": {
-    "address": "0x81d1935e41705DCD4c4499285c74c955626673dD",
-    "contractId": "0.0.11341323",
+    "address": "0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9",
+    "contractId": "0.0.11759352",
     "tx": {
-      "hash": "0x01d1c7d0ca82c30d16db87ed0c22c32fd2bfedcfae7d5527462353af74b3d04a",
-      "transactionId": "0.0.7314364@1793978954.588950176",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793978954.588950176"
+      "hash": "0x68f8026d925b964f12fb1455a272953675df277074041a481a662668cfe9309c",
+      "transactionId": "0.0.7314364@1796545666.266972569",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545666.266972569"
     },
     "gas": {
-      "limit": 1060174,
-      "used": 720907,
-      "consumed": 720907
+      "limit": 1006532,
+      "used": 730421,
+      "consumed": 730421
     }
   },
   "receivableRegistry": {
-    "address": "0x0D118059D67cbe738aD86C4B8c25cdf06837791f",
-    "contractId": "0.0.11341326",
+    "address": "0xb73c52bf903840027162BDF86dE782B63587Bfdf",
+    "contractId": "0.0.11759354",
     "tx": {
-      "hash": "0x14a6b7c9e8a89d9e98d26c866867235b676a3ea5feed6a810769915976b914e6",
-      "transactionId": "0.0.7314364@1793978957.638929669",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793978957.638929669"
+      "hash": "0xd2789ea1fc4697672ce63297ea5cfb56739a03ff3bac46488b4b0a48b4067658",
+      "transactionId": "0.0.7314364@1796545667.995687287",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545667.995687287"
     },
     "gas": {
-      "limit": 2158087,
-      "used": 1475355,
-      "consumed": 1475355
+      "limit": 2031469,
+      "used": 1475379,
+      "consumed": 1475379
     }
   },
   "agents": [
@@ -38,11 +38,11 @@
       "ownerGroupLabel": "seller-co",
       "tx": {
         "label": "KYARegistry.register(seller)",
-        "hash": "0xdb944fa4129134549005c0d3545f3a13bc180664ce02db9e286bbc16708e47e3",
-        "transactionId": "0.0.7314364@1793978969.206969469",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793978969.206969469",
+        "hash": "0xba546faeda92a4e50db4efda8a40d90bbd64d75035be5d20577b7b066199b2f5",
+        "transactionId": "0.0.7314364@1796545676.036480395",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545676.036480395",
         "gas": {
-          "limit": 167944,
+          "limit": 159448,
           "used": 115769,
           "consumed": 115769
         }
@@ -56,11 +56,11 @@
       "ownerGroupLabel": "buyer-co",
       "tx": {
         "label": "KYARegistry.register(buyer)",
-        "hash": "0x31ac08a3e5f6deac36346e7bb819e7ae46abe121e6aa35c738e96f5fb7b5e0c8",
-        "transactionId": "0.0.7314364@1793979051.992267965",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979051.992267965",
+        "hash": "0xc2b0399e5e2ffb26f67c12c955660173c93359696dd1061a2b7a95a4f8d965f1",
+        "transactionId": "0.0.7314364@1796545685.997804971",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545685.997804971",
         "gas": {
-          "limit": 167944,
+          "limit": 159448,
           "used": 115769,
           "consumed": 115769
         }
@@ -74,11 +74,11 @@
       "ownerGroupLabel": "seller-co",
       "tx": {
         "label": "KYARegistry.register(workerResearch)",
-        "hash": "0x231657c392e222603a3e21fa6ec3ae3a5b6d5d27a680f1341b0c47719666f0d8",
-        "transactionId": "0.0.7314364@1793979068.059888846",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979068.059888846",
+        "hash": "0x47f5e18546b0c1c73c51f5a891278098d58bcf604f1070b5002005a86ebb3edd",
+        "transactionId": "0.0.7314364@1796545698.596226667",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545698.596226667",
         "gas": {
-          "limit": 167928,
+          "limit": 159432,
           "used": 115757,
           "consumed": 115757
         }
@@ -92,11 +92,11 @@
       "ownerGroupLabel": "seller-co",
       "tx": {
         "label": "KYARegistry.register(workerCompute)",
-        "hash": "0xf59af609c7347db0805a5fdc3fa94227ceb63634718ac7d4e83579fab0d3e785",
-        "transactionId": "0.0.7314364@1793979111.064268848",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979111.064268848",
+        "hash": "0xb4ba1f8e02ea5a7b552bb2e40be38820fa9818020af83856d332c499347bb2fd",
+        "transactionId": "0.0.7314364@1796545701.767884159",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545701.767884159",
         "gas": {
-          "limit": 167944,
+          "limit": 159448,
           "used": 115769,
           "consumed": 115769
         }
@@ -110,11 +110,11 @@
       "ownerGroupLabel": "lender-a",
       "tx": {
         "label": "KYARegistry.register(lenderA)",
-        "hash": "0x9f1ca91784dedee890ab7ff60c3855c11a5671ecf2fae36a2ddb5520b28608bf",
-        "transactionId": "0.0.7314364@1793979122.903942077",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979122.903942077",
+        "hash": "0xf2d4331548d74e9ce90ccf18874ce2beed434bf3542bdfbd0c2bcd2173cfd4e3",
+        "transactionId": "0.0.7314364@1796545709.091325521",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545709.091325521",
         "gas": {
-          "limit": 167944,
+          "limit": 159448,
           "used": 115769,
           "consumed": 115769
         }
@@ -128,11 +128,11 @@
       "ownerGroupLabel": "lender-b",
       "tx": {
         "label": "KYARegistry.register(lenderB)",
-        "hash": "0x6e1efddaecdfc089992b02326ffe7d8c1e154b7e6f49ed28a52a8557463b3fec",
-        "transactionId": "0.0.7314364@1793979276.242368379",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979276.242368379",
+        "hash": "0xf8f49c5734e2feb95bee9e52f01e11aabd16b8ae32dd2e268781a9a7a751e4a3",
+        "transactionId": "0.0.7314364@1796545718.679970723",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545718.679970723",
         "gas": {
-          "limit": 167928,
+          "limit": 159432,
           "used": 115757,
           "consumed": 115757
         }
@@ -146,11 +146,11 @@
       "ownerGroupLabel": "lender-c",
       "tx": {
         "label": "KYARegistry.register(lenderC)",
-        "hash": "0x6904bb947525c045409ffebbac9d49243e075630bec10d98cc68d15db2390f79",
-        "transactionId": "0.0.7314364@1793979300.479479344",
-        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979300.479479344",
+        "hash": "0xd96d28cbeb1242bcf063c0b74f01af4ac5b511240518686041407481ad4a2353",
+        "transactionId": "0.0.7314364@1796545729.182624180",
+        "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545729.182624180",
         "gas": {
-          "limit": 167944,
+          "limit": 159448,
           "used": 115769,
           "consumed": 115769
         }

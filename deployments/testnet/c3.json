@@ -3,56 +3,56 @@
   "chainId": 296,
   "deployer": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
   "coordinator": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
-  "kyaRegistry": "0x81d1935e41705DCD4c4499285c74c955626673dD",
-  "receivableRegistry": "0x0D118059D67cbe738aD86C4B8c25cdf06837791f",
+  "kyaRegistry": "0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9",
+  "receivableRegistry": "0xb73c52bf903840027162BDF86dE782B63587Bfdf",
   "usdc": "0x0000000000000000000000000000000000068cDa",
   "rcn": {
-    "address": "0x733bE9213C79Be5dC3E3dD68FB126182D2F74f15",
-    "contractId": "0.0.11341528",
+    "address": "0x7FD930749a878F053f6C6005c083C1e65253D37E",
+    "contractId": "0.0.11759375",
     "tx": {
-      "hash": "0x123ac6d370aca2b8b8d1cdc259738b881a718dc367f01c1d13d2cb588d943fe8",
-      "transactionId": "0.0.7314364@1793979983.761485389",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979983.761485389"
+      "hash": "0x74d9dc35dc83b80b28384fecd048b2a67c5303fdbdc13e1b0b9aa60597282cc1",
+      "transactionId": "0.0.7314364@1796545753.821060774",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545753.821060774"
     },
     "gas": {
-      "limit": 1179538,
+      "limit": 1114226,
       "used": 808696,
       "consumed": 808696
     }
   },
   "creditFacility": {
-    "address": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
-    "contractId": "0.0.11341529",
+    "address": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
+    "contractId": "0.0.11759379",
     "tx": {
-      "hash": "0x41c1bf886205a377b69fc91f5390011107add9e1fa0c69b1a3693f5ebda94142",
-      "transactionId": "0.0.7314364@1793979989.446409772",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979989.446409772"
+      "hash": "0x994845738955a621f8665dfd4ab1f2744187f1ba1d9acb7bcaf07ca580903101",
+      "transactionId": "0.0.7314364@1796545759.433629304",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545759.433629304"
     },
     "gas": {
-      "limit": 6158802,
-      "used": 4173618,
-      "consumed": 4173618
+      "limit": 5743814,
+      "used": 4173630,
+      "consumed": 4173630
     }
   },
   "repaymentRouter": {
-    "address": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
-    "contractId": "0.0.11341530",
+    "address": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
+    "contractId": "0.0.11759381",
     "tx": {
-      "hash": "0x64057afb0a336a73fd14bec6be5f30ec4575bc748fc7cb302601e5507847a355",
-      "transactionId": "0.0.7314364@1793979992.300892540",
-      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979992.300892540"
+      "hash": "0x4c657cec17b88db9a1243113abad5c0457c561365f7fb62086a682d3521538cd",
+      "transactionId": "0.0.7314364@1796545768.775701253",
+      "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545768.775701253"
     },
     "gas": {
-      "limit": 2685709,
+      "limit": 2567435,
       "used": 1864935,
       "consumed": 1864935
     }
   },
   "funding": {
     "label": "fund CreditFacility with 20 HBAR via receive()",
-    "hash": "0xf405685f0c18c055218afc2da1644ba2c966b3f334fbfa01eebba1485198e07b",
-    "transactionId": "0.0.7314364@1793979998.723889452",
-    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793979998.723889452",
+    "hash": "0xd6ef59b6ff34dc9a0e2cbb18ac87c35afb4fea365f7f32a4aea2d746a4865d02",
+    "transactionId": "0.0.7314364@1796545774.591561134",
+    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545774.591561134",
     "gas": {
       "limit": 62300,
       "used": 21062,
@@ -61,9 +61,9 @@
   },
   "wireRegistry": {
     "label": "ReceivableRegistry.wire(facility, repaymentRouter)",
-    "hash": "0x4dd3933c9cdc8980c96f2f5d8380907531e58c16732253c336e6278965a50e91",
-    "transactionId": "0.0.7314364@1793980017.168341300",
-    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980017.168341300",
+    "hash": "0xc9182758301094a256b7b669388ac2d9e8838f4c008ca59943b037313df9d7cc",
+    "transactionId": "0.0.7314364@1796545778.209530001",
+    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545778.209530001",
     "gas": {
       "limit": 150000,
       "used": 68845,
@@ -72,9 +72,9 @@
   },
   "wireKya": {
     "label": "KYARegistry.wire(repaymentRouter, facility)",
-    "hash": "0xa7e3dee9134c8df0403e1a4cfb26be09c5875f13a281585a22cb219616df4290",
-    "transactionId": "0.0.7314364@1793980024.675648188",
-    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1793980024.675648188",
+    "hash": "0x6a185079006be6577a32776a8c8d9f153ef07a1a4e71609d6ef5d6a422e5e364",
+    "transactionId": "0.0.7314364@1796545784.395623618",
+    "hashscan": "https://hashscan.io/testnet/transaction/0.0.7314364@1796545784.395623618",
     "gas": {
       "limit": 150000,
       "used": 68743,
@@ -82,26 +82,26 @@
     }
   },
   "verified": {
-    "registry.facility()": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
-    "registry.repaymentRouter()": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
-    "kya.repaymentRouter()": "0x63B6f03a60026626B6052D800864dD74604f6a8a",
-    "kya.facility()": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
-    "facility.REGISTRY()": "0x0D118059D67cbe738aD86C4B8c25cdf06837791f",
-    "facility.KYA()": "0x81d1935e41705DCD4c4499285c74c955626673dD",
-    "facility.RCN()": "0x733bE9213C79Be5dC3E3dD68FB126182D2F74f15",
+    "registry.facility()": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
+    "registry.repaymentRouter()": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
+    "kya.repaymentRouter()": "0x2bAcAfc0D41566B38437f796B141F833a4f4039B",
+    "kya.facility()": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
+    "facility.REGISTRY()": "0xb73c52bf903840027162BDF86dE782B63587Bfdf",
+    "facility.KYA()": "0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9",
+    "facility.RCN()": "0x7FD930749a878F053f6C6005c083C1e65253D37E",
     "facility.USDC()": "0x0000000000000000000000000000000000068cDa",
     "facility.COORDINATOR()": "0x45fDF15ed9c6327DEb0E57db6B78f592b254aB68",
     "facility.owner()": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
     "facility.swapRouter() (Task 4.3)": "0x0000000000000000000000000000000000000000",
-    "router.REGISTRY()": "0x0D118059D67cbe738aD86C4B8c25cdf06837791f",
-    "router.KYA()": "0x81d1935e41705DCD4c4499285c74c955626673dD",
-    "router.FACILITY()": "0x38ACd9F1FEED870b2507b1421bE887d9a751d9e0",
-    "router.RCN()": "0x733bE9213C79Be5dC3E3dD68FB126182D2F74f15",
+    "router.REGISTRY()": "0xb73c52bf903840027162BDF86dE782B63587Bfdf",
+    "router.KYA()": "0x6cEEDaE70cBd337437381215C7F75C7ee417C7B9",
+    "router.FACILITY()": "0xC7092B31c14ce6a61347B0eFdAdD234175f49ba5",
+    "router.RCN()": "0x7FD930749a878F053f6C6005c083C1e65253D37E",
     "router.USDC()": "0x0000000000000000000000000000000000068cDa",
     "rcn.owner()": "0x8Ac63d78d72Faa40B4fB04945Ea37124ee93E97e",
     "rcn.facility() (Task 4.3)": "0x0000000000000000000000000000000000000000",
     "facility HBAR": "20",
-    "facility USDC association": "0.0.11341529 <-> 0.0.429274",
-    "router USDC association": "0.0.11341530 <-> 0.0.429274"
+    "facility USDC association": "0.0.11759379 <-> 0.0.429274",
+    "router USDC association": "0.0.11759381 <-> 0.0.429274"
   }
 }
