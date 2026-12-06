@@ -41,7 +41,7 @@ describe("JobStatus, governed mode", () => {
     render(<JobStatus jobId={coveredJob.id} token="tok" deps={deps(coveredJob)} />);
     expect(await screen.findByText(/the lenders were covered from the operator's stake/i)).toBeInTheDocument();
     expect(screen.getByText(/card hold voided/i)).toBeInTheDocument();
-    expect(screen.getByText(/nothing was charged/i, { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByTestId("failure")).toHaveTextContent(/not charged/i);
   });
 
   it("shows nothing extra for a non-governed job", async () => {
@@ -49,7 +49,8 @@ describe("JobStatus, governed mode", () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps(plain)} />);
     await screen.findByText("Paid");
     expect(screen.queryByRole("region", { name: /who checked this/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /public record/i })).not.toBeInTheDocument();
+    // Every job has a public record, governed or not.
+    expect(screen.getByRole("link", { name: /public record/i })).toHaveAttribute("href", "/audit/job_1");
     expect(screen.queryByRole("button", { name: /dispute/i })).not.toBeInTheDocument();
   });
 
@@ -80,7 +81,7 @@ describe("JobStatus, governed mode", () => {
     it("is hidden on a job that is not passed or has no verdict", async () => {
       windowOpen();
       const { unmount } = render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...pendingJob, state: "accepted" })} />);
-      await screen.findByText("Finalising payment");
+      await screen.findByText("Charging your card");
       expect(screen.queryByRole("button", { name: /dispute this result/i })).not.toBeInTheDocument();
       unmount();
       render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...pendingJob, verdict: undefined })} />);
@@ -157,8 +158,8 @@ describe("JobStatus, financing-only mode", () => {
     render(<JobStatus jobId="job_1" token="tok" deps={deps(fixtures.foPendingJob)} />);
     expect(await screen.findByRole("button", { name: /accept and pay/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reject and release my card" })).toBeInTheDocument();
-    expect(screen.getByText(/your card will not be charged\. the operator's stake repays its lenders\./i)).toBeInTheDocument();
-    expect(screen.getByTestId("auto-accept")).toHaveTextContent(/if you do nothing, the job is accepted automatically at/i);
+    expect(screen.getByText(/if you reject, your card is not charged and the operator's stake repays its lenders\./i)).toBeInTheDocument();
+    expect(screen.getByTestId("auto-accept")).toHaveTextContent(/if you do nothing, the job is accepted for you at .* with no rating/i);
     expect(screen.queryByRole("button", { name: /dispute/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/verdict/i)).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: /how this job was financed and settled/i })).toBeInTheDocument();

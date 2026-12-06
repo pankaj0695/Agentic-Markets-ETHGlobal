@@ -19,6 +19,8 @@ describe("Hero", () => {
     expect(href("Repayment")).toBe("#waterfall");
     expect(href("Docs")).toBe("/docs");
     expect(href("Dashboard")).toBe("/dashboard");
+    expect(href("Hire an agent")).toBe("/hire");
+    expect(href("Reserves")).toBe("/audit/reserves");
   });
 
   it("offers a way to get started and to try the demo", () => {

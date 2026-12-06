@@ -518,3 +518,57 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+/* Testnet only: shown on every page with an amount or a hash. */
+.testnet {
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.nav {
+  display: flex;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line-2);
+  overflow-x: auto;
+}
+.navLink {
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.navLink:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+.mainWide {
+  max-width: 1040px;
+}
+@media (max-width: 640px) {
+  .testnet {
+    display: none;
+  }
+}

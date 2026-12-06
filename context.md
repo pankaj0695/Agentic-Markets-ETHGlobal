@@ -201,6 +201,14 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - **What the run showed about operations:** gas is the fragile part. The coordinator (opens facilities) and the relayer (sends card-stack transactions) each ran out of test HBAR once; the service waited and completed the cover by itself after the top-up. Test HBAR across the demo accounts is now low (2.5 to 10 per account) and needs a faucet refill before a longer demo.
 - **Not run live on this stack:** a chargeback, the captured shield (settlement with a short float), and the withdrawal hold. All three are covered by contract and service tests only.
 
+## 2k. Frontend for financing-only card jobs (`frontend/`, 2026-12-06)
+
+- **What:** the customer pages speak financing-only mode (the customer is the judge: no "checks" in the promise or the steps; every failure code in the agreed wording; countdowns to the agent's deadline and the accept-by time; a funded `released` job stays open until the stake covers the lenders). The public job record shows where the money went (amount advanced; finance, stake lock, repay, tip, cover and release transactions; receivable id and hold fingerprint) and the job's HCS messages. New public pages: `/audit/reserves` (proof of reserves: books-balance badge, obligations against stake, float and open holds, each mismatch in plain words, card payments against settlements, the report digest), `/audit/agents` and `/audit/agents/<id>` (each agent's proven profit and loss, a HashScan proof per line, unproven figures in plain view). `/operator` shows an operator, with its pasted token (kept in the tab only), its stake (staked, free, locked, frozen, debt, a withdrawal request), whether each of its agents can take a new job and why not, and its jobs; the stake comes from a new operator route, `GET /operator/stake`, which reads the vault once and applies the same stake checks a hire runs. A shared header links them; the landing page links Hire and Reserves.
+- **How:** client types match the service's responses (`frontend/src/lib/hire/api.ts`); every page was run against the service's real HTTP code through `pnpm -F @casheth/card dev:fake` (in-memory fakes, nothing moves), which found and fixed wording issues; 472 frontend tests and 784 card service tests, `next build` clean.
+- **Why it matters:** a judge can follow a job from card hold to lender repayment, check that card dollars and chain dollars agree, and see whether an agent makes money, all without signing in.
+- **To run against testnet:** `NEXT_PUBLIC_CARD_URL` (default `http://localhost:4050`) and the card service's `CARD_CORS_ORIGINS` must include the frontend origin. HCS links use topic `0.0.11338927` unless `NEXT_PUBLIC_CARD_HCS_TOPIC_ID` says otherwise.
+- **Not built:** card jobs in the `/admin` console.
+
 ## 2b. Platform work (`apps/card`)
 
 **What it does.**
@@ -253,3 +261,5 @@ Run on the redeployed stack with three attestors only (no evaluators or arbiters
 - 2026-12-06: Financing-only redesign: verdicts optional and off, customer accept or reject, withdrawal hold, captured shield, lock buffer, under-staked refusal; stack redeployed; lender liquidity script added; frontend handed to Pankaj with `frontend-notes.md`.
 - 2026-12-06: Lender strategy with a larger per-buyer cap shipped; accepted and rejected jobs run end to end on the financing-only stack; card events published to the Hedera audit topic; financing-only review fixes landed (779 service tests).
 - 2026-12-06: Run guide for other laptops (`docs/CARD_RUN.md`), portable helper scripts (`scripts/card-demo/`: attestors, card service, command-line job, status) and usage instructions in `CLAUDE.md`.
+- 2026-12-06: Frontend for financing-only card jobs: customer pages reworded, public record extended, proof of reserves, agent profit and loss, operator jobs page; in-memory `dev:fake` card service for frontend work; on branch `feat/card-frontend`.
+- 2026-12-06: Operators see their own stake: `GET /operator/stake` (vault position, and whether each agent can take a job) and stake tiles on `/operator`.

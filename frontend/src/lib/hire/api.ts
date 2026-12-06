@@ -6,6 +6,12 @@
 import type { JobState } from "./format";
 
 export const CARD_URL = process.env.NEXT_PUBLIC_CARD_URL || "http://localhost:4050";
+/**
+ * The HCS topic the card service publishes its events, ledger entries and reserve digests to, for HashScan links:
+ * the project's audit topic by default (as `scripts/card-demo/card.sh` uses); set it empty to show sequence numbers
+ * without links (for example against the in-memory `dev:fake` service, whose numbers are not on any topic).
+ */
+export const CARD_HCS_TOPIC = process.env.NEXT_PUBLIC_CARD_HCS_TOPIC_ID ?? "0.0.11338927";
 
 export type Agent = {
   id: string;
@@ -59,7 +65,15 @@ export type PublicJob = {
 
 /** `GET /audit/jobs/:id`: the public view, with no brief, deliverable or token. Governed fields are as in `PublicJob`. */
 export type AuditJob = Pick<PublicJob, "id" | "agentId" | "state" | "priceCents" | "createdAt" | "history" | "capturedCents" | "tipSplit" | "failure" | "attestation" | "verdict" | "dispute" | "settlement" | "holdVoided" | "cover" | "rejected"> & {
+  /** Every transaction the job holds: `finance`, `lock`, `release`, `cover`, `repay` (EVM hashes) and `tip` (a Hedera id). */
   txs?: Record<string, string>;
+  /** keccak256 of the Stripe payment intent id, never the id itself. */
+  holdHash?: string;
+  receivableId?: string;
+  /** USDC base units the lenders advanced. */
+  fundedUsdc?: string;
+  /** The job's money events on the HCS audit trail, with their sequence number once published. */
+  hcs?: { type: string; sequence?: number; publishedAt?: number }[];
   /** The audit view publishes each check's name and result only. */
   evaluation?: { verdict: "pass" | "fail"; checks: { name: string; ok: boolean; detail?: string }[] };
 };
@@ -184,6 +198,126 @@ export const getAudit = (id: string): Promise<AuditJob> => call<AuditJob>(`/audi
 export async function getStack(): Promise<CardStack | null> {
   try {
     return await call<CardStack>("/audit/stack");
+  } catch (e) {
+    if (e instanceof CardApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** USDC amounts in the reports below are base units (6 decimals) as decimal strings; `netUsdc` may be negative. */
+export type Mismatch = { jobId: string; kind: "missing_settlement" | "amount_difference" | "settlement_without_capture" | string; detail: string };
+
+/** `GET /audit/reserves`: the latest reconciliation of card money against chain money, written every 24 hours. */
+export type ReservesReport = {
+  version: number;
+  at: number;
+  mode: string;
+  ok: boolean;
+  obligations: { openJobs: number; lendersOwedUsdc: string };
+  jobs: { jobId: string; receivableId?: string; capturedAt: number; stripeReceivedUsdc?: string; settledUsdc?: string; settleTx?: string }[];
+  mismatches: Mismatch[];
+  coveredThenCaptured: { jobId: string; receivableId?: string; capturedUsdc: string }[];
+  capturedThenFailed: { jobId: string; receivableId?: string; capturedUsdc: string; reason: string }[];
+  absent: string[];
+  settlementSource: "chain" | "job_record";
+  errors: { part: string; jobId?: string; code: "UNREADABLE" | "NOT_FOUND" | string }[];
+  errorCount: number;
+  float?: { availableUsdc: string; outstandingUsdc: string; revenueUsdc: string; maxOutstandingUsdc: string };
+  stake?: { vaultBalanceUsdc: string; reserveUsdc: string };
+  holds?: { openTotalUsdc: string };
+  /** A hash of the report anyone can recompute. */
+  digest: string;
+  /** The HCS message carrying the digest, once published. */
+  hcs?: { sequenceNumber: number; txId: string };
+};
+
+export type LedgerLine = {
+  side: "revenue" | "cost";
+  kind: "price" | "tip" | "purchase" | "lenders_fee" | "platform_fee" | "stake_slashed" | "chargeback_debt" | string;
+  amountUsdc: string;
+  merchant?: string;
+  tx: string;
+  url: string;
+};
+
+export type LedgerEntry = {
+  entryId: string;
+  kind: "job" | "chargeback";
+  agentId: string;
+  operatorId: string;
+  jobId: string;
+  at: number;
+  outcome: "passed" | "failed";
+  state: JobState;
+  lines: LedgerLine[];
+  revenueUsdc: string;
+  costsUsdc: string;
+  netUsdc: string;
+  unproven: string[];
+  digest: string;
+  hcs?: { sequenceNumber: number; txId: string };
+};
+
+export type LedgerTotals = { revenueUsdc: string; costsUsdc: string; netUsdc: string; jobsPassed: number; jobsFailed: number; entriesWithUnproven: number };
+
+/** `GET /audit/agents/:id/ledger`: one agent's revenue and costs per job, each line with the transaction that proves it. */
+export type AgentLedger = { agentId: string; entries: LedgerEntry[]; totals: LedgerTotals };
+
+/** `GET /operator/jobs`: one of the operator's jobs, with the brief and criteria it must deliver against. */
+export type OperatorJob = {
+  id: string;
+  agentId: string;
+  state: JobState;
+  createdAt: number;
+  priceCents: number;
+  maxTipCents: number;
+  brief: string;
+  criteria?: unknown;
+  deadline?: number;
+  acceptBy?: number;
+  capturedCents?: number;
+  fundedUsdc?: string;
+  failure?: string;
+};
+
+/** Why the stake vault would refuse one of the operator's agents a new job now. */
+export type StakeRefusal = "OPERATOR_HAS_DEBT" | "OPERATOR_NO_FREE_STAKE" | "OPERATOR_LOCK_LIMIT" | "OPERATOR_RECAPTURE_NOT_APPROVED" | "OPERATOR_UNDER_STAKED";
+
+/** `GET /operator/stake`: the operator's vault position read now (USDC base units) and whether each agent can take a job. */
+export type OperatorStake = {
+  operatorId: string;
+  operator: string;
+  minLockUsdc: string;
+  stakeUsdc: string;
+  freeUsdc: string;
+  debtUsdc: string;
+  locks: number;
+  frozenUsdc?: string;
+  allowanceUsdc?: string;
+  withdrawRequest?: { amountUsdc: string; availableAt: number };
+  lockBufferBps?: string;
+  withdrawHoldSec?: number;
+  agents: { agentId: string; priceCents: number; requiredFreeUsdc?: string; refusal?: StakeRefusal }[];
+};
+
+/** The latest proof-of-reserves report, or null before the first one is written (404). */
+export async function getReserves(): Promise<ReservesReport | null> {
+  try {
+    return await call<ReservesReport>("/audit/reserves");
+  } catch (e) {
+    if (e instanceof CardApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+export const getLedger = (agentId: string): Promise<AgentLedger> => call<AgentLedger>(`/audit/agents/${encodeURIComponent(agentId)}/ledger`);
+
+export const getOperatorJobs = (token: string): Promise<OperatorJob[]> => call<OperatorJob[]>("/operator/jobs", { headers: auth(token) });
+
+/** The operator's own stake; null when this service has no stake vault or the operator no stake position yet (404). */
+export async function getOperatorStake(token: string): Promise<OperatorStake | null> {
+  try {
+    return await call<OperatorStake>("/operator/stake", { headers: auth(token) });
   } catch (e) {
     if (e instanceof CardApiError && e.status === 404) return null;
     throw e;

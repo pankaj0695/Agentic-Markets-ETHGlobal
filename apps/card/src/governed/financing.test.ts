@@ -99,6 +99,60 @@ describe("financing-only mode: lenders backed by stake", () => {
   });
 });
 
+describe("financing-only mode: GET /operator/stake", () => {
+  it("shows the operator its vault position and, per agent, the free stake one job needs; it needs the operator's token", async () => {
+    const h = fin();
+    const res = await request(appOf(h)).get("/operator/stake").set(bearer(TOKEN_ACME));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      operatorId: "acme",
+      operator: seller,
+      minLockUsdc: "1000000",
+      stakeUsdc: "40000000",
+      freeUsdc: "40000000",
+      debtUsdc: "0",
+      locks: 0,
+      frozenUsdc: "0",
+      allowanceUsdc: "60000000",
+      lockBufferBps: "1000",
+      withdrawHoldSec: 7 * DAY,
+      // 20 USDC price: 80% advance x 1.10 buffer
+      agents: [{ agentId: agent.id, priceCents: 2_000, requiredFreeUsdc: "17600000" }],
+    });
+    const { token } = await hire(h);
+    for (const auth of [undefined, "Bearer wrong", `Bearer ${token}`]) {
+      const r = request(appOf(h)).get("/operator/stake");
+      if (auth) r.set("Authorization", auth);
+      expect((await r).status).toBe(401);
+    }
+  });
+
+  it("an open job's lock lowers the free stake, and an agent the rest cannot back says so (OPERATOR_UNDER_STAKED)", async () => {
+    const h = fin({ stake: 20_000_000n });
+    await hire(h);
+    const res = await request(appOf(h)).get("/operator/stake").set(bearer(TOKEN_ACME));
+    expect(res.body.locks).toBe(1);
+    expect(BigInt(res.body.freeUsdc)).toBeLessThan(17_600_000n);
+    expect(res.body.agents).toEqual([expect.objectContaining({ agentId: agent.id, refusal: "OPERATOR_UNDER_STAKED" })]);
+  });
+
+  it("shows a withdrawal request with the time it can be taken", async () => {
+    const h = fin();
+    h.stake.withdrawRequests.set(seller.toLowerCase(), { amount: 5_000_000n, availableAt: 1_800_600_000n });
+    const res = await request(appOf(h)).get("/operator/stake").set(bearer(TOKEN_ACME));
+    expect(res.body.withdrawRequest).toEqual({ amountUsdc: "5000000", availableAt: 1_800_600_000 });
+  });
+
+  it("a vault that cannot be read is 503 STAKE_UNAVAILABLE, and the read failure is logged", async () => {
+    const h = fin();
+    h.stake.errors.position = 1;
+    const res = await request(appOf(h)).get("/operator/stake").set(bearer(TOKEN_ACME));
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ error: "STAKE_UNAVAILABLE" });
+    expect(h.logs.some((l) => l.line === "card operator: stake position read failed")).toBe(true);
+  });
+});
+
 describe("financing-only mode: the captured shield", () => {
   it("a settlement the float cannot pay yet notes the attested capture once on chain, then settles when the float allows", async () => {
     const h = fin();

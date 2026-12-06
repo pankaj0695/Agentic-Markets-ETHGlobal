@@ -27,6 +27,7 @@ The gitignored `.env`, `.env.accounts` and `.env.card-signers` come from the pro
 | Proof of reserves | `pnpm card:reconcile` |
 | Governance changes (Council and Timelock) | `pnpm card:gov status` |
 | Frontend (:3000) | `pnpm -F frontend dev` |
+| Card service in memory for frontend work (:4051, nothing moves) | `pnpm -F @casheth/card dev:fake`, then the frontend with `NEXT_PUBLIC_CARD_URL=http://127.0.0.1:4051 NEXT_PUBLIC_CARD_HCS_TOPIC_ID=` |
 | Tests | `pnpm -r test`, and `forge test` in `contracts/` |
 
 Where things are documented: card jobs design and API in [docs/CARD_JOBS.md](docs/CARD_JOBS.md), frontend ideas in [frontend-notes.md](frontend-notes.md), read API in [docs/API.md](docs/API.md), deployed addresses in `deployments/testnet/`.

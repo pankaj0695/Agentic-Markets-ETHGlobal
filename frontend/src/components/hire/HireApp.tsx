@@ -2,7 +2,7 @@
 
 /**
  * /hire: choose an agent, describe the job, pick an optional tip and continue to the card checkout. The card is only
- * held; it is charged when the work is delivered, passes the evaluator and the customer accepts.
+ * held; it is charged when the work is delivered and the customer accepts it. Rejecting costs the customer nothing.
  */
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
@@ -38,17 +38,32 @@ function safeCheckoutUrl(raw: string): string | undefined {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Header shared by the customer pages. */
-export function HireChrome({ children }: { children: ReactNode }) {
+/** The public card pages, linked from every header. */
+const NAV: { href: string; label: string }[] = [
+  { href: "/hire", label: "Hire" },
+  { href: "/audit/agents", label: "Agents" },
+  { href: "/audit/reserves", label: "Reserves" },
+  { href: "/operator", label: "Operators" },
+];
+
+/** Header shared by the customer and public audit pages. `wide` gives tables more room. */
+export function HireChrome({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className={styles.app}>
       <header className={styles.bar}>
         <Link href="/" className={styles.brand}>
           Cash2ETH
         </Link>
-        <span className={styles.barNote}>Hire an agent</span>
+        <nav className={styles.nav} aria-label="Card jobs">
+          {NAV.map((n) => (
+            <Link key={n.href} href={n.href} className={styles.navLink}>
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+        <span className={styles.testnet}>Testnet · test cards only</span>
       </header>
-      <main className={styles.main}>{children}</main>
+      <main className={`${styles.main} ${wide ? styles.mainWide : ""}`}>{children}</main>
     </div>
   );
 }
@@ -60,7 +75,7 @@ export function PromiseBanner() {
         ✓
       </span>
       <span>
-        <strong>Nothing is charged unless the work is delivered and accepted.</strong> Your card is only held while the agent works; if the work does not arrive or does not pass the checks, the hold is released.
+        <strong>Nothing is charged unless you accept the work.</strong> Your card is only held while the agent works. If the work does not arrive in time, or you reject it, the hold is released and you pay nothing.
       </span>
     </p>
   );
@@ -91,7 +106,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
   }, [deps]);
 
   const agent = agents?.find((a) => a.id === agentId);
-  const tips = agent ? tipOptions(agent.priceCents) : [0];
+  const tips = agent ? tipOptions(agent.priceCents, agent.maxTipCentsLimit) : [0];
   // The same trimmed text is validated and submitted.
   const trimmedBrief = brief.trim();
   const trimmed = trimmedBrief.length;
@@ -198,7 +213,7 @@ export function HireApp({ deps = defaultDeps }: { deps?: HireDeps }) {
                 </span>
               )}
             </p>
-            <p className={styles.summaryNote}>Nothing is charged unless the work is delivered and accepted.</p>
+            <p className={styles.summaryNote}>Your card is only held now. You are charged only if you accept the work.</p>
           </div>
 
           {error && (

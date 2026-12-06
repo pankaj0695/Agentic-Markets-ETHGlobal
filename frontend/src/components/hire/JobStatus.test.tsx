@@ -123,7 +123,7 @@ describe("JobStatus", () => {
     expect(screen.getByRole("button", { name: /accept and pay \$13\.75/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /accept and pay/i }));
     expect(d.accept).toHaveBeenCalledWith("job_1", "tok", 4);
-    expect(await screen.findByText("Finalising payment")).toBeInTheDocument();
+    expect(await screen.findByText("Charging your card")).toBeInTheDocument();
   });
 
   it("says the rating sets the tip and updates the charge for 5 and 2 stars", async () => {
@@ -184,17 +184,39 @@ describe("JobStatus", () => {
     expect(screen.getByTestId("charged")).toHaveTextContent(/tip \$2\.00/i);
   });
 
-  it("says the hold was released and nothing was charged for a failed job", async () => {
-    const failed: PublicJob = { ...base, state: "failed", failure: "deadline passed" };
+  it("says the hold is being released for a failed job with no failure code", async () => {
+    const failed: PublicJob = { ...base, state: "failed" };
     render(<JobStatus jobId="job_1" token="tok" deps={deps(failed)} />);
-    expect(await screen.findByText("Work was not delivered")).toBeInTheDocument();
+    expect(await screen.findByText("Job stopped, nothing charged")).toBeInTheDocument();
     expect(screen.getByText(/hold is being released and nothing is charged/i)).toBeInTheDocument();
-    expect(screen.queryByText(/was released/i)).not.toBeInTheDocument();
+  });
+
+  it("words a known failure code for the customer", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state: "failed", failure: "DEADLINE_PASSED" })} />);
+    expect(await screen.findByTestId("failure")).toHaveTextContent("The agent did not deliver in time. Your hold was released and you were not charged.");
+  });
+
+  it("shows a generic sentence and the raw code for an unknown failure code", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state: "cancelled", failure: "SOMETHING_NEW" })} />);
+    const p = await screen.findByTestId("failure");
+    expect(p).toHaveTextContent("This job could not be completed. You were not charged.");
+    expect(p).toHaveTextContent("(SOMETHING_NEW)");
   });
 
   it.each(["released", "covered", "cancelled"] as const)("says nothing was charged for a %s job", async (state) => {
-    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state })} />);
-    expect(await screen.findByText(/hold was released and nothing was charged/i)).toBeInTheDocument();
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state, history: [{ event: "created", at: 1 }] })} />);
+    expect(await screen.findByText(/your card was not charged/i)).toBeInTheDocument();
+  });
+
+  it("keeps a funded released job open until the lenders are covered", async () => {
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, state: "released", failure: "CUSTOMER_REJECTED" })} />);
+    expect(await screen.findByText(/stake is now repaying the lenders/i)).toBeInTheDocument();
+  });
+
+  it("counts down to the agent's deadline while it works", async () => {
+    const deadline = Math.floor(Date.now() / 1000) + 2 * 3600 + 5 * 60 + 30;
+    render(<JobStatus jobId="job_1" token="tok" deps={deps({ ...base, deadline })} />);
+    expect(await screen.findByTestId("deadline")).toHaveTextContent(/due in 2 h 5 min/i);
   });
 
   it("reports a failed load in an alert", async () => {
@@ -281,10 +303,12 @@ describe("JobStatus polling", () => {
     });
     const d = deps(passed, { get, intervalMs: 5 });
     render(<JobStatus jobId="job_1" token="tok" deps={d} />);
-    await user.click(await screen.findByRole("button", { name: /accept and pay/i }));
-    expect(await screen.findByText("Finalising payment")).toBeInTheDocument();
+    const button = await screen.findByRole("button", { name: /accept and pay/i });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await user.click(button);
+    expect(await screen.findByText("Charging your card")).toBeInTheDocument();
     await act(async () => { release(passed); });
-    expect(screen.getByText("Finalising payment")).toBeInTheDocument();
+    expect(screen.getByText("Charging your card")).toBeInTheDocument();
     expect(screen.queryByText("Ready for your review")).not.toBeInTheDocument();
   });
 });
