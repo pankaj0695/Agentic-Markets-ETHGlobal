@@ -31,7 +31,7 @@ import { encodeFunctionData, keccak256, recoverTypedDataAddress, toHex, type Add
 import { z } from "zod";
 import { holdRef, jobCommitment } from "../commitment.js";
 import { JobError } from "../errors.js";
-import { promisedRefusal, requiredStake, type ChargebackRecord, type StakePort, type StakeRefusal } from "../stake.js";
+import { promisedRefusal, requiredStake, type ChargebackRecord, type StakePort, type StakePosition, type StakeRefusal } from "../stake.js";
 import { chargebackStatus } from "../signers/attestor.js";
 import type { Job } from "../store.js";
 import { QuorumError } from "../signers/client.js";
@@ -286,10 +286,13 @@ export class GovernedFlow {
     return f ? { requiredFree: requiredStake(priceUsdc, BigInt(MAX_ADVANCE_BPS), f.lockBufferBps), lockBufferBps: f.lockBufferBps } : {};
   }
 
-  /** Financing-only mode, at creation: `OPERATOR_UNDER_STAKED` when the seller's free stake, after what its other jobs need, cannot back this price. */
-  async underStaked(seller: Address, priceUsdc: bigint): Promise<StakeRefusal | undefined> {
+  /**
+   * Financing-only mode, at creation: `OPERATOR_UNDER_STAKED` when the seller's free stake, after what its other jobs
+   * need, cannot back this price. `position` is the seller's vault position when the caller has just read it.
+   */
+  async underStaked(seller: Address, priceUsdc: bigint, position?: StakePosition): Promise<StakeRefusal | undefined> {
     if (!this.g.financingOnly) return undefined;
-    const refusal = promisedRefusal(await this.h.stake.position(seller), this.h.stake.minLock, { ...this.h.promised({ id: "", seller } as Job), advance: priceUsdc, ...this.stakeNeed(priceUsdc) });
+    const refusal = promisedRefusal(position ?? (await this.h.stake.position(seller)), this.h.stake.minLock, { ...this.h.promised({ id: "", seller } as Job), advance: priceUsdc, ...this.stakeNeed(priceUsdc) });
     return refusal === "OPERATOR_UNDER_STAKED" ? refusal : undefined;
   }
 

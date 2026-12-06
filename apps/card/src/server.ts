@@ -24,7 +24,7 @@ export type CardAppDeps = {
 
 /** The public audit view's own per-client rate. */
 export const AUDIT_RATE_PER_MIN = 60;
-/** `GET /operator/jobs`'s own per-client rate; it also bounds operator-token guessing. */
+/** The operator routes' own per-client rate (`GET /operator/jobs` and `/operator/stake`); it also bounds operator-token guessing. */
 export const OPERATOR_JOBS_RATE_PER_MIN = 60;
 /** `POST /jobs/:id/dispute`'s own per-client rate. */
 export const DISPUTE_RATE_PER_MIN = 10;
@@ -323,6 +323,17 @@ export function createCardApp(d: CardAppDeps): express.Express {
     if (!op) throw new Unauthorized();
     res.json(d.service.operatorJobs(op.id));
   });
+
+  // The operator's own stake position, read from the vault now; shares the bucket of `GET /operator/jobs`.
+  app.get(
+    "/operator/stake",
+    operatorJobsLimit,
+    wrap(async (req, res) => {
+      const op = d.service.operatorByToken(bearer(req));
+      if (!op) throw new Unauthorized();
+      res.json(await d.service.operatorStake(op.id));
+    }),
+  );
 
   app.post(
     "/jobs/:id/deliver",

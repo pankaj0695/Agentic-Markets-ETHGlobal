@@ -30,7 +30,7 @@ import type { LedgerBalances, ReserveLedger } from "./reserve.js";
 import { GovernedFlow, type GovernedDeps } from "./governed/flow.js";
 import { keyedTurns } from "./relayerLock.js";
 import { ReportStore, publishReports, reconcileDue, redact, runReconciliation, type ReconReport, type ReconcileReads } from "./reconcile.js";
-import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, stakeRefusal, type StakePort, type StakeRefusal } from "./stake.js";
+import { BroadcastRejected, CoverEventMissing, NothingToPay, StakeRefused, VaultRefused, VaultReverted, requiredStake, stakeRefusal, type StakePort, type StakePosition, type StakeRefusal } from "./stake.js";
 import type { Job, JobStore } from "./store.js";
 import { HoldNotCapturable, type CardEvent, type StripePort } from "./stripe.js";
 
@@ -178,6 +178,35 @@ export type OperatorJob = {
   capturedCents?: number;
   fundedUsdc?: string;
   failure?: string;
+};
+
+/**
+ * An operator's own stake (`GET /operator/stake`): its vault position read now, in USDC base units, and whether each
+ * of its agents can take a new job, by the same stake checks a hire runs.
+ */
+export type OperatorStake = {
+  operatorId: string;
+  /** The seller address the stake is keyed by. */
+  operator: Address;
+  /** The vault's smallest lock. */
+  minLockUsdc: string;
+  stakeUsdc: string;
+  /** Stake not locked for open jobs nor frozen by chargebacks: what backs new jobs. */
+  freeUsdc: string;
+  debtUsdc: string;
+  /** Open locks (jobs the stake currently backs). */
+  locks: number;
+  /** StakeVaultV2: stake frozen by open chargebacks. */
+  frozenUsdc?: string;
+  /** StakeVaultV2: the operator's USDC allowance to the vault (the recapture allowance). */
+  allowanceUsdc?: string;
+  /** StakeVaultV2: the operator's withdrawal request, when there is one (`availableAt` in unix seconds). */
+  withdrawRequest?: { amountUsdc: string; availableAt: number };
+  /** Financing-only mode: the vault's lock buffer, and how long stake stays after the operator's last released job. */
+  lockBufferBps?: string;
+  withdrawHoldSec?: number;
+  /** Each of the operator's agents: the free stake one job needs (financing-only mode) and why it cannot take one now. */
+  agents: { agentId: string; priceCents: number; requiredFreeUsdc?: string; refusal?: StakeRefusal }[];
 };
 
 /** A full job record for the admin API: everything but the customer token's hash. */
@@ -906,6 +935,53 @@ export class JobService {
         if (j.failure !== undefined) out.failure = j.failure;
         return out;
       });
+  }
+
+  /**
+   * The operator's own stake (`GET /operator/stake`): its vault position, read once, and for each of its agents the
+   * refusal a hire would meet now (`stakeRefusal`, then in financing-only mode `underStaked`, which counts the coming
+   * locks of its funded jobs). `NO_VAULT` (404) without a stake vault, `NO_SELLER` (404) when the operator's seller
+   * address is not recorded yet, `STAKE_UNAVAILABLE` (503) when the vault cannot be read.
+   */
+  async operatorStake(operatorId: string): Promise<OperatorStake> {
+    const stake = this.d.stake;
+    if (!stake) throw new JobError("NO_VAULT", 404, "this service runs without a stake vault");
+    const seller = this.d.operators.get(operatorId)?.seller;
+    if (!seller) throw new JobError("NO_SELLER", 404, "the operator's seller address is not recorded yet, so it has no stake position");
+    const f = this.d.governed?.financingOnly;
+    let p: StakePosition;
+    const agents: OperatorStake["agents"] = [];
+    try {
+      p = await stake.position(seller);
+      for (const a of this.d.config.agents.filter((x) => x.operatorId === operatorId)) {
+        const price = centsToUsdc(BigInt(a.priceCents));
+        const refusal = stakeRefusal(p, stake.minLock, this.gov ? price : undefined) ?? (await this.gov?.underStaked(seller, price, p));
+        agents.push({
+          agentId: a.id,
+          priceCents: a.priceCents,
+          ...(f ? { requiredFreeUsdc: requiredStake(price, BigInt(MAX_ADVANCE_BPS), f.lockBufferBps).toString() } : {}),
+          ...(refusal ? { refusal } : {}),
+        });
+      }
+    } catch (err) {
+      this.d.log?.("card operator: stake position read failed", { operatorId, error: errorMessage(err) });
+      throw new JobError("STAKE_UNAVAILABLE", 503, "the stake vault cannot be read now; try again shortly");
+    }
+    const out: OperatorStake = {
+      operatorId,
+      operator: seller,
+      minLockUsdc: stake.minLock.toString(),
+      stakeUsdc: p.stake.toString(),
+      freeUsdc: p.free.toString(),
+      debtUsdc: p.debt.toString(),
+      locks: p.locks,
+      agents,
+    };
+    if (p.frozen !== undefined) out.frozenUsdc = p.frozen.toString();
+    if (p.allowance !== undefined) out.allowanceUsdc = p.allowance.toString();
+    if (p.withdrawRequest) out.withdrawRequest = { amountUsdc: p.withdrawRequest.amount.toString(), availableAt: Number(p.withdrawRequest.availableAt) };
+    if (f) Object.assign(out, { lockBufferBps: f.lockBufferBps.toString(), withdrawHoldSec: f.withdrawHoldSec });
+    return out;
   }
 
   /**

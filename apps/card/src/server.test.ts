@@ -271,6 +271,16 @@ describe("operators", () => {
     expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME))).status).toBe(200);
   });
 
+  it("GET /operator/stake is 404 NO_VAULT without a stake vault, needs the operator's token, and shares the /operator/jobs bucket", async () => {
+    const h = setup();
+    expect((await request(h.app).get("/operator/stake")).status).toBe(401);
+    const res = await request(h.app).get("/operator/stake").set(bearer(TOKEN_ACME));
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ error: "NO_VAULT" });
+    for (let i = 0; i < 58; i++) expect((await request(h.app).get("/operator/jobs").set(bearer(TOKEN_ACME))).status).toBe(200);
+    expect((await request(h.app).get("/operator/stake").set(bearer(TOKEN_ACME))).status).toBe(429);
+  });
+
   it("the admin API lists operators without tokens, and suspends and activates them", async () => {
     const h = setup({ adminToken: ADMIN });
     const list = await request(h.app).get("/admin/operators").set(bearer(ADMIN));
