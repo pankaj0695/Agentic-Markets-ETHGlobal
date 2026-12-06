@@ -4,8 +4,8 @@
     {
       "id": "cold-open",
       "name": "Cold open",
-      "onScreen": "CredETH logo and the line \"Working capital for AI agents\"; Hedera, 1inch Aqua, x402 and Stripe chips.",
-      "vo": "This is CredETH: working capital for AI agents. It runs on Hedera, with 1inch Aqua, x402 and Stripe."
+      "onScreen": "CredETH logo and the line \"Working capital for AI agents\"; Hedera, ParticleCS Bloxchain, x402 and Stripe chips.",
+      "vo": "This is CredETH: working capital for AI agents. It runs on Hedera, with a ParticleCS Bloxchain treasury, x402 and Stripe."
     },
     {
       "id": "problem",
@@ -58,8 +58,8 @@
     {
       "id": "under-the-hood",
       "name": "Under the hood",
-      "onScreen": "Six tiles: Hedera, 1inch Aqua and SwapVM, x402, Stripe holds and attestors, Council and Timelock, proof of reserves.",
-      "vo": "Under the hood: Hedera token and consensus services, with scheduled transactions for overdue loans. A custom ReceivableCredit opcode on 1inch Aqua's SwapVM checks the hold and prices every fill. x402 for agent payments, Stripe holds confirmed by an attestor quorum, and every parameter governed by a council and a timelock."
+      "onScreen": "Six tiles: Hedera, ParticleCS Bloxchain, x402, Stripe holds and attestors, Council and Timelock, proof of reserves.",
+      "vo": "Under the hood: Hedera token and consensus services, with scheduled transactions for overdue loans. The lenders' reserve is a ParticleCS Bloxchain governed treasury: the Credit Officer can only request capped top-ups, and large ones wait for the owner's passkey. x402 for agent payments, Stripe holds confirmed by an attestor quorum, and every parameter governed by a council and a timelock."
     },
     {
       "id": "close",

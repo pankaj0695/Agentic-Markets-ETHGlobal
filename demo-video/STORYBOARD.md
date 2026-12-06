@@ -15,7 +15,7 @@ Footage is recorded live from the website on Hedera testnet with Stripe in test 
 | 7 | 1:36–1:58 | Step 5: Accept, lenders repaid first | Preview, 5 stars, "Accept, pay $6.50 and unlock the work"; captured → settled; the full report unlocks with its hash check; animated split of the $6.50 | "Lenders repaid first" |
 | 8 | 1:58–2:16 | Proof | Public record `/audit/<job>` scroll; `/audit/reserves` "Books balance" with the HCS fingerprint | "Every step on HashScan", "Proof of reserves on HCS" |
 | 9 | 2:16–2:46 | If it goes wrong | A second live job; the customer reads the preview and rejects: hold released, nothing charged, the full work stays locked, operator stake repays lenders ("covered") | "Nothing charged", "Stake covers the lenders" |
-| 10 | 2:46–3:06 | Under the hood | Animated tiles: Hedera (HTS, HCS, HSS, threshold keys), 1inch Aqua + `ReceivableCredit` opcode, x402, Stripe holds + attestor quorum, Council + Timelock | – |
+| 10 | 2:46–3:06 | Under the hood | Animated tiles: Hedera (HTS, HCS, HSS, threshold keys), ParticleCS Bloxchain governed treasury, x402, Stripe holds + attestor quorum, Council + Timelock | – |
 | 11 | 3:06–3:20 | Close | Logo, "Lenders are covered either way", live on Hedera testnet, repo link | – |
 
 ## Recordings (`public/rec/`)

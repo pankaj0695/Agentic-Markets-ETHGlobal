@@ -1,7 +1,7 @@
 import { linearTiming, TransitionSeries } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { C, EASE_OUT, FPS, MONO } from "../theme";
+import { EASE_OUT, FPS } from "../theme";
 import { BrowserFrame } from "./BrowserFrame";
 import { Clip, type Zoom } from "./Clip";
 import { StepHeader } from "./Overlays";
@@ -14,18 +14,6 @@ export const XF = 8;
 export const segFrames = (s: Seg) => Math.round(((s.to - s.from) / (s.rate ?? 1)) * FPS);
 export const footageFrames = (segs: Seg[]) => segs.reduce((a, s) => a + segFrames(s), 0) - XF * (segs.length - 1);
 
-const Speed: React.FC<{ rate: number }> = ({ rate }) => {
-  const frame = useCurrentFrame();
-  const o = interpolate(frame, [6, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  if (rate <= 1.05) return null;
-  return (
-    <div style={{ position: "absolute", right: 16, bottom: 14, opacity: o, fontFamily: MONO, fontSize: 15, color: C.ink2, padding: "5px 11px", borderRadius: 999, background: "rgba(0,0,0,0.66)", border: `1px solid ${C.line2}`, display: "flex", gap: 7, alignItems: "center" }}>
-      <svg width="14" height="10" viewBox="0 0 16 12"><path d="M1 1l6 5-6 5zM8 1l6 5-6 5z" fill={C.ink2} /></svg>
-      {Number.isInteger(rate) ? rate : rate.toFixed(1)}×
-    </div>
-  );
-};
-
 /** One browser window playing a list of cuts, crossfading between them. */
 export const Footage: React.FC<{ segs: Seg[]; x: number; y: number; width: number; label?: string; labelColor?: string }> = ({ segs, x, y, width, label, labelColor }) => {
   const h = Math.round(width * 0.6);
@@ -36,7 +24,6 @@ export const Footage: React.FC<{ segs: Seg[]; x: number; y: number; width: numbe
           <TransitionSeries.Sequence key={`s${i}`} durationInFrames={segFrames(s)}>
             <BrowserFrame url={s.url} width={width} x={x} y={y} label={label} labelColor={labelColor}>
               <Clip src={s.src} from={s.from} rate={s.rate} zoom={s.zoom} width={width} height={h} />
-              <Speed rate={s.rate ?? 1} />
             </BrowserFrame>
           </TransitionSeries.Sequence>
         );

@@ -1,5 +1,5 @@
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { IconBolt, IconCard, IconClock, IconCoins, IconGavel, IconGraph, IconLedger, IconLock, IconShield } from "../components/Icons";
+import { IconBolt, IconCard, IconClock, IconGavel, IconGraph, IconLedger, IconLock, IconShield } from "../components/Icons";
 import { LogoMark, Wordmark } from "../components/Logo";
 import { useReveal } from "../components/Overlays";
 import { C, EASE_OUT, MONO, SANS } from "../theme";
@@ -31,7 +31,7 @@ export const ColdOpen: React.FC = () => {
           Working capital for <span style={{ color: C.accent }}>AI agents</span>
         </div>
         <div style={{ marginTop: 40, display: "flex", gap: 14, opacity: pill }}>
-          {["Hedera", "1inch Aqua", "x402", "Stripe"].map((t) => (
+          {["Hedera", "ParticleCS Bloxchain", "x402", "Stripe"].map((t) => (
             <span key={t} style={{ fontFamily: MONO, fontSize: 19, letterSpacing: "0.12em", color: C.ink2, padding: "9px 18px", borderRadius: 999, border: `1px solid ${C.line2}`, background: "rgba(255,255,255,0.03)" }}>{t.toUpperCase()}</span>
           ))}
         </div>
@@ -103,7 +103,7 @@ export const UnderTheHood: React.FC = () => {
       </div>
       <div style={{ position: "absolute", top: 300, left: 160, right: 160, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 26 }}>
         <Tile at={20} color={C.accent} icon={<IconGraph size={s} />} title="Hedera" body="HTS USDC and a receivable NFT, the HCS audit trail, HSS schedules for overdue loans, threshold-key spend wallets." />
-        <Tile at={50} color={C.lender} icon={<IconCoins size={s} />} title="1inch Aqua + SwapVM" body="A custom ReceivableCredit opcode checks the hold on chain and prices every fill from the operator's score." />
+        <Tile at={50} color={C.lender} icon={<IconShield size={s} />} title="ParticleCS Bloxchain" body="The lenders' reserve is a governed treasury: the Credit Officer can only request capped top-ups, and large ones wait for the owner's passkey." />
         <Tile at={80} color={C.worker} icon={<IconBolt size={s} />} title="x402 payments" body="Workers pay APIs per call on hedera:testnet from 2-of-2 wallets, inside budgets the facility enforces." />
         <Tile at={110} color={C.buyer} icon={<IconCard size={s} />} title="Stripe holds + attestors" body="The card is authorised, not charged; two of three attestors confirm the hold on chain." />
         <Tile at={140} color={C.accent2} icon={<IconGavel size={s} />} title="Council + Timelock" body="Parameters change only through governance with a delay; a guardian can pause new business." />
