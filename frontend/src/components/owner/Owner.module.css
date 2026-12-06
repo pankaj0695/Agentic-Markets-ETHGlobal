@@ -1,78 +1,76 @@
-/* Cash2ETH owner app (/treasury, /officer): the Cash2ETH theme tokens from globals.css, dark + light. */
+/* Cash2ETH owner app (/treasury, /officer): ember glass on the theme tokens from globals.css. */
 
 .app {
   min-height: 100vh;
-  background: var(--bg);
+  background:
+    radial-gradient(900px 420px at 50% -160px, rgb(255 110 40 / 0.16), transparent 70%),
+    var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
 }
 
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  height: 56px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in oklab, var(--bg) 92%, transparent);
-  backdrop-filter: blur(10px);
-}
-.brand {
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.01em;
-}
 .nav {
   display: flex;
+  width: max-content;
   gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgb(10 8 7 / 0.7);
 }
 .navLink {
-  padding: 6px 12px;
-  border-radius: 8px;
+  padding: 7px 16px;
+  border-radius: 999px;
   color: var(--muted);
+  font-size: 13.5px;
   text-decoration: none;
+  transition:
+    background 0.2s,
+    color 0.2s;
 }
 .navLink:hover {
   color: var(--ink);
 }
-.navActive {
-  color: var(--ink);
-  background: var(--glass);
+.navActive,
+.navActive:hover {
+  color: #0b0706;
+  background: #fff;
 }
 
 .main {
   max-width: 960px;
   margin: 0 auto;
-  padding: 32px 24px 80px;
+  padding: 36px 24px 80px;
   display: grid;
-  gap: 20px;
+  gap: 22px;
 }
 .title {
-  font-size: 26px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  margin: 0;
+  font-size: clamp(36px, 4.6vw, 54px);
+  font-weight: 300;
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+  margin: 6px 0 0;
 }
 .lede {
+  max-width: 620px;
   color: var(--muted);
-  margin: 4px 0 0;
+  font-size: 15.5px;
+  margin: -6px 0 6px;
 }
 
 .card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 18px 20px;
+  background: linear-gradient(180deg, rgb(28 20 17 / 0.78), rgb(14 11 10 / 0.78));
+  border: 1px solid var(--glass-bd);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
+  padding: 20px 22px;
 }
 .cardTitle {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .stats {
   display: grid;
@@ -80,9 +78,11 @@
   gap: 12px;
 }
 .stat {
-  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  background: rgb(255 255 255 / 0.025);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
   padding: 16px 18px;
 }
 .statLabel {
@@ -90,8 +90,9 @@
   font-size: 12.5px;
 }
 .statValue {
-  font-size: 24px;
-  font-weight: 650;
+  font-size: 28px;
+  font-weight: 300;
+  letter-spacing: -0.03em;
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
 }
@@ -110,7 +111,8 @@
 }
 .item {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  background: rgb(255 255 255 / 0.02);
+  border-radius: 14px;
   padding: 14px 16px;
   display: grid;
   gap: 8px;
@@ -125,8 +127,9 @@
   flex: 1;
 }
 .amount {
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 .muted {
@@ -150,23 +153,33 @@
 
 .button {
   appearance: none;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  padding: 8px 18px;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  background: var(--glass);
+  background: transparent;
   color: var(--ink);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.2s;
+}
+.button:hover:not(:disabled) {
+  border-color: rgb(var(--accent-rgb) / 0.6);
 }
 .button:disabled {
   opacity: 0.55;
   cursor: progress;
 }
 .primary {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: #fff;
+  color: #0b0706;
   border-color: transparent;
+}
+.primary:hover:not(:disabled) {
+  border-color: transparent;
+  box-shadow: 0 8px 30px rgb(255 140 70 / 0.3);
 }
 .danger {
   color: var(--err);
@@ -190,7 +203,7 @@
   border: 1px solid var(--line);
 }
 .chipOk {
-  color: var(--accent);
+  color: var(--good);
 }
 .chipBad {
   color: var(--err);
@@ -201,14 +214,14 @@
 
 .notice {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 10px 14px;
   background: var(--glass);
 }
 .error {
   border: 1px solid var(--err-border);
   color: var(--err);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 10px 14px;
 }
 
