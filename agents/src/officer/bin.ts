@@ -18,7 +18,7 @@ if (args.help) {
 
 const env = loadEnv();
 const { deps, client, account, intervalSec, ensureIdentity } = await liveDeps(env, await livePorts(env));
-console.log(`Cash2ETH Credit Officer acting for ${account}${args.dryRun ? " (dry run: nothing is executed or recorded)" : ""}`);
+console.log(`CredETH Credit Officer acting for ${account}${args.dryRun ? " (dry run: nothing is executed or recorded)" : ""}`);
 try {
   if (!args.dryRun) await ensureIdentity();
   if (args.mode === "once") {

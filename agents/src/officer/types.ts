@@ -1,4 +1,4 @@
-/** Shared shapes of the Cash2ETH Credit Officer (`agents/src/officer`). */
+/** Shared shapes of the CredETH Credit Officer (`agents/src/officer`). */
 import type { OfficerAction, OfficerContext, Verdict } from "@credeth/engine";
 import type { Hex } from "viem";
 

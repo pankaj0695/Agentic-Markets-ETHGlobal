@@ -1,5 +1,5 @@
 /**
- * Cash2ETH Credit Officer guardrails: every action the LLM proposes passes through `checkOfficerAction`
+ * CredETH Credit Officer guardrails: every action the LLM proposes passes through `checkOfficerAction`
  * before anything is executed. Pure: no I/O, all amounts in USDC units (6 decimals).
  */
 

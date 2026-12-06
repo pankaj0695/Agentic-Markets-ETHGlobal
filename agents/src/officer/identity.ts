@@ -1,5 +1,5 @@
 /**
- * The officer's on-chain identity (docs/CREDETH_BUILD.md 3.3): an HCS-14 UAID for "Cash2ETH Credit Officer" on the
+ * The officer's on-chain identity (docs/CREDETH_BUILD.md 3.3): an HCS-14 UAID for "CredETH Credit Officer" on the
  * lender's own Hedera account, published once to the audit topic and kept in `deployments/testnet/officer.json`.
  * The lender's existing `KYARegistry` entry (and its UAID for MCP sign-in) is reused, not replaced.
  */
@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { buildUaid, type AgentProfile } from "@credeth/hedera";
 import type { Address } from "viem";
 
-export const OFFICER_NAME = "Cash2ETH Credit Officer";
+export const OFFICER_NAME = "CredETH Credit Officer";
 
 export type OfficerIdentity = {
   uaid: string;
