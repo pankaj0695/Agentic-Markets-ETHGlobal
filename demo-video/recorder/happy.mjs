@@ -32,9 +32,9 @@ try {
     if (state === "financed") op(async () => { await sleep(2500); await B.click({ text: "Card jobs", within: "button" }); B.mark("view card jobs"); });
     if (state === "passed") {
       op(async () => { await B.click({ text: "Worker agents", within: "button" }); B.mark("view workers"); });
-      // The customer reads the delivered work, rates it 5 stars and accepts.
+      // The customer reads the preview (the full work is locked until the card is charged), rates it 5 stars and accepts.
       await sleep(1500);
-      await A.scrollToTarget({ css: 'section[aria-label="Delivered work"]' }, { offset: 110, ms: 1600 });
+      await A.scrollToTarget({ css: 'section[aria-label="Preview of the delivered work"]' }, { offset: 110, ms: 1600 });
       A.mark("deliverable");
       await sleep(3500);
       for (let i = 0; i < 3; i++) {
@@ -45,8 +45,8 @@ try {
       A.mark("5 stars");
       await sleep(1400);
       // Only press Accept once the 5-star tip shows in the button's amount.
-      await A.waitFor(`[...document.querySelectorAll('button')].some((b) => /Accept and pay \\$6\\.50/.test(b.innerText))`, { timeout: 8000 });
-      await A.click({ text: "Accept and pay", within: "button" });
+      await A.waitFor(`[...document.querySelectorAll('button')].some((b) => /Accept, pay \\$6\\.50/.test(b.innerText))`, { timeout: 8000 });
+      await A.click({ text: "Accept, pay", within: "button" });
       A.mark("accept");
       await sleep(1500);
       await A.scrollTo(0, 1500);
@@ -55,7 +55,13 @@ try {
   }, (s) => ["settled", "failed", "released", "covered", "cancelled"].includes(s));
   console.log("final", job.state);
 
-  await sleep(5000);
+  await sleep(4000);
+  // The card is charged: the full work unlocks, with its hash checked against the one committed at delivery.
+  await A.scrollToTarget({ css: 'section[aria-label="Delivered work"]' }, { offset: 110, ms: 1800 });
+  A.mark("unlocked");
+  await sleep(4500);
+  await A.scrollTo(0, 1600);
+  await sleep(1500);
   // The settled page: what was charged and where it went.
   await A.scrollTo(380, 2200);
   await sleep(3500);

@@ -2,8 +2,9 @@
 // Checkout in test mode (card 4242), land on the job page, then follow the job's state through the card API.
 import { sleep } from "./cdp.mjs";
 
-export const SITE = "http://localhost:3000";
-export const CARD = "http://127.0.0.1:4050";
+// SITE: the frontend being recorded. CARD: its card service (the hosted one on the VM, or a local one).
+export const SITE = process.env.REC_SITE ?? "http://localhost:3000";
+export const CARD = process.env.REC_CARD ?? "http://127.0.0.1:4050";
 
 export async function hireAndPay(r, { brief, tip }) {
   await sleep(1200);
@@ -17,14 +18,30 @@ export async function hireAndPay(r, { brief, tip }) {
     r.mark(`tip ${tip}`);
     await sleep(700);
   }
-  await r.click({ text: "Continue to card", within: "button" });
-  r.mark("continue to card");
-  await r.waitFor("location.host.includes('stripe.com')", { timeout: 40000 });
+  // A flaky chain read can make the card service refuse a job for a moment (STAKE_UNAVAILABLE): press again.
+  for (let attempt = 0; ; attempt++) {
+    await r.click({ text: "Continue to card", within: "button" });
+    r.mark(attempt === 0 ? "continue to card" : `continue to card, retry ${attempt}`);
+    try {
+      await r.waitFor("location.host.includes('stripe.com')", { timeout: 15000 });
+      break;
+    } catch (err) {
+      if (attempt >= 5) throw err;
+      console.log(`[checkout] no Stripe page yet, pressing Continue again (${attempt + 1})`);
+      await sleep(4000);
+    }
+  }
   r.mark("stripe checkout");
   await sleep(2500);
   try {
     await payOnCheckout(r);
-    await r.waitFor("location.host.startsWith('localhost:3000') && location.pathname.startsWith('/hire/job_')", { timeout: 90000 });
+    // Stripe returns to the card service's configured frontend (the hosted site); hand the same job page over to SITE.
+    await r.waitFor("location.pathname.startsWith('/hire/job_')", { timeout: 90000 });
+    const back = new URL(r.url);
+    if (back.origin !== new URL(SITE).origin) {
+      await r.goto(`${SITE}${back.pathname}${back.search}${back.hash}`);
+      await sleep(1500);
+    }
   } catch (err) {
     await r.dump("checkout-fail");
     throw err;

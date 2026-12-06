@@ -1,5 +1,5 @@
 // Live recording of the failure path: the customer rejects the delivered work, the hold is released, nothing is
-// charged, and the operator's stake repays the lenders ("covered"). Tab A is the customer, tab B the operator.
+// charged, the full work stays locked, and the operator's stake repays the lenders ("covered"). Tab A is the customer, tab B the operator.
 //   node recorder/reject.mjs <recDir>
 import { writeFileSync } from "node:fs";
 import { Recorder, sleep } from "./cdp.mjs";
@@ -34,7 +34,7 @@ try {
     both(`state:${state}`);
     if (state === "passed") {
       await sleep(1500);
-      await A.scrollToTarget({ css: 'section[aria-label="Delivered work"]' }, { offset: 110, ms: 1600 });
+      await A.scrollToTarget({ css: 'section[aria-label="Preview of the delivered work"]' }, { offset: 110, ms: 1600 });
       A.mark("deliverable");
       await sleep(3000);
       await A.click({ text: "Reject and release my card", within: "button" });

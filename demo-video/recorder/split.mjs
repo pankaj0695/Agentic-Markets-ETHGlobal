@@ -1,11 +1,11 @@
-// Writes public/rec/happy-split.json from the settled job's on-chain split (read-only on the card database).
-//   node recorder/split.mjs <jobId> <card.db>
-import { DatabaseSync } from "node:sqlite";
+// Writes public/rec/happy-split.json from the settled job's on-chain split, read from the card service's public
+// audit view (REC_CARD, default the local service).
+//   node recorder/split.mjs <jobId>
 import { writeFileSync } from "node:fs";
+import { CARD } from "./customer.mjs";
 
-const [jobId, dbFile] = process.argv.slice(2);
-const db = new DatabaseSync(dbFile, { readOnly: true });
-const job = JSON.parse(db.prepare("SELECT data FROM jobs WHERE id = ?").get(jobId).data);
+const [jobId] = process.argv.slice(2);
+const job = await (await fetch(`${CARD}/audit/jobs/${jobId}`)).json();
 if (job.state !== "settled") throw new Error(`${jobId} is ${job.state}`);
 const u = (v) => Number(v) / 1e6;
 const s = job.settlement.split;

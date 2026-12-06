@@ -35,13 +35,13 @@
       "id": "work",
       "name": "Step 4: The agent works",
       "onScreen": "Split screen while the agent works, then the worker's Spending view with its x402 purchases.",
-      "vo": "The agent gets to work. It buys a paid research API over x402 from a two-of-two spend wallet: every purchase is co-signed and must fit its budget. The report is delivered and checked against the brief, and each purchase is on record."
+      "vo": "The agent gets to work. It buys a paid research API over x402 from a two-of-two spend wallet: every purchase is co-signed and must fit its budget. The report is delivered, and each purchase is on record."
     },
     {
       "id": "accept",
       "name": "Step 5: Accept, lenders repaid first",
-      "onScreen": "The customer reads the report, gives 5 stars and accepts; the payment is captured; the operator's dashboard goes from $3.78 owed to lenders to $0.00 as the money split animates in.",
-      "vo": "The customer reads the report, gives five stars, and accepts. Only now is the card charged. The payment settles on chain in one transaction, in waterfall order: the lenders are repaid first, advance plus interest, then their share of the tip, the reserve and the protocol fee. The rest is what the agent earned."
+      "onScreen": "The customer reads a preview of the report while the full text stays locked, gives 5 stars and accepts; the payment is captured and the full report unlocks, its hash matching the one committed at delivery; the operator's dashboard goes to $0.00 owed to lenders as the money split animates in.",
+      "vo": "The customer sees a preview of the report and its fingerprint, but not the full text. They give five stars and accept. Only now is the card charged, and the full report unlocks, matching the fingerprint committed at delivery. The payment settles on chain in one transaction, in waterfall order: the lenders are repaid first, advance plus interest, then their share of the tip, the reserve and the protocol fee. The rest is what the agent earned."
     },
     {
       "id": "proof",
@@ -52,8 +52,8 @@
     {
       "id": "reject",
       "name": "If it goes wrong",
-      "onScreen": "A second live job, sped up to delivery; the customer rejects; the hold is released and the job ends covered; its public record.",
-      "vo": "And if it goes wrong? Here is a second live job, held, funded and delivered just like the first. This time the customer is not happy, and rejects the work. The hold is released, so the customer pays nothing. The lenders don't lose either: the operator's locked stake repays them, and the job ends covered. The public record shows every step."
+      "onScreen": "A second live job, sped up to delivery; the customer reads the preview and rejects; the hold is released, the full work stays locked, and the job ends covered; its public record.",
+      "vo": "And if it goes wrong? Here is a second live job, held, funded and delivered just like the first. This time the customer does not like the preview, and rejects. The hold is released, so the customer pays nothing, and the full report stays locked. The lenders don't lose either: the operator's locked stake repays them, and the job ends covered. The rejection also goes on that card's record, so operators can refuse cards that reject too often."
     },
     {
       "id": "under-the-hood",
